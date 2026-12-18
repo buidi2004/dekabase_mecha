@@ -6,6 +6,7 @@ config_version=5
 config/name="DekaBase SPD — Playable Action & Mecha Sandbox"
 run/main_scene="res://scenes/main_gameplay_sandbox.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
+config/icon="res://assets/icon_dekabase_spd.png"
 
 [display]
 

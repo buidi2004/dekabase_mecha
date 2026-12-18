@@ -318,12 +318,12 @@ func _build_lights_and_3d_readouts() -> void:
 		_add_omni(b2l(+8.4, -9.2, 32.4), 2.4, 18.0, cobalt),
 		_add_omni(b2l(0.0,  +1.8, 33.8), 2.4, 22.0, cool),
 	]
-	# F4 Sảnh Kính Xanh Atrium (40m) — ánh sáng dịu tôn nền trời & khu Lounge S.P.D. (exact railing coverage, 0 outdoor bleed!)
+	# F4 Sảnh Kính Xanh Atrium (40m) — giữ nguyên 100% độ sáng kính xanh toàn cảnh!
 	_floor_lights[3] = [
-		_add_omni(b2l(0.0, -10.0, 44.8), 3.0, 22.0, cool),
-		_add_omni(b2l(-7.5, -9.5, 43.8), 1.8, 14.5, warm),
-		_add_omni(b2l(+7.5, -9.5, 43.8), 1.8, 14.5, warm),
-		_add_omni(b2l(0.0,  +2.0, 44.8), 2.2, 18.5, cool),
+		_add_omni(b2l(0.0, -10.0, 44.8), 3.25, 26.0, cool),
+		_add_omni(b2l(-7.5, -9.5, 43.8), 1.85, 15.0, warm),
+		_add_omni(b2l(+7.5, -9.5, 43.8), 1.85, 15.0, warm),
+		_add_omni(b2l(0.0,  +2.0, 44.8), 2.25, 20.0, cool),
 	]
 	# F5 Đại Hành Lang & Buồng Lái (48m)
 	_floor_lights[4] = [
@@ -390,13 +390,13 @@ func _build_hardware_occluders() -> void:
 		oi.occluder = bo
 		oi.position = sp[1]
 		occ_root.add_child(oi)
-	# 12-Tri 1-Draw SHADOWS_ONLY Roof Cap above F4 Atrium ceiling: prevents outdoor sun leak when F5 Bridge & cutaway roof are culled!
+	# 12-Tri 1-Draw SHADOWS_ONLY Roof Cap above F4 Atrium ceiling: full 40-deg oblique sun overhang so 0 sunlight leaks onto front deck!
 	_f4_roof_shadow_cap = MeshInstance3D.new()
 	_f4_roof_shadow_cap.name = "HQ_F4_RoofShadowCap"
 	var rbox := BoxMesh.new()
-	rbox.size = Vector3(36.0, 0.50, 32.0)
+	rbox.size = Vector3(46.0, 0.50, 44.0)
 	_f4_roof_shadow_cap.mesh = rbox
-	_f4_roof_shadow_cap.position = b2l(0.0, -3.50, 47.90)
+	_f4_roof_shadow_cap.position = b2l(0.0, -7.50, 47.90)
 	_f4_roof_shadow_cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 	_f4_roof_shadow_cap.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	_f4_roof_shadow_cap.visible = false
