@@ -52,33 +52,33 @@ func _process(dt: float) -> bool:
 		_chk(_gm.hud._panel_role_hub.visible and not _gm.hud._gameplay_hud_root.visible, "Phase 1: Role Hub visible & gameplay HUD root cleanly hidden")
 		_chk(not _gm.hud._role_hub_btn_back.visible, "Phase 1: Mid-game Back button hidden on initial launch")
 		_chk(_gm.world._showcase_rim_light != null and _gm.world._showcase_rim_light.visible, "Phase 1: Studio showcase rim light active in Role Hub")
-		# Exercise live showcase buttons on DekaMaster
+		_gm._role_orbit_yaw = 0.0
+		_gm._role_preview_yaw = 0.0
+
+	if _f == 24:
+		_save_shot("01_role_hub_dekamaster.png")
+		# Exercise live showcase buttons on DekaMaster (after clean screenshot so rings don't cover portrait)
 		for act in ["weapon", "weapon", "skill", "judgement", "ultimate", "rollcall", "orbit_toggle", "orbit_toggle", "toggle_light"]:
 			_gm._on_role_hub_action(act)
-		# Restore Day lighting & crisp combat idle for clean screenshot
 		while _gm.world.light_mode != 0:
 			_gm._on_role_hub_action("toggle_light")
+
+	if _f == 32:
+		# ── PHASE 2: Switch to DekaRed #01 inside Role Hub ──
+		_gm._preview_hero_role("dekared")
 		_gm.player.trigger_showcase_action("idle")
 		_gm._role_orbit_yaw = 0.0
 		_gm._role_preview_yaw = 0.0
 
-	if _f == 32:
-		_save_shot("01_role_hub_dekamaster.png")
-		# ── PHASE 2: Switch to DekaRed #01 inside Role Hub ──
-		_gm._preview_hero_role("dekared")
-
-	if _f == 38:
+	if _f == 42:
 		_chk(_gm.active_hero_role == "dekared" and _gm.player.is_dekared(), "Phase 2: Switched cleanly to DekaRed #01 inside Role Hub")
 		_chk(_gm.mecha.pilot_role == "dekared", "Phase 2: Mecha pilot_role synced to DekaRed #01")
 		_chk(_gm.world._arena_beacon_lbl != null and _gm.world._arena_beacon_lbl.text.find("D-MAGNUM") >= 0, "Phase 2: Hub Arena 3D beacon updated for DekaRed D-Magnum")
+		_save_shot("02_role_hub_dekared.png")
 		for act in ["weapon", "weapon", "skill", "judgement", "ultimate"]:
 			_gm._on_role_hub_action(act)
-		_gm.player.trigger_showcase_action("idle")
-		_gm._role_orbit_yaw = 0.0
-		_gm._role_preview_yaw = 0.0
 
 	if _f == 50:
-		_save_shot("02_role_hub_dekared.png")
 		# ── PHASE 3: Quick-Deploy DekaRed #01 to Hub Plaza (Sandbox) + 3P Combat/HUD ──
 		_gm._confirm_hero_deploy_configured("dekared", "hub_plaza", "sandbox")
 

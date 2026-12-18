@@ -16,7 +16,7 @@ varying vec3 v_wp;
 // Zero-Visual-Loss Analytic Height+Gradient LUT Fetch (1 TMU tap -> H, dH/dx, dH/dz vs 3 finite-diff taps: -66% ocean TMU/ALU!)
 vec3 vwave_lut(vec2 p) {
 	vec3 s = textureLod(wave_lut, (p + 0.5) * (1.0 / 128.0), 0.0).rgb;
-	return vec3(s.r, (s.g - 0.5) * (2.25 / 0.95), (s.b - 0.5) * (2.25 / 0.95));
+	return vec3(s.r, (s.g - 0.5) * (2.90 / 0.95), (s.b - 0.5) * (2.90 / 0.95));
 }
 
 vec3 wave_h_grad(vec2 p, float t, float w2) {

@@ -261,6 +261,7 @@ class VisorReticleOverlay extends Control:
 	var vignette_col := Color(1.0, 0.18, 0.14)
 	var vignette_alpha := 0.0
 	var reticle_hidden := false
+	var boss_bar_visible := false
 	var lock_screen_pos := Vector2(-1.0, -1.0)
 
 	func _draw() -> void:
@@ -295,17 +296,18 @@ class VisorReticleOverlay extends Control:
 				draw_line(Vector2(px, h - 134.0), Vector2(px + dx * 0.55, h - 134.0), accent, 2.5)
 				draw_line(Vector2(px, h - 134.0), Vector2(px, h - 194.0), accent, 2.5)
 
-			draw_rect(Rect2(c.x - 190.0, 52.0, 380.0, 32.0), Color(0.08, 0.03, 0.04, 0.88) if is_dr else Color(0.03, 0.07, 0.13, 0.88))
-			draw_rect(Rect2(c.x - 190.0, 52.0, 380.0, 32.0), accent, false, 1.5)
+			var comp_y := 86.0 if boss_bar_visible else 50.0
+			draw_rect(Rect2(c.x - 190.0, comp_y, 380.0, 32.0), Color(0.08, 0.03, 0.04, 0.88) if is_dr else Color(0.03, 0.07, 0.13, 0.88))
+			draw_rect(Rect2(c.x - 190.0, comp_y, 380.0, 32.0), accent, false, 1.5)
 			var dirs := [["N", 0.0], ["NE", 45.0], ["E", 90.0], ["SE", 135.0], ["S", 180.0], ["SW", -135.0], ["W", -90.0], ["NW", -45.0]]
 			for item in dirs:
 				var diff := wrapf(float(item[1]) - heading_deg, -180.0, 180.0)
 				if absf(diff) <= 68.0:
 					var tx := c.x + (diff / 68.0) * 168.0
 					var lbl_d := str(item[0])
-					draw_line(Vector2(tx, 54.0), Vector2(tx, 60.0), accent, 1.5)
-					draw_string(fnt, Vector2(tx - (6.0 if lbl_d.length() == 1 else 10.0), 78.0), lbl_d, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.88, 0.28) if absf(diff) < 12.0 else Color(0.92, 0.97, 1.0))
-			var tri_c := PackedVector2Array([Vector2(c.x, 62.0), Vector2(c.x - 5.0, 52.0), Vector2(c.x + 5.0, 52.0)])
+					draw_line(Vector2(tx, comp_y + 2.0), Vector2(tx, comp_y + 8.0), accent, 1.5)
+					draw_string(fnt, Vector2(tx - (6.0 if lbl_d.length() == 1 else 10.0), comp_y + 26.0), lbl_d, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.88, 0.28) if absf(diff) < 12.0 else Color(0.92, 0.97, 1.0))
+			var tri_c := PackedVector2Array([Vector2(c.x, comp_y + 10.0), Vector2(c.x - 5.0, comp_y), Vector2(c.x + 5.0, comp_y)])
 			draw_colored_polygon(tri_c, Color(1.0, 0.85, 0.25, 0.95))
 
 			var rcol := Color(1.0, 0.86, 0.24, 0.96) if (target_in_range or lock_dist > 0.0) else (Color(1.0, 0.44, 0.34, 0.94) if is_dr else Color(0.32, 0.94, 1.0, 0.90))
@@ -555,6 +557,7 @@ var _last_ov_rng := false
 var _last_ov_al := -1.0
 var _last_ov_dist := -999
 var _last_ov_lock_dist := -999
+var _last_ov_boss_vis := false
 
 
 func _ready() -> void:
@@ -2126,7 +2129,7 @@ func _set_help_role_tab(role_id: String) -> void:
 			["LMB (Chuột Trái)", "Tay không: Combo 3 đòn -> Juukundou · Cầm súng: Song Súng Akimbo 3 Phát tầm xa 44m"],
 			["Space + LMB (Trên không)", "Air Drop-Shot — Nhảy bắn song súng không trung & đáp đất chấn động"],
 			["RMB (Chuột Phải)", "Cầm súng (Giữ): Ngắm Chặn & Phản Tia Laze (<=0.38s = Xạ Kích Phản Đòn!) · Tay không: Rút súng"],
-			["Z  hoặc  MMB (Chuột Giữa)", "Khóa / Hủy Khóa mục tiêu Alienizer trong tầm 32m (Tự động ngắm bắn D-Magnum!)"],
+			["Z  hoặc  MMB (Chuột Giữa)", "Khóa / Hủy Khóa mục tiêu Alienizer trong tầm 44m (Tự động ngắm bắn D-Magnum!)"],
 			["Alt / Ctrl   ·   C", "Phantom Dash (Lướt tàn ảnh đỏ-vàng bất tử ngắn) · Tactical Dodge (Lách né)"],
 			["F  ·  U  ·  R  ·  B  ·  N", "[F] Gun-Kata 360° · [U] Quick-Draw Snap · [R] Akimbo Burst · [B] Back-Spin 360° · [N] Cross-Fire X"],
 			["K  ·  J  ·  X", "[K] Face On (+320 HP, +22% tốc) · [J] JUDGEMENT #01 (Guilty = 100% & 2× DMG) · [X] HYBRID MAGNUM (>=70%)"],
@@ -2901,10 +2904,12 @@ func update_hud(is_mecha: bool, status: Dictionary, prompt_txt: String, player_p
 	var hdg_d := rad_to_deg(player_yaw)
 	var dist_i := int(giant_dist)
 	var lock_i := int(_overlay.lock_dist)
+	var boss_vis_now := _panel_boss_bar != null and _panel_boss_bar.visible
+	_overlay.boss_bar_visible = boss_vis_now
 	_overlay.target_in_range = target_in_range
 	_overlay.target_dist = giant_dist
 	_overlay.heading_deg = hdg_d
-	var ov_dirty := (_overlay.mode_str != _last_ov_mode) or (_overlay.hero_role != _last_ov_role) or (_overlay.weapon_drawn != _last_ov_wep) or (target_in_range != _last_ov_rng) or (absf(_overlay.alert_lvl - _last_ov_al) > 0.05) or (_overlay.mode_str == "FOOT_1P" and absf(hdg_d - _last_ov_hdg) > 0.25) or (_overlay.mode_str.begins_with("MECHA_") and dist_i != _last_ov_dist) or (_overlay.mode_str == "FOOT_3P" and lock_i != _last_ov_lock_dist)
+	var ov_dirty := (_overlay.mode_str != _last_ov_mode) or (_overlay.hero_role != _last_ov_role) or (_overlay.weapon_drawn != _last_ov_wep) or (target_in_range != _last_ov_rng) or (absf(_overlay.alert_lvl - _last_ov_al) > 0.05) or (_overlay.mode_str == "FOOT_1P" and (absf(hdg_d - _last_ov_hdg) > 0.25 or boss_vis_now != _last_ov_boss_vis)) or (_overlay.mode_str.begins_with("MECHA_") and dist_i != _last_ov_dist) or (_overlay.mode_str == "FOOT_3P" and lock_i != _last_ov_lock_dist)
 	if ov_dirty:
 		_last_ov_mode = _overlay.mode_str
 		_last_ov_role = _overlay.hero_role
@@ -2914,6 +2919,7 @@ func update_hud(is_mecha: bool, status: Dictionary, prompt_txt: String, player_p
 		_last_ov_al = _overlay.alert_lvl
 		_last_ov_dist = dist_i
 		_last_ov_lock_dist = lock_i
+		_last_ov_boss_vis = boss_vis_now
 		_overlay.queue_redraw()
 
 	_radar.player_pos = player_pos
