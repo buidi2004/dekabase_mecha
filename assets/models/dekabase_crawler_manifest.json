@@ -1,0 +1,48 @@
+{
+  "asset": "AR_DekaBase_Crawler",
+  "category": "vehicle / mobile_fortress",
+  "scale_unit": "1 unit = 1 meter (Blender Z-up -Y forward -> glTF +Y up)",
+  "bounds_meters": {
+    "x": [
+      -25.78,
+      25.78
+    ],
+    "y": [
+      -40.92,
+      40.92
+    ],
+    "z": [
+      0.0,
+      44.0
+    ],
+    "width_total_m": 51.56,
+    "length_total_m": 81.84,
+    "height_total_m": 44.0
+  },
+  "exports": {
+    "lod0": {
+      "path": "assets/models/dekabase_crawler.glb",
+      "meshes": [
+        "AR_DekaBase_Crawler_FrontTorso_LOD0",
+        "AR_DekaBase_Crawler_FrontWingTreads_LOD0",
+        "AR_DekaBase_Crawler_DogHeadRoof_LOD0",
+        "AR_DekaBase_Crawler_MidWaist_LOD0",
+        "AR_DekaBase_Crawler_RearHullsTreads_LOD0",
+        "AR_DekaBase_Crawler_GreenTurrets_LOD0"
+      ],
+      "tris": 65290,
+      "size_mb": 3.9
+    },
+    "lod1": {
+      "path": "assets/models/dekabase_crawler_lod1.glb",
+      "tris": 18276,
+      "size_mb": 1.5
+    }
+  },
+  "references": [
+    "User uploaded 3D spatial blockout (references/crawler/user_crawler_ref.glb)",
+    "Pass 7 DekaBase HQ CAD modules (blender/dekabase_hq.blend)",
+    "Wotafa 1080p DX Crawler 360-deg review (wc_side34_1080p, wc_turret_1080p)",
+    "Bandai DX Crawler orthos (merc_b_06/07/08.jpg) & Toei Ep.49/Crawler HD frames (crwl_head_04, ep49 e_005)"
+  ]
+}

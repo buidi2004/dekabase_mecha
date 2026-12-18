@@ -1,0 +1,132 @@
+{
+  "asset": "AR_DekaBase_HQ_Interior_Pass2_5_FilmAuthentic",
+  "film_references": [
+    "references/hq_interior/rangerarchive_base_sheet.jpg",
+    "references/hq_interior/film_interior_reference_sheet.jpg"
+  ],
+  "floors_z_meters": {
+    "F1": 0.02,
+    "F2": 12.0,
+    "F3": 28.0,
+    "F4": 40.0,
+    "F5": 48.02
+  },
+  "small_doors_blender": {
+    "front_storefront": {
+      "center": [
+        7.63,
+        -22.2,
+        0.0
+      ],
+      "width": 3.0,
+      "height": 2.9
+    },
+    "canyon_airlock": {
+      "center": [
+        0.0,
+        -11.0,
+        0.0
+      ],
+      "width": 3.0,
+      "height": 2.95
+    },
+    "rear_hub_gate": {
+      "center": [
+        0.0,
+        13.2,
+        0.0
+      ],
+      "width": 3.0,
+      "height": 2.95
+    }
+  },
+  "stairwell_blender": {
+    "box_x": [
+      -12.0,
+      -5.0
+    ],
+    "box_y": [
+      4.2,
+      11.6
+    ],
+    "flight_width_m": 3.1,
+    "slope_deg": 25.46,
+    "collider": "exact_flush_wedge_prism"
+  },
+  "elevator_blender": {
+    "shaft_center_xy": [
+      9.600000000000001,
+      9.4
+    ],
+    "door_y": 7.2,
+    "cabin_size_m": [
+      4.04,
+      4.04,
+      3.28
+    ],
+    "door_width_m": 2.6,
+    "floors_z": {
+      "F1": 0.02,
+      "F2": 12.0,
+      "F3": 28.0,
+      "F4": 40.0,
+      "F5": 48.02
+    }
+  },
+  "cockpit_dock_blender": {
+    "origin_xyz": [
+      0.0,
+      0.0,
+      48.0
+    ],
+    "rolling_door_xyz": [
+      -3.6,
+      0.24,
+      48.02
+    ],
+    "captain_chair_xyz": [
+      0.0,
+      -0.22,
+      48.02
+    ]
+  },
+  "export": {
+    "path": "assets/models/dekabase_hq_interior.glb",
+    "nodes": [
+      "INT_Zone_ExtDoors",
+      "INT_Zone_F1_Atrium",
+      "INT_Zone_F2_LabCells",
+      "INT_Zone_F3_DekaRoom",
+      "INT_Zone_F4_Atrium",
+      "INT_Zone_F5_Concourse",
+      "INT_Static_Stairwell",
+      "INT_Static_ElevatorShaft",
+      "INT_COL_WalkableFloors",
+      "INT_COL_StairRamps",
+      "INT_COL_WallsAndRails",
+      "INT_Elevator_Cabin",
+      "INT_Door_FrontSmall_L",
+      "INT_Door_FrontSmall_R",
+      "INT_Door_Canyon_L",
+      "INT_Door_Canyon_R",
+      "INT_Door_RearHub_L",
+      "INT_Door_RearHub_R",
+      "INT_Elevator_FloorDoor_F1_L",
+      "INT_Elevator_FloorDoor_F1_R",
+      "INT_Elevator_FloorDoor_F2_L",
+      "INT_Elevator_FloorDoor_F2_R",
+      "INT_Elevator_FloorDoor_F3_L",
+      "INT_Elevator_FloorDoor_F3_R",
+      "INT_Elevator_FloorDoor_F4_L",
+      "INT_Elevator_FloorDoor_F4_R",
+      "INT_Elevator_FloorDoor_F5_L",
+      "INT_Elevator_FloorDoor_F5_R",
+      "INT_Elevator_CabinMesh",
+      "INT_Elevator_CabinDoor_L",
+      "INT_Elevator_CabinDoor_R",
+      "INT_DekaRoom_Holo"
+    ],
+    "tris": 84468,
+    "size_mb": 7.76
+  }
+}

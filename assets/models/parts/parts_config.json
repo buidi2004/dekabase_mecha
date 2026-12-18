@@ -1,0 +1,63 @@
+{
+  "_huong_dan": "Thả file .glb tải từ Tripo AI / Meshy / Hyper3D Rodin vào thư mục này đúng tên slot rồi bấm phím [U] trong game để nạp nóng ngay! Nếu mô hình quay ngược mặt, đổi rot_deg thành [0, 180, 0].",
+  "head_robo": {
+    "file": "head_robo.glb",
+    "auto_fit": true,
+    "fit_mode": "bottom",
+    "target_size": [14.8, 12.5, 12.0],
+    "anchor_offset": [0.0, 0.0, 0.0],
+    "rot_deg": [0.0, 0.0, 0.0],
+    "scale_mul": 1.0,
+    "override_shader": false
+  },
+  "anubian_crest": {
+    "file": "anubian_crest.glb",
+    "auto_fit": true,
+    "fit_mode": "center",
+    "target_size": [11.2, 16.0, 10.2],
+    "anchor_offset": [0.0, 3.0, -1.6],
+    "rot_deg": [0.0, 0.0, 0.0],
+    "scale_mul": 1.0,
+    "override_shader": false
+  },
+  "chest_volcanic": {
+    "file": "chest_volcanic.glb",
+    "auto_fit": true,
+    "fit_mode": "center",
+    "target_size": [20.0, 19.2, 4.0],
+    "anchor_offset": [0.0, 13.6, -10.2],
+    "rot_deg": [0.0, 0.0, 0.0],
+    "scale_mul": 1.0,
+    "override_shader": false
+  },
+  "shoulder_arm_l": {
+    "file": "shoulder_arm_l.glb",
+    "auto_fit": true,
+    "fit_mode": "top",
+    "target_size": [13.5, 54.0, 15.8],
+    "anchor_offset": [1.55, 9.5, -0.4],
+    "rot_deg": [-7.0, 0.0, -4.5],
+    "scale_mul": 1.0,
+    "override_shader": false
+  },
+  "knee_cannon": {
+    "file": "knee_cannon.glb",
+    "auto_fit": true,
+    "fit_mode": "center",
+    "target_size": [5.8, 7.8, 23.6],
+    "anchor_offset": [0.0, 0.0, -5.4],
+    "rot_deg": [0.0, 0.0, 0.0],
+    "scale_mul": 1.0,
+    "override_shader": false
+  },
+  "crawler_treads": {
+    "file": "crawler_treads.glb",
+    "auto_fit": true,
+    "fit_mode": "center",
+    "target_size": [13.0, 24.4, 6.8],
+    "anchor_offset": [0.0, -29.0, 12.4],
+    "rot_deg": [0.0, 0.0, 0.0],
+    "scale_mul": 1.0,
+    "override_shader": false
+  }
+}

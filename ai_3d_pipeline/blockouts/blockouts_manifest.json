@@ -1,0 +1,90 @@
+{
+  "cluster_01a_head_robo": {
+    "obj": "blockouts/cluster_01a_head_robo.obj",
+    "glb": "blockouts/cluster_01a_head_robo.glb",
+    "dimensions_m": {
+      "x": 16.46,
+      "y": 13.9,
+      "z": 12.53
+    },
+    "triangles": 768,
+    "glb_bytes": 55904
+  },
+  "cluster_01b_anubian_crest": {
+    "obj": "blockouts/cluster_01b_anubian_crest.obj",
+    "glb": "blockouts/cluster_01b_anubian_crest.glb",
+    "dimensions_m": {
+      "x": 12.42,
+      "y": 16.71,
+      "z": 10.2
+    },
+    "triangles": 168,
+    "glb_bytes": 18164
+  },
+  "cluster_02_chest_core": {
+    "obj": "blockouts/cluster_02_chest_core.obj",
+    "glb": "blockouts/cluster_02_chest_core.glb",
+    "dimensions_m": {
+      "x": 19.6,
+      "y": 18.8,
+      "z": 2.7
+    },
+    "triangles": 84,
+    "glb_bytes": 9968
+  },
+  "cluster_02_chest_volcanic": {
+    "obj": "blockouts/cluster_02_chest_volcanic.obj",
+    "glb": "blockouts/cluster_02_chest_volcanic.glb",
+    "dimensions_m": {
+      "x": 28.64,
+      "y": 28.25,
+      "z": 36.41
+    },
+    "triangles": 216,
+    "glb_bytes": 22572
+  },
+  "cluster_03_shoulder_arm_l": {
+    "obj": "blockouts/cluster_03_shoulder_arm_l.obj",
+    "glb": "blockouts/cluster_03_shoulder_arm_l.glb",
+    "dimensions_m": {
+      "x": 14.65,
+      "y": 54.88,
+      "z": 16.1
+    },
+    "triangles": 724,
+    "glb_bytes": 53048
+  },
+  "cluster_04a_knee_cannon": {
+    "obj": "blockouts/cluster_04a_knee_cannon.obj",
+    "glb": "blockouts/cluster_04a_knee_cannon.glb",
+    "dimensions_m": {
+      "x": 5.7,
+      "y": 7.6,
+      "z": 23.55
+    },
+    "triangles": 372,
+    "glb_bytes": 27768
+  },
+  "cluster_04b_crawler_treads": {
+    "obj": "blockouts/cluster_04b_crawler_treads.obj",
+    "glb": "blockouts/cluster_04b_crawler_treads.glb",
+    "dimensions_m": {
+      "x": 13.0,
+      "y": 24.4,
+      "z": 7.0
+    },
+    "triangles": 636,
+    "glb_bytes": 42988
+  },
+  "dekabase_robo_full_blockout": {
+    "obj": "blockouts/dekabase_robo_full_blockout.obj",
+    "glb": "blockouts/dekabase_robo_full_blockout.glb",
+    "dimensions_m": {
+      "x": 51.5,
+      "y": 88.5,
+      "z": 37.21
+    },
+    "triangles": 4748,
+    "glb_bytes": 316260
+  }
+}

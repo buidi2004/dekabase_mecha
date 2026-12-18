@@ -1,0 +1,50 @@
+# DekaBase S.P.D. Blockout Materials (cluster_02_chest_volcanic)
+
+newmtl Mat_Anubicium_White
+Kd 0.9200 0.9400 0.9800
+Ke 0.0000 0.0000 0.0000
+Pm 0.260
+Pr 0.260
+d 1.0
+
+newmtl Mat_Anubicium_Blue
+Kd 0.0700 0.2700 0.7200
+Ke 0.0000 0.0000 0.0000
+Pm 0.460
+Pr 0.240
+d 1.0
+
+newmtl Mat_Anubicium_Dark
+Kd 0.1100 0.1300 0.1800
+Ke 0.0000 0.0000 0.0000
+Pm 0.680
+Pr 0.400
+d 1.0
+
+newmtl Mat_Anubicium_Silver
+Kd 0.7300 0.7800 0.8500
+Ke 0.0000 0.0000 0.0000
+Pm 0.820
+Pr 0.230
+d 1.0
+
+newmtl Mat_Chest_Grid
+Kd 0.1000 0.5800 0.8500
+Ke 0.7500 0.5800 0.1500
+Pm 0.300
+Pr 0.220
+d 1.0
+
+newmtl Mat_Siren_Red
+Kd 0.9800 0.1200 0.1200
+Ke 0.8500 0.1200 0.1000
+Pm 0.120
+Pr 0.150
+d 1.0
+
+newmtl Mat_Decal_SPD
+Kd 0.9800 0.7800 0.1600
+Ke 0.2800 0.2100 0.0400
+Pm 0.650
+Pr 0.220
+d 1.0

@@ -1,0 +1,88 @@
+{
+  "asset": "AR_DekaBase_TransformRig_Pass2",
+  "bones_total": 21,
+  "meshes_total": 20,
+  "meshes": [
+    "SM_TF_LowerBase",
+    "SM_TF_TailToe_L",
+    "SM_TF_TailToe_R",
+    "SM_TF_TurretArm_L",
+    "SM_TF_TurretHead_L",
+    "SM_TF_TurretArm_R",
+    "SM_TF_TurretHead_R",
+    "SM_TF_MidWaist",
+    "SM_TF_UpperHull",
+    "SM_TF_ParallelogramStrut",
+    "SM_TF_UnderBellyTreads",
+    "SM_TF_ChestWing_L",
+    "SM_TF_ChestWing_R",
+    "SM_TF_ShoulderPod_L",
+    "SM_TF_ShoulderPod_R",
+    "SM_TF_DogHead_Turntable",
+    "SM_TF_DogHead_Jaw",
+    "SM_TF_RoboFaceplate",
+    "SM_TF_ForearmWheel_L",
+    "SM_TF_ForearmWheel_R"
+  ],
+  "tris": 108044,
+  "size_mb": 5.84,
+  "animations": [
+    "AN_Film_HQ_To_Crawler",
+    "AN_Film_Crawler_To_Robo",
+    "AN_Film_Robo_To_Crawler",
+    "AN_Film_Crawler_To_HQ"
+  ],
+  "pose_bounds": {
+    "HQ_f1": {
+      "x": [
+        -25.78,
+        25.78
+      ],
+      "y": [
+        -22.82,
+        22.75
+      ],
+      "z": [
+        0.0,
+        68.0
+      ],
+      "w": 51.56,
+      "l": 45.57,
+      "h": 68.0
+    },
+    "Crawler_f180": {
+      "x": [
+        -25.78,
+        25.78
+      ],
+      "y": [
+        -40.92,
+        42.22
+      ],
+      "z": [
+        0.0,
+        44.0
+      ],
+      "w": 51.56,
+      "l": 83.14,
+      "h": 44.0
+    },
+    "Robo_f210": {
+      "x": [
+        -34.85,
+        34.85
+      ],
+      "y": [
+        -33.3,
+        16.91
+      ],
+      "z": [
+        -0.0,
+        89.2
+      ],
+      "w": 69.69,
+      "l": 50.21,
+      "h": 89.2
+    }
+  }
+}

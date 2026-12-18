@@ -1,0 +1,42 @@
+# Godot 4+ caches and exports
+.godot/
+*.translation
+export_presets.cfg
+*.export_presets.cfg
+
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+work/.audio_venv/
+
+# Heavy scratch, renders, raw sources & Blender backups (keep repo lightweight)
+work/
+renders/
+blender/
+references/
+*.blend1
+*.blend2
+
+# Raw / intermediate neural & base-mesh assets not loaded directly by Godot runtime
+assets/base_meshes/
+assets/neural_inputs/
+assets/neural_parts/
+assets/raw_imports/
+
+# Root temporary QA screenshot dumps
+/qa_dragon_fire_breath_vs_robo
+/qa_dragon_idle_roar
+/qa_dragon_walk_stomp
+/qa_robo_volcanic_vs_dragon
+
+# Tooling runtime & IDE/OS noise
+.github/modernize/
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+.env
+.env.*

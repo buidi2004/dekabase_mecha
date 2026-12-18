@@ -1,0 +1,143 @@
+{
+  "asset": "AR_DekaBase_Robo",
+  "category": "mecha / giant_robot",
+  "scale_unit": "1 unit = 1 meter (Blender Z-up -Y forward -> glTF +Y up)",
+  "rig": {
+    "armature": "Armature_DekaBase",
+    "bones_total": 36,
+    "active_mesh_bones": 24,
+    "animations": [
+      "Pose_Robo",
+      "Pose_Base",
+      "Anim_Base_To_Crawler",
+      "Anim_Crawler_To_Robo",
+      "Anim_Volcanic_Open",
+      "AN_DekaBase_Idle_Scan",
+      "AN_DekaBase_Look_Sweep",
+      "AN_DekaBase_Walk",
+      "AN_DekaBase_Walk_Back",
+      "AN_DekaBase_Sprint_Charge",
+      "AN_DekaBase_Brake_Skid_Stop",
+      "AN_DekaBase_Turn_L",
+      "AN_DekaBase_Turn_R",
+      "AN_DekaBase_Strafe_L",
+      "AN_DekaBase_Strafe_R",
+      "AN_DekaBase_MegaPunch",
+      "AN_DekaBase_Double_Hammer",
+      "AN_DekaBase_Uppercut_Sky",
+      "AN_DekaBase_Backhand_Sweep",
+      "AN_DekaBase_Shield_Bash",
+      "AN_DekaBase_Head_Butt_Ram",
+      "AN_DekaBase_Low_Sweep_Kick",
+      "AN_DekaBase_Heavy_Stomp_Quake",
+      "AN_DekaBase_Catch_Rope_Throw",
+      "AN_DekaBase_FingerMissile",
+      "AN_DekaBase_KneeLaser",
+      "AN_DekaBase_Shoulder_Cannon",
+      "AN_DekaBase_Guard",
+      "AN_DekaBase_Guard_Impact",
+      "AN_DekaBase_Knee_Drop_Brace",
+      "AN_DekaBase_VolcanicBuster",
+      "AN_DekaBase_Full_Burst_AllOut",
+      "AN_DekaBase_Battle_Ready_Intro",
+      "AN_DekaBase_Hero_Salute",
+      "AN_DekaBase_Emergency_RollCall",
+      "AN_DekaBase_Power_Roar",
+      "AN_DekaBase_Landing_Heavy",
+      "AN_DekaBase_Crouch_Inspect",
+      "AN_DekaBase_LookUp_LeanBack",
+      "AN_DekaBase_Hit_Stagger_Back",
+      "AN_DekaBase_Hit_Stagger_Side",
+      "AN_DekaBase_Knockdown_Back",
+      "AN_DekaBase_Knockdown_Side"
+    ],
+    "weapon_markers": [
+      "Muzzle_VolcanicBuster",
+      "Muzzle_CatchRope",
+      "Bridge_Eye_Anchor",
+      "Bridge_Eye_Command",
+      "Bridge_Eye_Helm",
+      "Muzzle_Finger_R1",
+      "Muzzle_Finger_R2",
+      "Muzzle_Finger_R3",
+      "Muzzle_Finger_R4",
+      "Muzzle_Finger_R5",
+      "Muzzle_Finger_L1",
+      "Muzzle_Finger_L2",
+      "Muzzle_Finger_L3",
+      "Muzzle_Finger_L4",
+      "Muzzle_Finger_L5",
+      "Muzzle_KneeBeam_R",
+      "Muzzle_KneeBeam_L"
+    ]
+  },
+  "bounds_meters_rest": {
+    "x": [
+      -32.358,
+      32.357
+    ],
+    "y": [
+      -21.37,
+      25.278
+    ],
+    "z": [
+      -0.0,
+      89.6633
+    ],
+    "width_total_m": 64.715,
+    "depth_total_m": 46.649,
+    "height_total_m": 89.663
+  },
+  "optimization_summary": {
+    "legacy_meshes": 1113,
+    "source_blend_meshes": 1347,
+    "optimized_meshes": 24,
+    "optimized_draw_call_primitives": 146,
+    "optimized_unique_materials": 35,
+    "draw_call_reduction_factor": 46.4,
+    "legacy_tris": 231410,
+    "optimized_lod0_tris": 118598,
+    "optimized_lod1_tris": 30822,
+    "legacy_size_mb": 10.25,
+    "optimized_lod0_mb": 10.63,
+    "optimized_lod1_mb": 4.72
+  },
+  "exports": {
+    "lod0": {
+      "path": "assets/models/dekabase.glb",
+      "meshes": [
+        "SM_Robo_Pelvis_LOD0",
+        "SM_Robo_Leg_Upper_R_LOD0",
+        "SM_Robo_Leg_Lower_R_LOD0",
+        "SM_Robo_Knee_Cannon_R_LOD0",
+        "SM_Robo_Foot_R_LOD0",
+        "SM_Robo_Leg_Upper_L_LOD0",
+        "SM_Robo_Leg_Lower_L_LOD0",
+        "SM_Robo_Knee_Cannon_L_LOD0",
+        "SM_Robo_Foot_L_LOD0",
+        "SM_Robo_Torso_Upper_LOD0",
+        "SM_Robo_Anubian_Crest_LOD0",
+        "SM_Robo_Volcanic_Core_LOD0",
+        "SM_Robo_Chest_Hatch_R_LOD0",
+        "SM_Robo_Chest_Hatch_L_LOD0",
+        "SM_Robo_Shoulder_R_LOD0",
+        "SM_Robo_UpperArm_R_LOD0",
+        "SM_Robo_Forearm_R_LOD0",
+        "SM_Robo_Hand_R_LOD0",
+        "SM_Robo_Shoulder_L_LOD0",
+        "SM_Robo_UpperArm_L_LOD0",
+        "SM_Robo_Forearm_L_LOD0",
+        "SM_Robo_Hand_L_LOD0",
+        "SM_Robo_Robo_Head_LOD0",
+        "SM_Robo_Chest_MidGold_LOD0"
+      ],
+      "tris": 118598,
+      "size_mb": 10.63
+    },
+    "lod1": {
+      "path": "assets/models/dekabase_lod1.glb",
+      "tris": 30822,
+      "size_mb": 4.72
+    }
+  }
+}

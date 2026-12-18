@@ -1,0 +1,45 @@
+{
+  "asset": "AR_DekaBase_HQ",
+  "category": "architecture / hero_building",
+  "scale_unit": "1 unit = 1 meter (Blender Z-up -Y forward -> glTF +Y up)",
+  "bounds_meters": {
+    "x": [
+      -25.78,
+      25.78
+    ],
+    "y": [
+      -23.7,
+      19.74
+    ],
+    "z": [
+      0.0,
+      68.0
+    ],
+    "width_total_m": 51.56,
+    "depth_total_m": 43.44,
+    "height_total_m": 68.0
+  },
+  "exports": {
+    "lod0": {
+      "path": "assets/models/dekabase_hq.glb",
+      "meshes": [
+        "AR_DekaBase_HQ_LowerPaws_LOD0",
+        "AR_DekaBase_HQ_MidNoseAtrium_LOD0",
+        "AR_DekaBase_HQ_SideWallsWings_LOD0",
+        "AR_DekaBase_HQ_DogHeadRoof_LOD0",
+        "AR_DekaBase_HQ_RearBulkhead_LOD0"
+      ],
+      "tris": 56224,
+      "size_mb": 3.38
+    },
+    "lod1": {
+      "path": "assets/models/dekabase_hq_lod1.glb",
+      "tris": 15738,
+      "size_mb": 1.38
+    }
+  },
+  "inferred_parts": [
+    "Closed-bay interior hangar shadow backing behind ground storefront & canyon doors",
+    "Upper rear black bulkhead micro-panel layout & 4-circle thruster pods derived from Bandai DX rear ortho (merc_b_04.jpg) fused with Toei miniature rear-3/4 monoliths (uvfa_016.jpg)"
+  ]
+}
