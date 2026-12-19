@@ -83,7 +83,7 @@ var _time := 0.0
 var _qa_freeze_vfx := false
 var _qa_freeze_beat0 := false
 
-# Pooled lightweight VFX meshes/materials (Volumetric Sunlit Toei Dust + Steam + 3D Asphalt Debris + Sparks!)
+# Pre-allocated Zero-Alloc VFX pools (Volumetric Sunlit Toei Dust + Steam + 3D Asphalt Debris + Sparks + Rings!)
 var _steam_fade_mats: Array[ShaderMaterial] = []
 var _dust_fade_mats: Array[ShaderMaterial] = []
 var _mat_spark: ShaderMaterial
@@ -92,14 +92,72 @@ var _mesh_puff: SphereMesh
 var _mesh_spark: BoxMesh
 var _mesh_debris: BoxMesh
 var _active_puffs: Array[Dictionary] = []
+var _pool_puffs: Array[MeshInstance3D] = []
+var _pool_debris: Array[MeshInstance3D] = []
+var _pool_sparks: Array[MeshInstance3D] = []
+var _pool_rings: Array[MeshInstance3D] = []
+var _bg_load_started := false
+var _bg_load_delay := 0.35
+var _bg_poll_cd := 0.0
+var _bg_prewarm_frames := 0
+var _vfx_warm_done := false
+var _bg_thread: Thread = null
+var _bg_gltf_doc: GLTFDocument = null
+var _bg_gltf_state: GLTFState = null
+var _bg_gltf_ready := false
+var _bg_gltf_failed := false
 
 
 func _ready() -> void:
 	name = "DekaBaseTransformDirector"
 	_init_vfx_resources()
-	# Pass 17 Zero-Visual-Loss Lazy Loading: defer 5.7MB/22MB-VRAM `dekabase_transform.glb` until transformation starts!
 	_setup_director_camera()
 	visible = false
+	_start_background_preload()
+
+
+func _exit_tree() -> void:
+	if _bg_thread != null and _bg_thread.is_started():
+		_bg_thread.wait_to_finish()
+	_bg_thread = null
+
+
+func _start_background_preload() -> void:
+	if _bg_load_started or _rig_node != null:
+		return
+	_bg_load_started = true
+	if ResourceLoader.exists(GLB_TRANSFORM):
+		ResourceLoader.load_threaded_request(GLB_TRANSFORM)
+		return
+	var abs_path := ProjectSettings.globalize_path(GLB_TRANSFORM)
+	var src_p := ""
+	if FileAccess.file_exists(abs_path):
+		src_p = abs_path
+	elif FileAccess.file_exists(GLB_TRANSFORM):
+		src_p = GLB_TRANSFORM
+	else:
+		_bg_gltf_failed = true
+		return
+	_bg_thread = Thread.new()
+	_bg_thread.start(Callable(self, "_bg_parse_gltf_worker").bind(src_p))
+
+
+func _bg_parse_gltf_worker(src_path: String) -> void:
+	var doc := GLTFDocument.new()
+	var st := GLTFState.new()
+	var err := ERR_FILE_NOT_FOUND
+	if src_path.begins_with("res://"):
+		var buf := FileAccess.get_file_as_bytes(src_path)
+		if not buf.is_empty():
+			err = doc.append_from_buffer(buf, "res://assets/models/", st)
+	else:
+		err = doc.append_from_file(src_path, st)
+	if err == OK:
+		_bg_gltf_doc = doc
+		_bg_gltf_state = st
+		_bg_gltf_ready = true
+	else:
+		_bg_gltf_failed = true
 
 
 func _init_vfx_resources() -> void:
@@ -273,6 +331,124 @@ void fragment() {
 """
 	_mat_ring = ShaderMaterial.new(); _mat_ring.shader = sh_ring
 
+	# Pre-allocate reusable VFX MeshInstance3D pools (ZERO `new()` / `add_child()` / `queue_free()` hitches on impact beats!)
+	_pool_puffs.clear()
+	for _pi in range(64):
+		var pmi := MeshInstance3D.new()
+		pmi.mesh = _mesh_puff; pmi.material_override = _dust_fade_mats[0]
+		pmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		pmi.visible = false
+		_vfx_root.add_child(pmi)
+		_pool_puffs.append(pmi)
+	_pool_debris.clear()
+	for _di in range(40):
+		var dmi := MeshInstance3D.new()
+		dmi.mesh = _mesh_debris; dmi.material_override = _mat_debris
+		dmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		dmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		dmi.visible = false
+		_vfx_root.add_child(dmi)
+		_pool_debris.append(dmi)
+	_pool_sparks.clear()
+	for _si in range(24):
+		var smi := MeshInstance3D.new()
+		smi.mesh = _mesh_spark; smi.material_override = _mat_spark
+		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		smi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		smi.visible = false
+		_vfx_root.add_child(smi)
+		_pool_sparks.append(smi)
+	_pool_rings.clear()
+	for _ri in range(6):
+		var rmi := MeshInstance3D.new()
+		rmi.mesh = _mesh_ring; rmi.material_override = _mat_ring
+		rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		rmi.visible = false
+		_vfx_root.add_child(rmi)
+		_pool_rings.append(rmi)
+
+
+func poll_background_preload(dt: float) -> void:
+	## Async background-thread GLTF parse + 2-frame invisible Vulkan pipeline warm-up -> ZERO 220ms [F5] freeze & ZERO 54ms B2 shader stutter!
+	if active or _qa_freeze_vfx or _qa_freeze_beat0:
+		return
+	if _rig_node == null:
+		if _bg_gltf_failed:
+			return
+		if not _bg_load_started:
+			_start_background_preload()
+			return
+		_bg_poll_cd -= dt
+		if _bg_poll_cd > 0.0:
+			return
+		_bg_poll_cd = 0.04
+		if _bg_gltf_ready:
+			if _bg_thread != null and _bg_thread.is_started():
+				_bg_thread.wait_to_finish()
+			_bg_thread = null
+			_bg_gltf_ready = false
+			if _bg_gltf_doc != null and _bg_gltf_state != null:
+				var gen := _bg_gltf_doc.generate_scene(_bg_gltf_state)
+				_bg_gltf_doc = null
+				_bg_gltf_state = null
+				if gen != null and gen is Node3D:
+					_rig_node = gen as Node3D
+					_rig_node.rotation_degrees.y = 180.0
+					GlbLoaderUtil.optimize_scene_materials(_rig_node, true, true)
+					_rig_node.name = "Rig_DekaBase_Transform"
+					add_child(_rig_node)
+					_anim = GlbLoaderUtil.find_animation_player(_rig_node)
+					if _anim != null:
+						for n in _anim.get_animation_list():
+							GlbLoaderUtil.set_anim_loop(_anim, n, false)
+					_rig_node.visible = true
+					_bg_prewarm_frames = 2
+			return
+		if ResourceLoader.exists(GLB_TRANSFORM):
+			var st := ResourceLoader.load_threaded_get_status(GLB_TRANSFORM)
+			if st == ResourceLoader.THREAD_LOAD_LOADED:
+				var packed := ResourceLoader.load_threaded_get(GLB_TRANSFORM) as PackedScene
+				if packed != null:
+					GlbLoaderUtil._packed_scene_cache[GLB_TRANSFORM] = packed
+				_load_transform_rig()
+				if _rig_node != null:
+					_rig_node.visible = true
+				_bg_prewarm_frames = 2
+			elif st == ResourceLoader.THREAD_LOAD_FAILED or st == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+				_load_transform_rig()
+				if _rig_node == null:
+					_bg_gltf_failed = true
+				else:
+					_bg_prewarm_frames = 2
+	elif _bg_prewarm_frames > 0:
+		_bg_prewarm_frames -= 1
+		if _bg_prewarm_frames == 1:
+			# 1-frame tiny scale=0.0001 GPU pipeline warm touching Transform Rig + ALL 5 custom VFX shaders!
+			scale = Vector3(0.0001, 0.0001, 0.0001)
+			visible = true
+			if _rig_node != null: _rig_node.visible = true
+			if _pool_puffs.size() >= 2:
+				_pool_puffs[0].material_override = _steam_fade_mats[0]; _pool_puffs[0].visible = true
+				_pool_puffs[1].material_override = _dust_fade_mats[0]; _pool_puffs[1].visible = true
+			if not _pool_debris.is_empty(): _pool_debris[0].visible = true
+			if not _pool_sparks.is_empty(): _pool_sparks[0].visible = true
+			if not _pool_rings.is_empty(): _pool_rings[0].visible = true
+			_set_wheel_strobes_visible(true)
+			_set_eye_glint_intensity(0.5)
+		elif _bg_prewarm_frames == 0:
+			visible = false
+			scale = Vector3.ONE
+			if _pool_puffs.size() >= 2:
+				_pool_puffs[0].visible = false; _pool_puffs[1].visible = false
+			if not _pool_debris.is_empty(): _pool_debris[0].visible = false
+			if not _pool_sparks.is_empty(): _pool_sparks[0].visible = false
+			if not _pool_rings.is_empty(): _pool_rings[0].visible = false
+			_set_wheel_strobes_visible(false)
+			_set_eye_glint_intensity(0.0)
+			_vfx_warm_done = true
+
 
 func _load_transform_rig() -> void:
 	_rig_node = GlbLoaderUtil.load_glb_scene(GLB_TRANSFORM, true)
@@ -301,13 +477,41 @@ func _setup_director_camera() -> void:
 
 func _ensure_rig_loaded() -> void:
 	if _rig_node == null:
-		_load_transform_rig()
+		if _bg_thread != null and _bg_thread.is_started():
+			_bg_thread.wait_to_finish()
+		_bg_thread = null
+		if _bg_gltf_ready and _bg_gltf_doc != null and _bg_gltf_state != null:
+			_bg_gltf_ready = false
+			var gen := _bg_gltf_doc.generate_scene(_bg_gltf_state)
+			_bg_gltf_doc = null
+			_bg_gltf_state = null
+			if gen != null and gen is Node3D:
+				_rig_node = gen as Node3D
+				_rig_node.rotation_degrees.y = 180.0
+				GlbLoaderUtil.optimize_scene_materials(_rig_node, true, true)
+				_rig_node.name = "Rig_DekaBase_Transform"
+				add_child(_rig_node)
+				_anim = GlbLoaderUtil.find_animation_player(_rig_node)
+				if _anim != null:
+					for n in _anim.get_animation_list():
+						GlbLoaderUtil.set_anim_loop(_anim, n, false)
+		elif _bg_load_started and ResourceLoader.exists(GLB_TRANSFORM):
+			var st := ResourceLoader.load_threaded_get_status(GLB_TRANSFORM)
+			if st == ResourceLoader.THREAD_LOAD_LOADED:
+				var packed := ResourceLoader.load_threaded_get(GLB_TRANSFORM) as PackedScene
+				if packed != null:
+					GlbLoaderUtil._packed_scene_cache[GLB_TRANSFORM] = packed
+		if _rig_node == null:
+			_load_transform_rig()
+	if scale != Vector3.ONE:
+		scale = Vector3.ONE
+	_bg_prewarm_frames = 0
 
 
 func has_rig() -> bool:
 	if _rig_node != null and _anim != null:
 		return true
-	return ResourceLoader.exists(GLB_TRANSFORM) or FileAccess.file_exists(ProjectSettings.globalize_path(GLB_TRANSFORM))
+	return ResourceLoader.exists(GLB_TRANSFORM) or FileAccess.file_exists(ProjectSettings.globalize_path(GLB_TRANSFORM)) or FileAccess.file_exists(GLB_TRANSFORM)
 
 
 func start_sequence(from_form: int, to_form: int, from_cockpit: bool, was_1p: bool) -> bool:
@@ -336,7 +540,7 @@ func start_sequence(from_form: int, to_form: int, from_cockpit: bool, was_1p: bo
 
 	# 1) Beat 0 — 4-Shot Toei Bridge Activation Montage (inside Bridge) OR Remote Hub License Launch Cut-In!
 	var hl := "D.B.D.S. · DEKABASE CRAWLER LAUNCH!!" if to_form == 1 else ("CHOUKYODAI KIDOU!! DEKABASE ROBO!!" if to_form == 2 else "D.B.D.S. · BASE RECALL SEQUENCE")
-	var sub := "SWP34 LOCK · LICENSE/IN · STAND BY!"
+	var sub := "SUPER MAGNETIC LOCK · LICENSE/IN · STAND BY!"
 	if from_cockpit and bridge != null:
 		_queue.append({"kind": "COCKPIT_BEAT0", "dur": 2.20, "headline": hl, "subline": sub, "from": from_form, "to": to_form})
 	elif (not from_cockpit) and foot_commander != null:
@@ -543,7 +747,7 @@ func _advance_stage() -> void:
 		_current_shot_slate = "SHOT A1 · crwl_3s"
 		var pilot_nm := "DEKARED #01 · BANBAN AKAZA" if pilot_role == "dekared" else "CHỈ HUY DOGGIE KRUGER"
 		var lic_nm := "SP LICENSE #01" if pilot_role == "dekared" else "MASTER LICENSE"
-		beat_callout.emit(pilot_nm, "BÁO ĐỘNG ĐỎ! SWP34 — CẮM %s — %s" % [lic_nm, str(_cur_stage["headline"])])
+		beat_callout.emit(pilot_nm, "BÁO ĐỘNG ĐỎ! SUPER MAGNETIC — CẮM %s — %s" % [lic_nm, str(_cur_stage["headline"])])
 		cinema_beat_title.emit("D.B.D.S.  ·  COMMANDER LAUNCH!", str(_cur_stage["headline"]), Color(1.0, 0.34, 0.24))
 		_apply_active_camera()
 
@@ -607,10 +811,12 @@ func _advance_stage() -> void:
 		_stage_t = 0.0
 		_current_shot_slate = "SHOT C6 · uvfa_022 BLACKOUT"
 		if bridge != null:
+			# Cut straight into Form 2A (Robo Solo Bare Deck — `rkyv_wide_135s` & `uvfa_022` BLACKOUT) before Surge deploys the 5 Team Stations!
+			bridge.set_team_stations_deployed(false, true)
 			bridge.set_bridge_state(true, false, 2)
 			bridge.set_pilot_head_hidden(false)
 			bridge.set_bridge_light_mode_instant(UniversalWalkableBridge.BridgeLightMode.BLACKOUT)
-			bridge.trigger_launch_activation("POWER REROUTING · 90° LOCK", "TÁI PHÂN BỔ NĂNG LƯỢNG · MỞ CỬA BƯỚM NGỰC VÀNG", _stage_dur + 0.25)
+			bridge.trigger_launch_activation("POWER REROUTING · 90° LOCK", "CHUYỂN BUỒNG LÁI CHIẾN ĐẤU ROBO (2A ĐƠN CHỈ HUY) — TÁI PHÂN BỔ NĂNG LƯỢNG!", _stage_dur + 0.25)
 			bridge.play_pilot_impact_brace()
 		if sfx:
 			sfx.set_transform_klaxon(false)
@@ -650,6 +856,12 @@ func _apply_active_camera() -> void:
 	if not active:
 		return
 	var is_bridge_stage := (_stage_kind == "COCKPIT_BEAT0" or _stage_kind == "BRIDGE_BLACKOUT_SURGE")
+	for sl in _siren_lights:
+		if is_instance_valid(sl):
+			sl.visible = not is_bridge_stage
+	var want_street_cmd := (cam_mode == CamMode.FIRST_PERSON_OR_STREET and not _in_cockpit_trigger and not (is_bridge_stage and cam_mode == CamMode.TOEI_DIRECTOR))
+	if not want_street_cmd and foot_commander != null and foot_commander.has_method("set_active_mode") and bool(foot_commander.get("is_active")):
+		foot_commander.call("set_active_mode", false)
 	if is_bridge_stage and cam_mode == CamMode.TOEI_DIRECTOR and bridge != null and bridge.cam_action_cutin != null:
 		bridge.visible = true
 		bridge.set_bridge_state(true, false, start_form if _stage_kind == "COCKPIT_BEAT0" else 2)
@@ -729,11 +941,16 @@ func step(dt: float) -> void:
 	_quake_roll_vel += (-44.0 * _quake_roll - 7.0 * _quake_roll_vel) * sdt
 	_quake_roll = clampf(_quake_roll + _quake_roll_vel * sdt, -4.2, 4.2)
 
-	# Pulse red emergency siren lights
+	# Pulse red emergency siren lights (strictly OFF during interior Cockpit Beat 0 & pitch-black Bridge Blackout!)
+	var is_br_stage := (_stage_kind == "COCKPIT_BEAT0" or _stage_kind == "BRIDGE_BLACKOUT_SURGE")
 	for i in _siren_lights.size():
-		var se := 12.0 * maxf(0.0, sin(_time * 11.0 + float(i) * PI))
-		_siren_lights[i].light_energy = se
-		_siren_lights[i].visible = (se > 0.01)
+		if is_br_stage:
+			_siren_lights[i].light_energy = 0.0
+			_siren_lights[i].visible = false
+		else:
+			var se := 12.0 * maxf(0.0, sin(_time * 11.0 + float(i) * PI))
+			_siren_lights[i].light_energy = se
+			_siren_lights[i].visible = (se > 0.01)
 
 	_apply_deterministic_stage_frame(false)
 
@@ -821,8 +1038,8 @@ func _step_beat0(p: float, is_scrub: bool) -> void:
 		var t := smoothstep(0.0, 1.0, p / 0.25)
 		bridge.aim_action_cutin_local(Vector3(lerpf(0.96, 0.84, t), 1.10, -0.56), Vector3(0.0, 1.38, -0.18), 50.0, 11.0)
 	elif p < 0.46:
-		# A2 (`ep49_110s.jpg`): Tight 45° top-down macro on SWP34 illuminated white buttons + green jewel pilot LED!
-		_current_shot_slate = "SHOT A2 · ep49_110s SWP34"
+		# A2 (`ep49_110s.jpg`): Tight 45° top-down macro on SUPER MAGNETIC illuminated white buttons + green jewel pilot LED!
+		_current_shot_slate = "SHOT A2 · ep49_110s SUPER MAGNETIC"
 		var t := smoothstep(0.0, 1.0, (p - 0.25) / 0.21)
 		bridge.aim_action_cutin_local(Vector3(lerpf(-0.46, -0.32, t), 1.54, -0.78), Vector3(-0.42, 1.05, -1.25), 38.0, 0.0, true)
 	elif p < 0.68:
@@ -843,13 +1060,16 @@ func _step_bridge_blackout_surge(p: float, is_scrub: bool) -> void:
 		return
 	var is_surge := p >= 0.44
 	if _cue_once("c6_surge", p, 0.44, is_scrub):
+		# Surge deploys all 5 Team Stations smoothly out of the floor (`Form 2A -> Form 2B`, exact `uvfa_023` / `uvfa_44s`!)
+		bridge.set_team_stations_deployed(true, false)
 		bridge.set_bridge_light_mode_instant(UniversalWalkableBridge.BridgeLightMode.SURGE)
-		bridge.trigger_launch_activation("D.B.D.S.  ·  FULL POWER SURGE!!", "NĂNG LƯỢNG 100% — KHỞI ĐỘNG KÍNH MẮT ĐỎ RUBY!", 1.2)
+		bridge.trigger_launch_activation("D.B.D.S.  ·  FULL POWER SURGE!!", "TRIỂN KHAI 6 TRẠM CHIẾN ĐẤU (2B) — KHỞI ĐỘNG KÍNH MẮT ĐỎ RUBY!", 1.2)
 		if sfx:
 			sfx.play_transform_sfx("tf_robo_bridge_surge", 0.4)
 			sfx.play_transform_sfx("tf_pa_chime", -1.6, 1.14, true)
-		cinema_beat_title.emit("POWER SURGE!!  ·  uvfa_023", "BÙNG SÁNG TOÀN BUỒNG LÁI — SẴN SÀNG KÍCH HOẠT MẮT RUBY!", Color(0.55, 0.98, 1.0))
+		cinema_beat_title.emit("POWER SURGE!!  ·  uvfa_023", "BÙNG SÁNG BUỒNG LÁI DẠNG 2B — TRIỂN KHAI 6 TRẠM CHIẾN ĐẤU!", Color(0.55, 0.98, 1.0))
 	elif is_scrub:
+		bridge.set_team_stations_deployed(is_surge, true)
 		bridge.set_bridge_light_mode_instant(UniversalWalkableBridge.BridgeLightMode.SURGE if is_surge else UniversalWalkableBridge.BridgeLightMode.BLACKOUT)
 	_current_shot_slate = "SHOT C6 · uvfa_023 SURGE" if is_surge else "SHOT C6 · uvfa_022 BLACKOUT"
 	if cam_mode == CamMode.TOEI_DIRECTOR:
@@ -1039,11 +1259,15 @@ func _step_clip_cues_and_camera(clip_nm: String, p: float, is_scrub: bool) -> vo
 			cinema_beat_title.emit("ROBO HEAD LOCK  ·  uvfa_024..026", "XOAY MŨ ĐẦU CHÓ 180° · BÙNG SÁNG KÍNH MẮT ĐỎ RUBY!", Color(1.0, 0.16, 0.18))
 		if _cue_once("cr_visor_ignite", p, 0.84, is_scrub):
 			_ruby_visor_energy = 26.0
-			if _ruby_visor_light != null: _ruby_visor_light.light_energy = _ruby_visor_energy
+			if _ruby_visor_light != null:
+				_ruby_visor_light.light_energy = _ruby_visor_energy
+				_ruby_visor_light.visible = true
 		if _cue_once("cr_visor_flash", p, 0.90, is_scrub):
 			_ruby_flash = 0.88
 			_ruby_visor_energy = 32.0
-			if _ruby_visor_light != null: _ruby_visor_light.light_energy = _ruby_visor_energy
+			if _ruby_visor_light != null:
+				_ruby_visor_light.light_energy = _ruby_visor_energy
+				_ruby_visor_light.visible = true
 			ruby_flash_changed.emit(_ruby_flash)
 			# Authentic 2004 Toei Crimson Ruby Visor Sub-Boom + Crystalline Eye-Glint Chime (ZERO DekaMaster henshin reuse!)
 			if sfx: sfx.play_transform_sfx("tf_robo_visor_eye_glint", 0.8)
@@ -1180,19 +1404,27 @@ func _spawn_dust_burst(center: Vector3, count: int, spread_r: float, up_spd: flo
 		_add_puff(pos, vel, randf_range(1.6, 2.8), randf_range(4.8, 7.6), randf_range(0.95, 1.45), false)
 
 
+func _acquire_pool_mi(pool: Array[MeshInstance3D]) -> MeshInstance3D:
+	for mi in pool:
+		if is_instance_valid(mi) and not mi.visible:
+			mi.visible = true
+			return mi
+	return null
+
+
 func _spawn_debris_burst(center: Vector3, count: int = 12, spread_r: float = 18.0) -> void:
 	if _mesh_debris == null or _mat_debris == null:
 		return
 	for i in count:
+		var mi := _acquire_pool_mi(_pool_debris)
+		if mi == null:
+			break
 		var ang := randf_range(0.0, TAU)
 		var r := randf_range(spread_r * 0.2, spread_r)
-		var mi := MeshInstance3D.new()
-		mi.mesh = _mesh_debris; mi.material_override = _mat_debris
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.position = center + Vector3(cos(ang) * r, randf_range(1.2, 4.5), sin(ang) * r)
 		var sc := randf_range(0.80, 1.65)
 		mi.scale = Vector3(sc, sc * randf_range(0.55, 1.05), sc * randf_range(0.70, 1.35))
-		_vfx_root.add_child(mi)
+		mi.rotation = Vector3.ZERO
 		_active_puffs.append({
 			"node": mi,
 			"vel": Vector3(cos(ang) * randf_range(14.0, 30.0), randf_range(22.0, 38.0), sin(ang) * randf_range(14.0, 30.0)),
@@ -1203,27 +1435,24 @@ func _spawn_debris_burst(center: Vector3, count: int = 12, spread_r: float = 18.
 
 func _spawn_clamp_sparks(center: Vector3) -> void:
 	for i in 8:
-		var mi := MeshInstance3D.new()
-		mi.mesh = _mesh_spark
-		mi.material_override = _mat_spark
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mi := _acquire_pool_mi(_pool_sparks)
+		if mi == null:
+			break
 		mi.position = center
+		mi.scale = Vector3.ONE * 0.9
 		var dir := Vector3(randf_range(-1.0, 1.0), randf_range(-0.35, 1.0), randf_range(-1.0, 1.0)).normalized()
 		if dir.length_squared() > 0.01:
 			mi.basis = Basis.looking_at(dir, Vector3.UP)
-		_vfx_root.add_child(mi)
 		_active_puffs.append({"node": mi, "vel": dir * randf_range(20.0, 34.0), "t": 0.0, "dur": 0.34, "s0": 0.9, "s1": 0.12, "is_spark": true})
 
 
 func _add_puff(pos: Vector3, vel: Vector3, s0: float, s1: float, dur: float, is_steam: bool) -> void:
-	var mi := MeshInstance3D.new()
-	mi.mesh = _mesh_puff
+	var mi := _acquire_pool_mi(_pool_puffs)
+	if mi == null:
+		return
 	mi.material_override = _steam_fade_mats[0] if is_steam else _dust_fade_mats[0]
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	mi.position = pos
 	mi.scale = Vector3.ONE * s0
-	_vfx_root.add_child(mi)
 	_active_puffs.append({"node": mi, "vel": vel, "t": 0.0, "dur": dur, "s0": s0, "s1": s1, "is_spark": false, "is_steam": is_steam})
 
 
@@ -1235,7 +1464,7 @@ func _step_puffs(dt: float) -> void:
 		var mi := p["node"] as MeshInstance3D
 		var frac := float(p["t"]) / maxf(0.05, float(p["dur"]))
 		if frac >= 1.0 or not is_instance_valid(mi):
-			if is_instance_valid(mi): mi.queue_free()
+			if is_instance_valid(mi): mi.visible = false
 			_active_puffs.remove_at(i)
 		elif bool(p.get("is_debris", false)):
 			var dv := (p["vel"] as Vector3) + Vector3(0.0, -34.0 * dt, 0.0)
@@ -1261,14 +1490,11 @@ func _step_puffs(dt: float) -> void:
 
 
 func _spawn_seismic_ring(pos: Vector3, max_sc: float = 3.8) -> void:
-	var mi := MeshInstance3D.new()
-	mi.mesh = _mesh_ring
-	mi.material_override = _mat_ring
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	var mi := _acquire_pool_mi(_pool_rings)
+	if mi == null:
+		return
 	mi.position = pos
 	mi.scale = Vector3(0.45, 0.24, 0.45)
-	_vfx_root.add_child(mi)
 	_active_rings.append({"node": mi, "t": 0.0, "dur": 0.68, "max_sc": max_sc})
 
 
@@ -1280,7 +1506,7 @@ func _step_rings(dt: float) -> void:
 		var mi := r["node"] as MeshInstance3D
 		var frac := float(r["t"]) / maxf(0.05, float(r["dur"]))
 		if frac >= 1.0 or not is_instance_valid(mi):
-			if is_instance_valid(mi): mi.queue_free()
+			if is_instance_valid(mi): mi.visible = false
 			_active_rings.remove_at(i)
 		else:
 			var sc := lerpf(0.45, float(r["max_sc"]), smoothstep(0.0, 1.0, frac))
@@ -1293,13 +1519,15 @@ func clear_vfx() -> void:
 	_qa_freeze_beat0 = false
 	_set_wheel_strobes_visible(false)
 	_set_eye_glint_intensity(0.0)
-	for p in _active_puffs:
-		if is_instance_valid(p["node"]):
-			(p["node"] as Node).queue_free()
+	for pm in _pool_puffs:
+		if is_instance_valid(pm): pm.visible = false
+	for dm in _pool_debris:
+		if is_instance_valid(dm): dm.visible = false
+	for sm in _pool_sparks:
+		if is_instance_valid(sm): sm.visible = false
+	for rm in _pool_rings:
+		if is_instance_valid(rm): rm.visible = false
 	_active_puffs.clear()
-	for r in _active_rings:
-		if is_instance_valid(r["node"]):
-			(r["node"] as Node).queue_free()
 	_active_rings.clear()
 	_emerald_energy = 0.0
 	_ruby_visor_energy = 0.0
@@ -1311,12 +1539,52 @@ func clear_vfx() -> void:
 		_ruby_visor_light.visible = false
 
 
+func cancel_sequence() -> void:
+	## Synchronously aborts an active transform sequence without firing sequence_finished (used by instant set_form resets).
+	var was_act := active
+	active = false
+	paused = false
+	visible = false
+	clear_vfx()
+	_stage_kind = ""
+	_ruby_flash = 0.0
+	ruby_flash_changed.emit(0.0)
+	_shake = 0.0
+	_quake_pos = Vector3.ZERO; _quake_vel = Vector3.ZERO
+	_quake_roll = 0.0; _quake_roll_vel = 0.0
+	if _cam_dof_attr != null:
+		_cam_dof_attr.dof_blur_far_enabled = false
+	if was_act and sfx:
+		sfx.stop_transform_audio(false)
+	_rig_rebound_y = 0.0
+	if _rig_node != null:
+		_rig_node.position.y = 0.0
+	if _anim != null:
+		_anim.stop()
+		_anim.active = false
+	if bridge != null:
+		bridge.rotation_degrees.x = 0.0
+		bridge.set_bridge_light_mode(UniversalWalkableBridge.BridgeLightMode.NORMAL)
+		if target_form == 2 and not bridge.team_stations_deployed:
+			bridge.set_team_stations_deployed(true, true)
+	for sl in _siren_lights:
+		sl.light_energy = 0.0
+		sl.visible = false
+
+
 func _finish_all(keep_fanfare: bool = true) -> void:
 	active = false
 	paused = false
 	visible = false
 	clear_vfx()
 	_stage_kind = ""
+	_ruby_flash = 0.0
+	ruby_flash_changed.emit(0.0)
+	_shake = 0.0
+	_quake_pos = Vector3.ZERO; _quake_vel = Vector3.ZERO
+	_quake_roll = 0.0; _quake_roll_vel = 0.0
+	if _cam_dof_attr != null:
+		_cam_dof_attr.dof_blur_far_enabled = false
 	if sfx:
 		sfx.stop_transform_audio(keep_fanfare)
 	_rig_rebound_y = 0.0
@@ -1328,6 +1596,8 @@ func _finish_all(keep_fanfare: bool = true) -> void:
 	if bridge != null:
 		bridge.rotation_degrees.x = 0.0
 		bridge.set_bridge_light_mode(UniversalWalkableBridge.BridgeLightMode.NORMAL)
+		if target_form == 2 and not bridge.team_stations_deployed:
+			bridge.set_team_stations_deployed(true, true)
 	for sl in _siren_lights:
 		sl.light_energy = 0.0
 		sl.visible = false
@@ -1355,7 +1625,7 @@ func set_qa_beat(beat_id: String) -> void:
 				bridge.set_bridge_state(true, false, 0)
 				bridge.set_pilot_head_hidden(false)
 				bridge.set_bridge_light_mode_instant(UniversalWalkableBridge.BridgeLightMode.ALERT)
-				bridge.trigger_launch_activation("CHOUKYODAI KIDOU!! DEKABASE ROBO!!", "SWP34 LOCK · LICENSE/IN · RED STICK ENGAGED!", 9.0)
+				bridge.trigger_launch_activation("CHOUKYODAI KIDOU!! DEKABASE ROBO!!", "SUPER MAGNETIC LOCK · LICENSE/IN · RED STICK ENGAGED!", 9.0)
 				bridge.qa_freeze_pilot_launch(34.0 / 30.0)
 				bridge._launch_stick_angle = -28.0
 				if bridge._launch_stick_piv != null:
@@ -1427,6 +1697,7 @@ func set_qa_beat(beat_id: String) -> void:
 			if _ruby_visor_light != null:
 				_ruby_visor_light.position = Vector3(0.0, 79.2, 13.5)
 				_ruby_visor_light.light_energy = 24.0
+				_ruby_visor_light.visible = true
 			_qa_freeze_vfx = true
 			_aim_local(Vector3(17.5, 78.5, 42.0), Vector3(0.0, 79.5, 5.0), 40.0, true)
 			_cam_dir.current = true
@@ -1467,6 +1738,7 @@ func set_qa_beat(beat_id: String) -> void:
 			if _ruby_visor_light != null:
 				_ruby_visor_light.position = Vector3(0.0, 79.2, 13.5)
 				_ruby_visor_light.light_energy = 28.0
+				_ruby_visor_light.visible = true
 			_set_eye_glint_intensity(0.95)
 			_qa_freeze_vfx = true
 			_aim_local(Vector3(15.5, 78.5, 41.0), Vector3(0.0, 79.5, 5.0), 38.5, true)

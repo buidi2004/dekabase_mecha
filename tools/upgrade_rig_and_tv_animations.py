@@ -89,11 +89,11 @@ def upgrade_armature_preserve_world(arm_obj):
     upsert_bone("Bone_Robo_Head",    (0.0,  2.55, 78.80), (0.0,  2.55, 89.66), "Bone_Neck")
     upsert_bone("Bone_Anubian_Crest",(0.0, 14.00, 66.00), (0.0, 18.00, 82.00), "Bone_Torso_Upper")
 
-    # Chest Volcanic Core (aligned 1:1 to open firing port Z=67.50m!) + Retractable 4-Quad Gold Bay + Door Hinges (`Y=-14.40m`)
-    upsert_bone("Bone_Volcanic_Core", (0.0, -13.60, 67.50), (0.0, -16.10, 67.50), "Bone_Torso_Upper")
-    upsert_bone("Bone_Chest_MidGold", (0.0, -16.20, 67.50), (0.0, -17.50, 67.50), "Bone_Torso_Upper")
-    upsert_bone("Bone_Chest_Hatch_L", ( 12.72, -14.40, 67.20), ( 12.72, -14.40, 71.20), "Bone_Torso_Upper")
-    upsert_bone("Bone_Chest_Hatch_R", (-12.72, -14.40, 67.20), (-12.72, -14.40, 71.20), "Bone_Torso_Upper")
+    # Chest v7.1 Direct DX Volcanic Core (stowed Y=-14.10m, Z=60.88m) + Deep-Retracting DX Medallion + Articulated Hinge Doors!
+    upsert_bone("Bone_Volcanic_Core", (0.0, -14.10, 60.88), (0.0, -16.60, 60.88), "Bone_Torso_Upper")
+    upsert_bone("Bone_Chest_MidGold", (0.0, -19.20, 60.88), (0.0, -20.60, 60.88), "Bone_Torso_Upper")
+    upsert_bone("Bone_Chest_Hatch_L", ( 14.30, -19.10, 60.88), ( 14.30, -19.10, 64.88), "Bone_Torso_Upper")
+    upsert_bone("Bone_Chest_Hatch_R", (-14.30, -19.10, 60.88), (-14.30, -19.10, 64.88), "Bone_Torso_Upper")
 
     for tag, sx in (("L", 1.0), ("R", -1.0)):
         upsert_bone(f"Bone_Shoulder_{tag}", (sx * 13.70,  1.20, 74.10), (sx * 18.25,  1.20, 74.10), "Bone_Torso_Upper")
@@ -102,10 +102,10 @@ def upgrade_armature_preserve_world(arm_obj):
         upsert_bone(f"Bone_Hand_{tag}",     (sx * 24.40, -13.40, 49.60),(sx * 27.00, -20.80, 43.20), f"Bone_Forearm_{tag}")
 
     for tag, sx in (("L", 1.0), ("R", -1.0)):
-        upsert_bone(f"Bone_Leg_Upper_{tag}",  (sx *  7.50,  2.20, 45.00), (sx * 11.40,  3.20, 39.80), "Bone_Pelvis")
-        upsert_bone(f"Bone_Leg_Lower_{tag}",  (sx * 11.40,  3.20, 39.80), (sx * 17.40,  2.00, 10.60), f"Bone_Leg_Upper_{tag}")
-        upsert_bone(f"Bone_Foot_{tag}",       (sx * 17.40,  2.00, 10.60), (sx * 17.40, -8.00, 10.60), f"Bone_Leg_Lower_{tag}")
-        upsert_bone(f"Bone_Knee_Cannon_{tag}",(sx * 12.60,-12.00, 36.20), (sx * 12.60,-17.00, 36.20), f"Bone_Leg_Lower_{tag}")
+        upsert_bone(f"Bone_Leg_Upper_{tag}",  (sx * 10.50,   4.50, 43.20), (sx * 10.77,   4.50, 36.40), "Bone_Pelvis")
+        upsert_bone(f"Bone_Leg_Lower_{tag}",  (sx * 10.77,   4.50, 36.40), (sx * 10.77,   4.50,  6.43), f"Bone_Leg_Upper_{tag}")
+        upsert_bone(f"Bone_Foot_{tag}",       (sx * 10.77,   4.50,  6.43), (sx * 10.77,  -5.50,  6.43), f"Bone_Leg_Lower_{tag}")
+        upsert_bone(f"Bone_Knee_Cannon_{tag}",(sx * 10.22, -14.41, 26.78), (sx * 10.22, -18.41, 26.78), f"Bone_Leg_Lower_{tag}")
 
     # 6 -> 8 Zero-Geometry Live Weapon Muzzle Socket Bones (auto-measuring shoulder ruby beacon lenses!)
     sh_muzzle_l = ( 18.60, -7.20, 75.80)
@@ -125,10 +125,10 @@ def upgrade_armature_preserve_world(arm_obj):
             else:
                 sh_muzzle_r = (round(cx, 3), round(cy, 3), round(cz, 3))
 
-    upsert_bone("Bone_Muzzle_Volcanic",   (  0.00, -14.95, 67.50), (  0.00, -17.95, 67.50), "Bone_Volcanic_Core")
+    upsert_bone("Bone_Muzzle_Volcanic",   (  0.00, -15.60, 60.88), (  0.00, -18.60, 60.88), "Bone_Volcanic_Core")
     upsert_bone("Bone_Muzzle_EyeLaser",   (  0.00,  -4.40, 82.60), (  0.00,  -7.40, 82.60), "Bone_Robo_Head")
-    upsert_bone("Bone_Muzzle_Knee_L",     ( 13.25, -14.55, 33.51), ( 13.25, -17.55, 33.51), "Bone_Knee_Cannon_L")
-    upsert_bone("Bone_Muzzle_Knee_R",     (-13.25, -14.55, 33.51), (-13.25, -17.55, 33.51), "Bone_Knee_Cannon_R")
+    upsert_bone("Bone_Muzzle_Knee_L",     ( 10.22, -17.60, 26.78), ( 10.22, -20.60, 26.78), "Bone_Knee_Cannon_L")
+    upsert_bone("Bone_Muzzle_Knee_R",     (-10.22, -17.60, 26.78), (-10.22, -20.60, 26.78), "Bone_Knee_Cannon_R")
     upsert_bone("Bone_Muzzle_Hand_L",     ( 26.80, -21.20, 46.20), ( 26.80, -24.20, 46.20), "Bone_Hand_L")
     upsert_bone("Bone_Muzzle_Hand_R",     (-26.80, -21.20, 46.20), (-26.80, -24.20, 46.20), "Bone_Hand_R")
     upsert_bone("Bone_Muzzle_Shoulder_L", sh_muzzle_l, (sh_muzzle_l[0], sh_muzzle_l[1] - 3.0, sh_muzzle_l[2]), "Bone_Shoulder_L")
@@ -286,8 +286,8 @@ def build_all_animations(arm_obj):
     P_VOLCANIC_OPEN_ONLY = {
         "Bone_Chest_Hatch_L": ((0, 0, 0),    (0.0, 0.0,  102.0)),
         "Bone_Chest_Hatch_R": ((0, 0, 0),    (0.0, 0.0, -102.0)),
-        "Bone_Chest_MidGold": ((0,  3.20, -4.60), (0.0, 0.0, 0.0)),
-        "Bone_Volcanic_Core": ((0, -3.70, 0),(0.0, 90.0,  0.0)),
+        "Bone_Chest_MidGold": ((0,  8.60,  0.00), (0.0, 0.0, 0.0)),
+        "Bone_Volcanic_Core": ((0, -6.10, 0),(0.0, 90.0,  0.0)),
     }
     P_BASE = {
         "Bone_Pelvis":        ((0, 0, -18.0), (0, 0, 0)),
@@ -461,8 +461,8 @@ def build_all_animations(arm_obj):
         "Bone_Pelvis":     ((0, -1.8, 0.0), ( 4.0,  0.0,  8.0)),
         "Bone_Waist":      ((0,  0.0, 0.0), ( 6.0,  0.0, 20.0)),
         "Bone_Robo_Head":  ((0,  0.0, 0.0), (-5.0,  0.0,-26.0)),
-        "Bone_Shoulder_R": ((0,  0.0, 0.0), ( 0.0,  2.0, 10.0)),
-        "Bone_UpperArm_R": ((0,  0.0, 0.0), (-44.0, 10.0, 4.0)),
+        "Bone_Shoulder_R": ((0,  0.0, 0.0), ( 0.0,  4.0, 10.0)),
+        "Bone_UpperArm_R": ((0,  0.0, 0.0), (-44.0, 17.0, -2.0)),
         "Bone_Forearm_R":  ((0,  0.0, 0.0), (  6.0,  0.0, 0.0)),
         "Bone_UpperArm_L": ((0,  0.0, 0.0), ( 20.0,-18.0, 0.0)),
         "Bone_Forearm_L":  ((0,  0.0, 0.0), (-18.0,  0.0, 0.0)),
@@ -568,8 +568,8 @@ def build_all_animations(arm_obj):
         **VOLC_BRACE,
         "Bone_Chest_Hatch_L": ((0,  0.0, 0), (0.0,  0.0,  102.0)),
         "Bone_Chest_Hatch_R": ((0,  0.0, 0), (0.0,  0.0, -102.0)),
-        "Bone_Chest_MidGold": ((0,  3.20, -4.60), (0.0, 0.0, 0.0)),
-        "Bone_Volcanic_Core": ((0, -3.70, 0),(0.0, 90.0,   0.0)),
+        "Bone_Chest_MidGold": ((0,  8.60,  0.00), (0.0, 0.0, 0.0)),
+        "Bone_Volcanic_Core": ((0, -6.10, 0),(0.0, 90.0,   0.0)),
     })
     VOLC_FIRE_RECOIL = auto_ground_pose({
         **VOLC_DOORS_OPEN,
@@ -578,7 +578,7 @@ def build_all_animations(arm_obj):
         "Bone_Robo_Head":     ((0,  0.0,  0.0), ( 8.5,  0.0,  0.0)),
         "Bone_UpperArm_L":    ((0,  0.0,  0.0), ( 26.0,-32.0, 0.0)),
         "Bone_UpperArm_R":    ((0,  0.0,  0.0), ( 26.0, 32.0, 0.0)),
-        "Bone_Volcanic_Core": ((0, -3.85, 0.0), ( 0.0, 270.0, 0.0)),
+        "Bone_Volcanic_Core": ((0, -6.25, 0.0), ( 0.0, 270.0, 0.0)),
         "Bone_Leg_Upper_L":   ((0,  0.0,  0.0), (-12.0, -2.5, 0.0)), # Zero-Sum X & Y: -3 -12 +18 -3 = 0°!
         "Bone_Leg_Lower_L":   ((0,  0.0,  0.0), ( 18.0,  0.0, 0.0)),
         "Bone_Foot_L":        ((0,  0.0,  0.0), ( -3.0,  2.5, 0.0)),
@@ -656,11 +656,11 @@ def build_all_animations(arm_obj):
         "Bone_Forearm_L":   ((0.0,  0.0,  0.0), (-16.0,  0.0,  0.0)),
         "Bone_UpperArm_R":  ((0.0,  0.0,  0.0), ( 22.0, 32.0,  0.0)),
         "Bone_Forearm_R":   ((0.0,  0.0,  0.0), (-12.0,  0.0,  0.0)),
-        "Bone_Leg_Upper_L": ((0.0,  0.0,  0.0), (-20.0, -2.0,  0.0)), # Asymmetric stagger L forward brace (-6 -20 +27 -1 = 0°, Y: -2+2=0°!)
-        "Bone_Leg_Lower_L": ((0.0,  0.0,  0.0), ( 27.0,  0.0,  0.0)),
+        "Bone_Leg_Upper_L": ((0.0,  0.0,  0.0), (-16.0, -2.0,  0.0)), # Balanced-height stagger L brace (-6 -16 +23 -1 = 0°, Y: -2+2=0°!)
+        "Bone_Leg_Lower_L": ((0.0,  0.0,  0.0), ( 23.0,  0.0,  0.0)),
         "Bone_Foot_L":      ((0.0,  0.0,  0.0), ( -1.0,  2.0,  0.0)),
-        "Bone_Leg_Upper_R": ((0.0,  0.0,  0.0), ( -6.0,  2.0,  0.0)), # Asymmetric stagger R trailing brace (-6 -6 +13 -1 = 0°, Y: +2-2=0°!)
-        "Bone_Leg_Lower_R": ((0.0,  0.0,  0.0), ( 13.0,  0.0,  0.0)),
+        "Bone_Leg_Upper_R": ((0.0,  0.0,  0.0), (-10.0,  2.0,  0.0)), # Balanced-height stagger R brace (-6 -10 +17 -1 = 0°, Y: +2-2=0°!)
+        "Bone_Leg_Lower_R": ((0.0,  0.0,  0.0), ( 17.0,  0.0,  0.0)),
         "Bone_Foot_R":      ((0.0,  0.0,  0.0), ( -1.0, -2.0,  0.0)),
     })
     HIT_SKID_BRACE = auto_ground_pose({
@@ -672,11 +672,11 @@ def build_all_animations(arm_obj):
         "Bone_Forearm_L":   ((0.0,  0.0,  0.0), (-18.0,  0.0,  0.0)),
         "Bone_UpperArm_R":  ((0.0,  0.0,  0.0), (-18.0, 24.0,  0.0)),
         "Bone_Forearm_R":   ((0.0,  0.0,  0.0), (-16.0,  0.0,  0.0)),
-        "Bone_Leg_Upper_L": ((0.0,  0.0,  0.0), (-26.0, -2.0,  0.0)), # Exact Zero-Sum X & Y L: +4 -26 +24 -2 = 0°, Y: -2+2=0°!
-        "Bone_Leg_Lower_L": ((0.0,  0.0,  0.0), ( 24.0,  0.0,  0.0)),
+        "Bone_Leg_Upper_L": ((0.0,  0.0,  0.0), (-21.0, -2.0,  0.0)), # Exact Zero-Sum X & Y L: +4 -21 +19 -2 = 0°, Y: -2+2=0°!
+        "Bone_Leg_Lower_L": ((0.0,  0.0,  0.0), ( 19.0,  0.0,  0.0)),
         "Bone_Foot_L":      ((0.0,  0.0,  0.0), ( -2.0,  2.0,  0.0)),
-        "Bone_Leg_Upper_R": ((0.0,  0.0,  0.0), (-12.0,  2.0,  0.0)), # Exact Zero-Sum X & Y R: +4 -12 +10 -2 = 0°, Y: +2-2=0°!
-        "Bone_Leg_Lower_R": ((0.0,  0.0,  0.0), ( 10.0,  0.0,  0.0)),
+        "Bone_Leg_Upper_R": ((0.0,  0.0,  0.0), (-15.0,  2.0,  0.0)), # Exact Zero-Sum X & Y R: +4 -15 +13 -2 = 0°, Y: +2-2=0°!
+        "Bone_Leg_Lower_R": ((0.0,  0.0,  0.0), ( 13.0,  0.0,  0.0)),
         "Bone_Foot_R":      ((0.0,  0.0,  0.0), ( -2.0, -2.0,  0.0)),
     })
 
@@ -714,7 +714,7 @@ def build_all_animations(arm_obj):
         "Bone_Leg_Lower_R": ((0.0,  0.0,  0.0), ( 20.0,  0.0,  0.0)),
     }, target_min_z=0.15)
     KD_IMPACT_FLAT = auto_ground_pose({
-        "Bone_Pelvis":      ((0.0, 22.0,  0.0), (-84.8,  0.0,  0.0)), # TRUE FLAT SUPINE SLAM — BOTH backpack AND streamlined calves hit Z=0.00m!
+        "Bone_Pelvis":      ((0.0, 22.0,  0.0), (-88.0,  0.0,  0.0)), # TRUE FLAT SUPINE SLAM — BOTH backpack AND deep DX calves hit Z=0.00m!
         "Bone_Waist":       ((0.0,  0.0,  0.0), ( -1.0,  0.0,  0.0)),
         "Bone_Neck":        ((0.0,  0.0,  0.0), (  6.0,  0.0,  0.0)),
         "Bone_Robo_Head":   ((0.0,  0.0,  0.0), ( 10.0,  0.0, -8.0)),
@@ -730,7 +730,7 @@ def build_all_animations(arm_obj):
         "Bone_Leg_Lower_R": ((0.0,  0.0,  0.0), (  8.0,  0.0,  0.0)),
     }, target_min_z=0.0)
     KD_SETTLED = auto_ground_pose({
-        "Bone_Pelvis":      ((0.0, 23.0,  0.0), (-85.0,  0.0,  0.0)), # Settled DEAD FLAT on armored backpack + streamlined rear calf tread!
+        "Bone_Pelvis":      ((0.0, 23.0,  0.0), (-88.2,  0.0,  0.0)), # Settled DEAD FLAT on armored backpack + deep DX rear calf tread!
         "Bone_Waist":       ((0.0,  0.0,  0.0), (  0.0,  0.0,  0.0)),
         "Bone_Neck":        ((0.0,  0.0,  0.0), (  8.0,  0.0,  0.0)),
         "Bone_Robo_Head":   ((0.0,  0.0,  0.0), ( 12.0,  0.0, 14.0)), # Head turning/groaning scanning threat!
@@ -1044,8 +1044,8 @@ def build_all_animations(arm_obj):
         "Bone_Robo_Head":   (( 0.0, 0.0,  0.0), ( -6.0,  8.0,-18.0)),
         "Bone_Shoulder_L":  (( 0.0, 0.0,  0.8), (  0.0, -8.0,-12.0)),
         "Bone_Shoulder_R":  (( 0.0, 0.0, -0.4), (  0.0,  6.0,  8.0)),
-        "Bone_UpperArm_L":  (( 0.0, 0.0,  0.0), (-18.0, -8.0, -8.0)), # Near arm guards struck left ribs with crisp light gap clear of chest bezel!
-        "Bone_Forearm_L":   (( 0.0, 0.0,  0.0), (-22.0,  0.0, -4.0)),
+        "Bone_UpperArm_L":  (( 0.0, 0.0,  0.0), (-18.0,-18.0,  0.0)), # Near arm guards struck left ribs cleanly clear of broad DX chest bezel!
+        "Bone_Forearm_L":   (( 0.0, 0.0,  0.0), (-22.0,  0.0,  0.0)),
         "Bone_UpperArm_R":  (( 0.0, 0.0,  0.0), ( 16.0, 34.0,  0.0)), # Far arm flings wide balancing lateral jolt!
         "Bone_Forearm_R":   (( 0.0, 0.0,  0.0), (-14.0,  0.0,  0.0)),
         "Bone_Leg_Upper_L": (( 0.0, 0.0,  0.0), (-18.0, -2.0,  0.0)), # Zero-Sum X & Y: +2 -18 +18 -2 = 0.0°, Y: -2+2=0°!
@@ -1134,8 +1134,8 @@ def build_all_animations(arm_obj):
         "Bone_Robo_Head":    ((0.0,  0.0,  0.0), (  4.0,  0.0,  0.0)),
         "Bone_Chest_Hatch_L":((0.0,  0.0,  0.0), (  0.0,  0.0, 102.0)), # Doors splayed wide open as solar reflectors!
         "Bone_Chest_Hatch_R":((0.0,  0.0,  0.0), (  0.0,  0.0,-102.0)),
-        "Bone_Chest_MidGold":((0.0,  3.20,-4.60), ( 0.0,  0.0,   0.0)), # 4-quad gold bay retracted cleanly behind firing port!
-        "Bone_Volcanic_Core":((0.0, -3.70, 0.0), (  0.0, 180.0, 0.0)), # Sculpted circular plasma cannon telescoped proud!
+        "Bone_Chest_MidGold":((0.0,  8.60, 0.00), ( 0.0,  0.0,   0.0)), # DX square medallion retracted deep inside chamber!
+        "Bone_Volcanic_Core":((0.0, -6.10, 0.0), (  0.0, 180.0, 0.0)), # Sculpted circular plasma cannon telescoped proud!
         "Bone_Shoulder_L":   ((0.0, -0.4,  0.4), (  2.0, -6.0, -6.0)), # Shoulder ruby cannons locked straight forward!
         "Bone_Shoulder_R":   ((0.0, -0.4,  0.4), (  2.0,  6.0,  6.0)),
         "Bone_UpperArm_L":   ((0.0,  0.0,  0.0), (-30.0,-36.0,  0.0)), # Arms wide clear of 108° splayed doors!
@@ -1156,7 +1156,7 @@ def build_all_animations(arm_obj):
         "Bone_Pelvis":       ((0.0,  2.0,  0.0), ( -4.0,  0.0,  0.0)),
         "Bone_Waist":        ((0.0,  0.0,  0.0), ( -8.0,  0.0,  0.0)),
         "Bone_Robo_Head":    ((0.0,  0.0,  0.0), (  8.0,  0.0,  0.0)),
-        "Bone_Volcanic_Core":((0.0, -3.85, 0.0), (  0.0, 340.0, 0.0)),
+        "Bone_Volcanic_Core":((0.0, -6.25, 0.0), (  0.0, 340.0, 0.0)),
         "Bone_Leg_Upper_L":  ((0.0,  0.0,  0.0), (-18.0, -2.5,  0.0)), # Zero-Sum: -4 -18 +24 -2 = 0°!
         "Bone_Leg_Lower_L":  ((0.0,  0.0,  0.0), ( 24.0,  0.0,  0.0)),
         "Bone_Leg_Upper_R":  ((0.0,  0.0,  0.0), (-18.0,  2.5,  0.0)),
@@ -1323,11 +1323,11 @@ def build_all_animations(arm_obj):
         "Bone_Forearm_L":   (( 0.0,  0.0,  0.0), (-22.0,  0.0,  0.0)),
         "Bone_UpperArm_R":  (( 0.0,  0.0,  0.0), ( 20.0, 26.0,  0.0)),
         "Bone_Forearm_R":   (( 0.0,  0.0,  0.0), (-22.0,  0.0,  0.0)),
-        "Bone_Leg_Upper_L": (( 0.0,  0.0,  0.0), (-35.0, -2.0,  0.0)), # Zero-Sum X & Y: -5 -35 +40 +0 = 0°!
-        "Bone_Leg_Lower_L": (( 0.0,  0.0,  0.0), ( 40.0,  0.0,  0.0)),
+        "Bone_Leg_Upper_L": (( 0.0,  0.0,  0.0), (-33.0, -2.0,  0.0)), # Zero-Sum X & Y: -5 -33 +38 +0 = 0°!
+        "Bone_Leg_Lower_L": (( 0.0,  0.0,  0.0), ( 38.0,  0.0,  0.0)),
         "Bone_Foot_L":      (( 0.0,  0.0,  0.0), (  0.0,  2.0,  0.0)),
-        "Bone_Leg_Upper_R": (( 0.0,  0.0,  0.0), (-29.0,  2.0,  0.0)), # Zero-Sum X & Y: -5 -29 +34 +0 = 0°!
-        "Bone_Leg_Lower_R": (( 0.0,  0.0,  0.0), ( 34.0,  0.0,  0.0)),
+        "Bone_Leg_Upper_R": (( 0.0,  0.0,  0.0), (-30.0,  2.0,  0.0)), # Zero-Sum X & Y: -5 -30 +35 +0 = 0°!
+        "Bone_Leg_Lower_R": (( 0.0,  0.0,  0.0), ( 35.0,  0.0,  0.0)),
         "Bone_Foot_R":      (( 0.0,  0.0,  0.0), (  0.0, -2.0,  0.0)),
     })
 
@@ -1427,19 +1427,19 @@ def build_all_animations(arm_obj):
         "Bone_Leg_Lower_R": (( 0.0,  0.0,  0.0), ( 14.0,  0.0,  0.0)),
     })
     KDS_SIDE_FLAT = auto_ground_pose({
-        "Bone_Pelvis":      ((-22.0, 6.0,  0.0), ( -4.0,-91.0,-12.0)), # TRUE FLAT 91.0° LATERAL ROLL: Forearm_R + slimmer Leg_Lower_R + Shoulder_R flat on Z=0!
+        "Bone_Pelvis":      ((-22.0, 6.0,  0.0), ( -4.0,-91.2,-12.0)), # TRUE FLAT 91.2° LATERAL ROLL: Forearm_R + DX Leg_Lower_R + Shoulder_R flat on Z=0!
         "Bone_Waist":       (( 0.0,  0.0,  0.0), (  0.0,  0.0,  0.0)),
         "Bone_Neck":        (( 0.0, -1.2,  2.6), (  4.0,  8.0,  6.0)), # Anubian head lifted proud & looking forward clear of shoulder!
         "Bone_Robo_Head":   (( 0.0, -0.5,  0.6), (  6.0, 10.0, 14.0)),
-        "Bone_Shoulder_L":  (( 0.0,  0.0,  0.0), (  4.0,  4.0,  0.0)),
+        "Bone_Shoulder_L":  (( 0.0,  0.0,  0.0), (  4.0, 18.0,  0.0)),
         "Bone_Shoulder_R":  (( 0.0,  0.0,  0.0), (  0.0,  0.0,  0.0)),
-        "Bone_UpperArm_L":  (( 0.0,  0.0,  0.0), (-40.0,  8.0, -8.0)), # Top Left arm slumped DOWNWARD by gravity in front of torso (0 skyward stick, 0 BVH!)
-        "Bone_Forearm_L":   (( 0.0,  0.0,  0.0), (-18.0,  0.0,  0.0)),
-        "Bone_UpperArm_R":  (( 0.0,  0.0,  0.0), (-66.0,  0.0, 16.0)), # Bottom Right arm extended forward parallel to asphalt (0 side-plank lift, 0 BVH!)
+        "Bone_UpperArm_L":  (( 0.0,  0.0,  0.0), ( 28.0,-10.0,  0.0)), # Top Left arm slumped cleanly along flank (arm_z=59.7m, 0 BVH!)
+        "Bone_Forearm_L":   (( 0.0,  0.0,  0.0), (  0.0,  0.0,  0.0)),
+        "Bone_UpperArm_R":  (( 0.0,  0.0,  0.0), (-66.0, 12.0,  4.0)), # Bottom Right arm extended forward clear of proud DX chest prow (0 BVH!)
         "Bone_Forearm_R":   (( 0.0,  0.0,  0.0), (-12.0,  0.0,  0.0)),
         "Bone_Leg_Upper_L": (( 0.0,  0.0,  0.0), (-26.0, -9.0,  0.0)), # Top Left leg bent forward clear of Right leg (0 LegL-vs-LegR BVH!)
         "Bone_Leg_Lower_L": (( 0.0,  0.0,  0.0), ( 30.0,  0.0,  0.0)),
-        "Bone_Leg_Upper_R": (( 0.0,  0.0,  0.0), ( -6.0,  4.0,  0.0)), # Bottom Right leg resting full-length flat on Z=0!
+        "Bone_Leg_Upper_R": (( 0.0,  0.0,  0.0), ( -6.0,  7.0,  0.0)), # Bottom Right leg resting full-length flat on Z=0!
         "Bone_Leg_Lower_R": (( 0.0,  0.0,  0.0), (  8.0,  0.0,  0.0)),
     })
     KDS_ROLL_BRACE = auto_ground_pose({
@@ -1555,11 +1555,11 @@ def build_all_animations(arm_obj):
         "Bone_Forearm_R":   (( 0.0,  0.0,  0.0), ( -4.0,  0.0,  0.0)),
         "Bone_UpperArm_L":  (( 0.0,  0.0,  0.0), ( 14.0,-24.0,  0.0)),
         "Bone_Forearm_L":   (( 0.0,  0.0,  0.0), (-24.0,  0.0,  0.0)),
-        "Bone_Leg_Upper_L": (( 0.0,  0.0,  0.0), (-20.0, -2.0,  0.0)), # Zero-Sum: +4 -20 +18 -2 = 0°!
-        "Bone_Leg_Lower_L": (( 0.0,  0.0,  0.0), ( 18.0,  0.0,  0.0)),
+        "Bone_Leg_Upper_L": (( 0.0,  0.0,  0.0), (-18.0, -2.0,  0.0)), # Zero-Sum: +4 -18 +16 -2 = 0°!
+        "Bone_Leg_Lower_L": (( 0.0,  0.0,  0.0), ( 16.0,  0.0,  0.0)),
         "Bone_Foot_L":      (( 0.0,  0.0,  0.0), ( -2.0,  2.0,  0.0)),
-        "Bone_Leg_Upper_R": (( 0.0,  0.0,  0.0), (-12.0,  2.0,  0.0)), # Zero-Sum: +4 -12 +10 -2 = 0°!
-        "Bone_Leg_Lower_R": (( 0.0,  0.0,  0.0), ( 10.0,  0.0,  0.0)),
+        "Bone_Leg_Upper_R": (( 0.0,  0.0,  0.0), (-14.0,  2.0,  0.0)), # Zero-Sum: +4 -14 +12 -2 = 0°!
+        "Bone_Leg_Lower_R": (( 0.0,  0.0,  0.0), ( 12.0,  0.0,  0.0)),
         "Bone_Foot_R":      (( 0.0,  0.0,  0.0), ( -2.0, -2.0,  0.0)),
     })
     ROPE_PULL_BRACE = auto_ground_pose({
@@ -1591,11 +1591,11 @@ def build_all_animations(arm_obj):
         "Bone_Forearm_L":   (( 0.0,  0.0,  0.0), (-26.0,  0.0,  0.0)),
         "Bone_UpperArm_R":  (( 0.0,  0.0,  0.0), (-14.0, 20.0,  0.0)), # Right power fist cocked beside ribs!
         "Bone_Forearm_R":   (( 0.0,  0.0,  0.0), (-36.0,  0.0,  0.0)),
-        "Bone_Leg_Upper_L": (( 0.0,  0.0,  0.0), (-22.0, -2.5,  0.0)), # Zero-Sum: +2 -22 +22 -2 = 0°!
-        "Bone_Leg_Lower_L": (( 0.0,  0.0,  0.0), ( 22.0,  0.0,  0.0)),
+        "Bone_Leg_Upper_L": (( 0.0,  0.0,  0.0), (-20.0, -2.5,  0.0)), # Zero-Sum: +2 -20 +20 -2 = 0°!
+        "Bone_Leg_Lower_L": (( 0.0,  0.0,  0.0), ( 20.0,  0.0,  0.0)),
         "Bone_Foot_L":      (( 0.0,  0.0,  0.0), ( -2.0,  2.5,  0.0)),
-        "Bone_Leg_Upper_R": (( 0.0,  0.0,  0.0), (-16.0,  2.5,  0.0)), # Zero-Sum: +2 -16 +16 -2 = 0°!
-        "Bone_Leg_Lower_R": (( 0.0,  0.0,  0.0), ( 16.0,  0.0,  0.0)),
+        "Bone_Leg_Upper_R": (( 0.0,  0.0,  0.0), (-18.0,  2.5,  0.0)), # Zero-Sum: +2 -18 +18 -2 = 0°!
+        "Bone_Leg_Lower_R": (( 0.0,  0.0,  0.0), ( 18.0,  0.0,  0.0)),
         "Bone_Foot_R":      (( 0.0,  0.0,  0.0), ( -2.0, -2.5,  0.0)),
     })
 

@@ -10,7 +10,7 @@ uniform float fade_alpha = 1.0;
 uniform float radial_fresnel = 0.0;
 
 void fragment() {
-	float ndv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
+	float ndv = clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
 	if (radial_fresnel > 0.01) {
 		float rf = pow(ndv, radial_fresnel);
 		float core_pin = pow(ndv, radial_fresnel * 2.1);

@@ -226,6 +226,7 @@ def add_f1_film_details(mats, col_vis, col_col_wl, add_uv_box, add_col_box, add_
         for by in (-8.2, -0.8):
             lib.add_cyl(f"F1_Bollard_{tag}_{by:+.1f}", 0.11, 0.96, (sx * 9.85, by, z0 + 0.48), mats["safety_amber"], col_vis, verts=10)
             lib.add_cyl(f"F1_BollCap_{tag}_{by:+.1f}", 0.12, 0.14, (sx * 9.85, by, z0 + 0.84), mats["wall_dark"], col_vis, verts=10)
+            add_col_box(f"COL_F1_Bollard_{tag}_{by:+.1f}", (0.28, 0.28, 0.98), (sx * 9.85, by, z0 + 0.49), mats["col_proxy"], col_col_wl)
 
     # 5. F1 GRAND LOBBY HOLOGRAPHIC 68M SCALE MODEL SHOWCASE + 4 SYMMETRIC LUSH PALMS (ZERO OVERLAP!)
     add_uv_box("F1_ModelPed",  (1.50, 1.50, 0.96), (-3.75, +5.80, z0 + 0.48), mats["wall_steel"], col_vis, bevel_w=0.03)
@@ -235,10 +236,11 @@ def add_f1_film_details(mats, col_vis, col_col_wl, add_uv_box, add_col_box, add_
     add_uv_box("F1_MiniBase3", (0.28, 0.36, 0.34), (-3.75, +5.80, z0 + 1.86), mats["holo_cyan"], col_vis)
     add_col_box("COL_F1_ModelCase", (1.60, 1.60, 2.30), (-3.75, +5.80, z0 + 1.15), mats["col_proxy"], col_col_wl)
 
-    # 4 Lush 2-Tier Palms cleanly flanking Security Desk & Front Vestibule corners (0.000m overlap!)
+    # 4 Lush 2-Tier Palms cleanly flanking Security Desk & Front Vestibule corners (0.000m overlap!) + solid colliders!
     for nm, (px, py) in (("F1_PlantRL", (-3.55, -0.40)), ("F1_PlantRR", (+3.55, -0.40)),
                          ("F1_PlantFL", (+4.55, -9.85)), ("F1_PlantFR", (+10.65, -9.25))):
         _add_planter(nm, px, py, z0, mats, col_vis, add_uv_box)
+        add_col_box(f"COL_{nm}", (1.04, 1.04, 1.65), (px, py, z0 + 0.825), mats["col_proxy"], col_col_wl)
 
     # 6. EXTERIOR GROUND-LEVEL 'S.P.D.' WALL PLAQUES FLUSH ON REAL REAR HULL (`Y=+14.84` vs hull `+14.79`!)
     for sx in (-1.0, +1.0):
@@ -362,7 +364,7 @@ def add_f3_film_details(mats, col_vis, col_col_wl, add_uv_box, add_col_box, add_
     chute_specs = [
         ("01_Red",    -1.0, -6.30, z3 + 5.38),
         ("02_Blue",   -1.0, -4.65, z3 + 5.38),
-        ("03_Green",  -1.0, +1.20, z3 + 1.48),
+        ("03_Green",  -1.0, +4.65, z3 + 1.48),
         ("04_Yellow", +1.0, -6.30, z3 + 5.38),
         ("05_Pink",   +1.0, -4.65, z3 + 5.38),
     ]
@@ -429,10 +431,11 @@ def add_f4_film_details(mats, col_vis, col_col_wl, add_uv_box, add_col_box, add_
         add_sign_quad(f"F4_MediaLogo_{tag}", 1.12, 0.28, (kx, ky + 0.24, z4 + 0.36), "+Y", mats["tex_spd_arch"], col_vis)
         add_col_box(f"COL_F4_Media_{tag}", (1.95, 0.56, 1.65), (kx, ky, z4 + 0.82), mats["col_proxy"], col_col_wl)
 
-    # 4. LUSH 2-TIER INDOOR PALMS (`SPD Base 5/6.jpg`!) flanking F4 Lounge & Piers (0.000m overlap w/ rugs!)
+    # 4. LUSH 2-TIER INDOOR PALMS (`SPD Base 5/6.jpg`!) flanking F4 Lounge & Piers (0.000m overlap w/ rugs!) + solid colliders!
     for nm, (px, py) in (("F4_PlantWL", (-11.15, -13.05)), ("F4_PlantER", (+11.15, -13.05)),
                          ("F4_PlantWR", (-10.85,  -1.80)), ("F4_PlantEL", (+10.85,  -1.80))):
         _add_planter(nm, px, py, z4, mats, col_vis, add_uv_box)
+        add_col_box(f"COL_{nm}", (1.10, 1.10, 1.80), (px, py, z4 + 0.90), mats["col_proxy"], col_col_wl)
 
     # 5. AUTHENTIC `SPD Base 5.jpg` REAR-WALL S.P.D. REFRESHMENT & COFFEE DISPENSER BAR @ (-2.2, +6.82)
     add_uv_box("F4_Refresh_Cab",  (3.20, 0.62, 1.04), (-2.20, +6.74, z4 + 0.52), mats["wall_steel"], col_vis, bevel_w=0.03)

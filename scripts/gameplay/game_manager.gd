@@ -10,12 +10,17 @@ var dekamachine_hangar: DekaMachineHangarSystem
 var hud: SpdHud
 var sfx: SpdSfxEngine
 var ai_director: AlienizerAiDirector
+var settings_mgr: SpdSettingsManager = SpdSettingsManager.new()
 
 var in_mecha := false
 var in_dekaranger_robo := false
 var in_5squad_drive := false
+var in_patgyror_flight := false
+var police_lights_overdrive := false
 var in_bridge_walk := false
 var _ai_pending_after_gattai := false
+var _pending_split_1p_cockpit := false
+var unmanned_ai_master_enabled := false
 var mouse_captured := false
 var monsters_enabled := true
 var giant_boss_enabled := true
@@ -39,10 +44,17 @@ var _role_saved_rot_y := PI
 var _role_saved_in_mecha := false
 var _role_saved_in_dekaranger := false
 var _role_saved_in_5squad := false
+var _role_saved_in_patgyror := false
 var _role_saved_in_bridge := false
 var _role_saved_form := 0
 var _role_saved_weapon_drawn := false
 var _role_saved_fp := false
+var _role_saved_patstriker_1p := false
+var _role_saved_hero_role := "dekamaster"
+var _role_saved_mecha_fp := false
+var _role_saved_dkr_fp := false
+var _role_saved_active_veh_idx := 0
+var _role_saved_boss_ai := false
 
 # Toei JUDGEMENT TIME! Galactic Court O/X Roulette state
 var _judge_active := false
@@ -53,6 +65,9 @@ var _judge_show_x := true
 var _judge_hold_t := 0.0
 var _judge_target: Node3D = null
 var _radar_blips: Array[Dictionary] = []
+var _radar_blip_accum := 1.0
+var _near_trooper_cached := false
+var _boss_dist_cached := -1.0
 var _blip_boarding: Dictionary = {"pos": SpdHubWorld.BOARDING_PAD_POS, "color": Color(0.18, 0.88, 1.0), "radius": 4.5}
 var _blip_terminal: Dictionary = {"pos": SpdHubWorld.TERMINAL_POS, "color": Color(1.0, 0.86, 0.24), "radius": 4.0}
 var _blip_hangar: Dictionary = {"pos": DekaMachineHangarSystem.HANGAR_WORLD_POS, "color": Color(1.0, 0.84, 0.24), "radius": 5.0}
@@ -105,7 +120,10 @@ func _ready() -> void:
 	dekamachine_hangar = DekaMachineHangarSystem.new()
 	dekamachine_hangar.name = "DekaMachineHangarSystem"
 	dekamachine_hangar.sfx = sfx
+	dekamachine_hangar.mecha = mecha
 	add_child(dekamachine_hangar)
+	dekamachine_hangar.patstriker_cockpit = dekaranger_robo.cockpit
+	dekamachine_hangar.patstriker_cockpit_home = dekaranger_robo
 
 	player = DekaMasterController.new()
 	player.name = "DekaMasterPlayer"
@@ -142,13 +160,18 @@ func _ready() -> void:
 	mecha.transform_cinema_title.connect(hud.show_cinema_beat_title)
 	mecha.transform_finished.connect(_on_transform_finished)
 	mecha.ground_quake_impulse.connect(_on_mecha_ground_quake)
+	if mecha.has_signal("cinema_beat_triggered"):
+		mecha.connect("cinema_beat_triggered", _on_cinema_beat)
 	dekaranger_robo.voice_line_triggered.connect(hud.show_voice_line)
 	dekaranger_robo.mecha_damage_taken.connect(_on_mecha_damaged)
 	dekaranger_robo.ground_quake_impulse.connect(_on_mecha_ground_quake)
+	if dekaranger_robo.has_signal("cinema_beat_triggered"):
+		dekaranger_robo.connect("cinema_beat_triggered", _on_cinema_beat)
 	dekamachine_hangar.voice_line_triggered.connect(hud.show_voice_line)
 	dekamachine_hangar.ground_quake_impulse.connect(_on_mecha_ground_quake)
 	dekamachine_hangar.gattai_completed.connect(_on_dekamachine_gattai_completed)
 	dekamachine_hangar.split_completed.connect(_on_dekamachine_split_completed)
+	dekamachine_hangar.patgyror_flight_ready.connect(_on_patgyror_flight_ready)
 	dekamachine_hangar.launch_completed.connect(_on_dekamachine_launch_completed)
 	dekamachine_hangar.state_changed.connect(_on_dekamachine_state_changed)
 	ai_director.voice_line_triggered.connect(hud.show_voice_line)
@@ -162,6 +185,9 @@ func _ready() -> void:
 	hud.role_preview_selected.connect(_preview_hero_role)
 	hud.role_deploy_configured.connect(_confirm_hero_deploy_configured)
 	hud.role_hub_action_requested.connect(_on_role_hub_action)
+	hud.setting_changed.connect(_on_setting_changed)
+	hud.settings_preset_requested.connect(_on_settings_preset_requested)
+	hud.settings_reset_requested.connect(_on_settings_reset_requested)
 	for d in world.dummies_foot:
 		d.damaged.connect(_on_dummy_damaged)
 	if world.giant_boss != null:
@@ -172,8 +198,12 @@ func _ready() -> void:
 		world.giant_boss.boss_stomp_quake.connect(_on_boss_stomp_quake)
 
 	_apply_mode(false, false, false)
-	# Pass 17 Zero-Visual-Loss GI Probe Cleanup across all runtime procedural/VFX meshes (144 -> 0 stray GI lookups!)
+	settings_mgr.load_from_disk()
+	_apply_all_user_settings(_cli_shot_path == "" and _cli_preset == "")
+	# Pass 17 Zero-Visual-Loss GI Probe Cleanup + v1.5 Vulkan PSO Pipeline Pre-Warming (0 combat/hangar compilation hitches!)
 	GlbLoaderUtil.disable_gi_recursive(self)
+	var pso_mats := GlbLoaderUtil.collect_unique_shader_materials(self, 12)
+	GlbLoaderUtil.prewarm_vulkan_pso(self, pso_mats)
 
 	if _cli_preset != "":
 		_apply_cli_preset(_cli_preset)
@@ -564,7 +594,7 @@ func _apply_cli_preset(preset: String) -> void:
 			_apply_mode(true, false, true)
 			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
 			mecha.set_transform_qa_beat("tf_beat0_cockpit")
-			hud.show_voice_line("CHỈ HUY DOGGIE KRUGER", "SWP34 KÍCH HOẠT! CẮM MASTER LICENSE — CHOUKYODAI KIDOU!! DEKABASE ROBO!!", 9.0)
+			hud.show_voice_line("CHỈ HUY DOGGIE KRUGER", "SUPER MAGNETIC KÍCH HOẠT! CẮM MASTER LICENSE — CHOUKYODAI KIDOU!! DEKABASE ROBO!!", 9.0)
 		"v4_tf_hq_descent":
 			_apply_mode(false, false, false)
 			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
@@ -1012,9 +1042,24 @@ func _apply_cli_preset(preset: String) -> void:
 			# Same 100% building-free East Pocket camera eye (X=116 < 118) as Panel 3, pitched +4m up & +2m south to clear top-left HUD!
 			_spawn_qa_camera(Vector3(116.0, 48.0, -118.0), Vector3(0.0, 43.0, -119.0), 65.0)
 			hud.clear_voice_line()
+		"hud_controls_help_overview":
+			_apply_mode(false, false, true)
+			hud.set_controls_help_open(true, active_hero_role)
+			hud._set_help_tab("overview")
+			hud.clear_voice_line()
 		"hud_controls_help":
 			_apply_mode(false, false, true)
 			hud.set_controls_help_open(true, active_hero_role)
+			hud.clear_voice_line()
+		"hud_fleet_bar":
+			_apply_mode(false, false, false)
+			hud.toggle_fleet_bar()
+			_set_mouse_capture(false)
+			hud.clear_voice_line()
+		"hud_ops_drawer":
+			_apply_mode(false, false, false)
+			hud.toggle_ops_drawer_public()
+			_set_mouse_capture(false)
 			hud.clear_voice_line()
 		"hud_controls_help_dekared":
 			_apply_hero_role("dekared")
@@ -1092,26 +1137,373 @@ func _apply_cli_preset(preset: String) -> void:
 			set_monsters_enabled(false, false)
 			set_giant_boss_enabled(false, false, false)
 			_apply_mode(false, false, true)
-			player.global_position = Vector3(28.5, 0.05, 16.0)
-			player.rotation.y = deg_to_rad(-42.0)
-			_spawn_qa_camera(Vector3(36.0, 16.5, -24.0), Vector3(56.0, 6.8, 22.0), 50.0)
+			player.global_position = Vector3(24.5, 0.05, 8.0)
+			player.rotation.y = deg_to_rad(-28.0)
+			_spawn_qa_camera(Vector3(56.0, 18.0, -28.0), Vector3(0.0, 20.0, 24.0), 48.0)
 			hud.clear_voice_line()
-		"hangar_5bay_open_launch":
+		"hangar_5bay_open_launch", "hq_flank_launch_open":
 			set_monsters_enabled(false, false)
 			set_giant_boss_enabled(false, false, false)
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			if mecha.hq_interior != null:
+				mecha.hq_interior.set_b1_cinema_visible(false)
+			mecha.set_hq_enclosed_f3_cull(false)
 			_apply_mode(false, false, true)
-			dekamachine_hangar.snap_deployed_squad_qa(Vector3(56.0, 0.0, -24.0), 0.0, true)
-			player.global_position = Vector3(30.0, 0.05, -8.0)
-			_spawn_qa_camera(Vector3(24.0, 19.0, -48.0), Vector3(56.0, 5.5, 6.0), 52.0)
+			dekamachine_hangar.snap_hq_flank_launch_qa()
+			player.global_position = Vector3(84.0, 0.05, -42.0)
+			_spawn_qa_camera(Vector3(92.0, 22.0, -45.0), Vector3(16.0, 22.0, 12.0), 54.0)
+			hud.clear_voice_line()
+		"hq_b1_vault_hangar":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, true)
+			mecha.set_hq_flank_bay_open(0.0)
+			mecha.hq_interior.set_b1_gantries_retract(0.0)
+			if mecha.hq_interior.has_method("set_b1_tunnel_doors_open"):
+				mecha.hq_interior.set_b1_tunnel_doors_open(0.18)
+			dekamachine_hangar._snap_docked_in_hangar(true)
+			mecha.hq_interior.snap_elevator_to_floor(HqWalkableInterior.FLOOR_IDX_B1)
+			mecha.hq_interior.set_b1_cinema_visible(true)
+			world.set_enclosed_f3_mode(true, true, false, false, true)
+			player.global_position = mecha.hq_interior.get_b1_vault_world_pos()
+			player.rotation.y = 0.0
+			dekamachine_hangar.set_observer_world_pos(player.global_position)
+			# Canonical `lfel_003.jpg` hero sweep: Crimson #01 PatStriker foreground-RIGHT (-20.8) sweeping left across #02..#05 (+20.8) w/ X-Truss Towers, Centered Boarding Chutes & S.P.D. Crest!
+			_spawn_qa_camera(mecha.to_global(Vector3(-25.5, -6.4, -22.2)), mecha.to_global(Vector3(+4.0, -7.8, -1.5)), 58.0)
+			hud.clear_voice_line()
+		"hq_b1_tunnel_doors_qa":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, true)
+			mecha.set_hq_flank_bay_open(0.0)
+			mecha.hq_interior.set_b1_gantries_retract(0.0)
+			if mecha.hq_interior.has_method("set_b1_tunnel_doors_open"):
+				mecha.hq_interior.set_b1_tunnel_doors_open(0.28)
+			dekamachine_hangar._snap_docked_in_hangar(true)
+			mecha.hq_interior.snap_elevator_to_floor(HqWalkableInterior.FLOOR_IDX_B1)
+			mecha.hq_interior.set_b1_cinema_visible(true)
+			world.set_enclosed_f3_mode(true, true, false, false, true)
+			player.global_position = mecha.hq_interior.get_b1_vault_world_pos()
+			player.rotation.y = 0.0
+			dekamachine_hangar.set_observer_world_pos(player.global_position)
+			# Forward B1 inspection: bi-parting corrugated tunnel blast doors, centered white boarding pods, wheel chocks & blast deflectors!
+			_spawn_qa_camera(mecha.to_global(Vector3(+24.0, -5.8, +8.0)), mecha.to_global(Vector3(-4.0, -7.2, -23.5)), 58.0)
+			hud.clear_voice_line()
+		"b1_walkin_foot_qa":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, false)
+			dekamachine_hangar._snap_docked_in_hangar(true)
+			mecha.hq_interior.snap_elevator_to_floor(HqWalkableInterior.FLOOR_IDX_B1)
+			mecha.hq_interior.set_b1_cinema_visible(false)
+			player.set_first_person(false)
+			# Live third-person human ranger standing right on B1 rear concourse between Stairs, Elevator & the 5 solid DekaMachines!
+			player.global_position = mecha.to_global(Vector3(-8.5, -11.15, +3.6))
+			player.rotation.y = deg_to_rad(-22.0)
+			player.cam_yaw = deg_to_rad(-28.0); player.cam_pitch = deg_to_rad(10.0); player.cam_dist = 5.4
+			dekamachine_hangar.set_observer_world_pos(player.global_position, player.global_position)
+			hud.clear_voice_line()
+		"f1_to_b1_stairs_qa":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, false)
+			dekamachine_hangar._snap_docked_in_hangar(true)
+			mecha.hq_interior.snap_elevator_to_floor(0)
+			mecha.hq_interior.set_b1_cinema_visible(false)
+			player.set_first_person(false)
+			# Live third-person ranger standing left of the F1 Stairwell landing so BOTH the crisp 'B1' banner & bright amber descending steps are 100% unobstructed!
+			player.global_position = mecha.to_global(Vector3(+8.8, 0.06, +3.6))
+			player.rotation.y = deg_to_rad(158.0); player.cam_yaw = deg_to_rad(164.0); player.cam_pitch = deg_to_rad(20.0); player.cam_dist = 4.4
+			dekamachine_hangar.set_observer_world_pos(player.global_position, player.global_position)
+			hud.clear_voice_line()
+		"neo_city_hero_avenue":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(true, false, false)
+			world.set_city_map(SpdHubWorld.CityMap.NEO_CITY_2099, true)
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.rotation.y = 0.0
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, true)
+			player.global_position = Vector3(-7.63, 0.05, -3.6)
+			_spawn_qa_camera(Vector3(-22.0, 22.0, -56.0), Vector3(0.0, 32.0, -265.0), 58.0)
+			hud.clear_voice_line()
+		"neo_city_robo_battle":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(true, false, false)
+			world.set_city_map(SpdHubWorld.CityMap.NEO_CITY_2099, true)
+			mecha.global_position = Vector3(-30.0, 0.0, -148.0)
+			mecha.rotation.y = deg_to_rad(-14.0)
+			mecha.set_form(DekaBaseMechaController.Form.ROBO, true)
+			_apply_mode(true, false, false)
+			mecha.set_first_person(false)
+			mecha.cam_yaw = deg_to_rad(22.0); mecha.cam_pitch = deg_to_rad(-8.5); mecha.cam_3p_dist = 148.0
+			hud.clear_voice_line()
+		"neo_city_foot_street":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			world.set_city_map(SpdHubWorld.CityMap.NEO_CITY_2099, true)
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.rotation.y = 0.0
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, false)
+			player.set_first_person(false)
+			player.global_position = Vector3(-12.0, 0.05, -88.0)
+			player.rotation.y = 0.0; player.cam_yaw = deg_to_rad(-8.0); player.cam_pitch = deg_to_rad(5.0); player.cam_dist = 5.4
+			hud.clear_voice_line()
+		"hq_flank_door_macro":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			if mecha.hq_interior != null:
+				mecha.hq_interior.set_b1_cinema_visible(false)
+			mecha.set_hq_enclosed_f3_cull(false)
+			_apply_mode(false, false, true)
+			dekamachine_hangar.snap_hq_flank_launch_qa()
+			player.global_position = Vector3(84.0, 0.05, -42.0)
+			# Tight macro inspection on opened HQ Sliding Flank Portal: deep 5.4m ribbed cavern, twin chrome rails + gear rack, 4 lock pins, roller bogies & 8 sequential amber sill studs!
+			_spawn_qa_camera(mecha.to_global(Vector3(+44.0, 9.5, -24.0)), mecha.to_global(Vector3(+16.0, 7.5, -5.0)), 44.0)
+			hud.clear_voice_line()
+		"crawler_door_joints_macro":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			if mecha.hq_interior != null:
+				mecha.hq_interior.set_b1_cinema_visible(false)
+			mecha.set_hq_enclosed_f3_cull(false)
+			mecha.global_position = Vector3(0.0, 0.0, 18.0)
+			mecha.rotation.y = 0.0
+			mecha.set_form(DekaBaseMechaController.Form.CRAWLER, true)
+			_apply_mode(false, false, true)
+			dekamachine_hangar.snap_crawler_clamshell_launch_qa("under_canopy")
+			if world != null and world.megalo_city != null:
+				world.megalo_city.set_traffic_exclusion_zone(true, mecha.global_position, 92.0)
+			player.global_position = Vector3(48.0, 0.05, -72.0)
+			# Tight mechanical close-up of Nose Canopy twin black pantograph arms, Open H-beam lift tower, Warren-truss '1' viaduct & FrontWing circular 4-lug hub + 45-deg K-brace!
+			_spawn_qa_camera(mecha.to_global(Vector3(-19.5, 8.2, -55.5)), mecha.to_global(Vector3(+5.5, 7.2, -21.5)), 46.0)
+			hud.clear_voice_line()
+		"crawler_5bay_under_canopy":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			if mecha.hq_interior != null:
+				mecha.hq_interior.set_b1_cinema_visible(false)
+			mecha.set_hq_enclosed_f3_cull(false)
+			# Place Crawler squarely on DekaBase's own 120m x 100m clean concrete Launch Apron (ZERO streetlamps/planters/crosswalks!)
+			mecha.global_position = Vector3(0.0, 0.0, 18.0)
+			mecha.rotation.y = 0.0
+			mecha.set_form(DekaBaseMechaController.Form.CRAWLER, true)
+			_apply_mode(false, false, true)
+			dekamachine_hangar.snap_crawler_clamshell_launch_qa("under_canopy")
+			if world != null and world.megalo_city != null:
+				world.megalo_city.set_traffic_exclusion_zone(true, mecha.global_position, 92.0)
+			player.global_position = Vector3(38.0, 0.05, -62.0)
+			_spawn_qa_camera(mecha.to_global(Vector3(0.0, 5.2, -75.0)), mecha.to_global(Vector3(0.0, 6.2, -28.0)), 56.0)
+			hud.clear_voice_line()
+		"crawler_5bay_clamshell_open":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			if mecha.hq_interior != null:
+				mecha.hq_interior.set_b1_cinema_visible(false)
+			mecha.set_hq_enclosed_f3_cull(false)
+			# Place Crawler squarely on DekaBase's own 120m x 100m clean concrete Launch Apron (ZERO planters/bushes/poles!)
+			mecha.global_position = Vector3(0.0, 0.0, 18.0)
+			mecha.rotation.y = 0.0
+			mecha.set_form(DekaBaseMechaController.Form.CRAWLER, true)
+			_apply_mode(false, false, true)
+			dekamachine_hangar.snap_crawler_clamshell_launch_qa("hero_all5")
+			if world != null and world.megalo_city != null:
+				world.megalo_city.set_traffic_exclusion_zone(true, mecha.global_position, 92.0)
+			player.global_position = Vector3(48.0, 0.05, -72.0)
+			# High near-symmetric 3/4 view exposing ALL 5 vehicles + BOTH Twin Green 4x4 Turrets bracketing Dog Head + #02 PatGyror soaring over Dog Head!
+			_spawn_qa_camera(mecha.to_global(Vector3(-6.0, 42.0, -118.0)), mecha.to_global(Vector3(-4.0, 16.5, -20.0)), 54.0)
 			hud.clear_voice_line()
 		"squad_5vehicles_drive":
 			set_monsters_enabled(false, false)
 			set_giant_boss_enabled(true, false, false)
-			dekamachine_hangar.snap_deployed_squad_qa(Vector3(18.0, 0.0, -88.0), deg_to_rad(-8.0), true)
+			dekamachine_hangar.snap_deployed_squad_qa(Vector3(0.0, 0.0, -96.0), 0.0, true)
 			_enter_5squad_drive_immediate()
-			dekamachine_hangar.cam_yaw = deg_to_rad(-28.0)
+			dekamachine_hangar.cam_yaw = deg_to_rad(-24.0)
 			dekamachine_hangar.cam_pitch = deg_to_rad(16.0)
-			dekamachine_hangar.cam_dist = 36.0
+			dekamachine_hangar.cam_dist = 38.0
+			hud.clear_voice_line()
+		"squad_5veh_lights_night_front":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			world.set_night_mode(true, true)
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.rotation.y = 0.0
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, true)
+			dekamachine_hangar.snap_5veh_lights_showcase_qa(true)
+			player.global_position = Vector3(58.0, 0.05, -20.0)
+			_spawn_qa_camera(Vector3(-8.0, 12.5, -109.0), Vector3(0.0, 3.0, -68.0), 48.0)
+			hud.clear_voice_line()
+		"squad_5veh_lights_night_rear":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			world.set_night_mode(true, true)
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.rotation.y = 0.0
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, true)
+			dekamachine_hangar.snap_5veh_lights_showcase_qa(true)
+			player.global_position = Vector3(58.0, 0.05, -20.0)
+			_spawn_qa_camera(Vector3(10.0, 12.0, -32.0), Vector3(0.0, 3.0, -68.0), 48.0)
+			hud.clear_voice_line()
+		"squad_5veh_lights_day":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			world.set_night_mode(false, true)
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.rotation.y = 0.0
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, true)
+			dekamachine_hangar.snap_5veh_lights_showcase_qa(false)
+			player.global_position = Vector3(58.0, 0.05, -20.0)
+			_spawn_qa_camera(Vector3(-8.0, 12.5, -109.0), Vector3(0.0, 3.0, -68.0), 48.0)
+			hud.clear_voice_line()
+		"dm02_patgyror_hero_qa":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			world.set_night_mode(false, true)
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.rotation.y = 0.0
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, true)
+			dekamachine_hangar.snap_5veh_lights_showcase_qa(false)
+			if world != null and world.megalo_city != null:
+				world.megalo_city.set_traffic_exclusion_zone(true, Vector3(-12.5, 0.0, -68.0), 42.0)
+			player.global_position = Vector3(58.0, 0.05, -20.0)
+			_spawn_qa_camera(Vector3(-23.0, 6.2, -80.2), Vector3(-12.5, 2.9, -68.0), 38.0)
+			hud.clear_voice_line()
+		"dm04_patarmor_hero_day":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			world.set_night_mode(false, true)
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.rotation.y = 0.0
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, true)
+			dekamachine_hangar.snap_5veh_lights_showcase_qa(false)
+			if world != null and world.megalo_city != null:
+				world.megalo_city.set_traffic_exclusion_zone(true, Vector3(12.5, 0.0, -68.0), 42.0)
+			player.global_position = Vector3(58.0, 0.05, -20.0)
+			_spawn_qa_camera(Vector3(3.8, 5.1, -79.8), Vector3(12.5, 3.0, -68.0), 38.0)
+			hud.clear_voice_line()
+		"dm04_patarmor_rear_day":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			world.set_night_mode(false, true)
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.rotation.y = 0.0
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, true)
+			dekamachine_hangar.snap_5veh_lights_showcase_qa(false)
+			if world != null and world.megalo_city != null:
+				world.megalo_city.set_traffic_exclusion_zone(true, Vector3(12.5, 0.0, -68.0), 42.0)
+			player.global_position = Vector3(58.0, 0.05, -20.0)
+			_spawn_qa_camera(Vector3(4.2, 5.3, -57.2), Vector3(12.5, 3.1, -68.0), 38.0)
+			hud.clear_voice_line()
+		"dm04_patarmor_night_lights":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			world.set_night_mode(true, true)
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.rotation.y = 0.0
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, true)
+			dekamachine_hangar.snap_5veh_lights_showcase_qa(true)
+			if world != null and world.megalo_city != null:
+				world.megalo_city.set_traffic_exclusion_zone(true, Vector3(12.5, 0.0, -68.0), 42.0)
+			player.global_position = Vector3(58.0, 0.05, -20.0)
+			_spawn_qa_camera(Vector3(3.4, 5.4, -80.4), Vector3(12.5, 3.1, -68.0), 40.0)
+			hud.clear_voice_line()
+		"dm05_patsignaler_hero_day":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			world.set_night_mode(false, true)
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.rotation.y = 0.0
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, true)
+			dekamachine_hangar.snap_5veh_lights_showcase_qa(false)
+			if world != null and world.megalo_city != null:
+				world.megalo_city.set_traffic_exclusion_zone(true, Vector3(25.0, 0.0, -70.0), 42.0)
+			player.global_position = Vector3(58.0, 0.05, -20.0)
+			_spawn_qa_camera(Vector3(15.2, 5.0, -80.4), Vector3(25.0, 3.0, -70.0), 38.0)
+			hud.clear_voice_line()
+		"dm05_patsignaler_rear_day":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			world.set_night_mode(false, true)
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.rotation.y = 0.0
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, true)
+			dekamachine_hangar.snap_5veh_lights_showcase_qa(false)
+			if world != null and world.megalo_city != null:
+				world.megalo_city.set_traffic_exclusion_zone(true, Vector3(25.0, 0.0, -70.0), 42.0)
+			player.global_position = Vector3(58.0, 0.05, -20.0)
+			_spawn_qa_camera(Vector3(16.2, 5.2, -59.8), Vector3(25.0, 3.1, -70.0), 38.0)
+			hud.clear_voice_line()
+		"dm05_patsignaler_night_lights":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			world.set_night_mode(true, true)
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.rotation.y = 0.0
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, true)
+			dekamachine_hangar.snap_5veh_lights_showcase_qa(true)
+			if world != null and world.megalo_city != null:
+				world.megalo_city.set_traffic_exclusion_zone(true, Vector3(25.0, 0.0, -70.0), 42.0)
+			player.global_position = Vector3(58.0, 0.05, -20.0)
+			_spawn_qa_camera(Vector3(14.8, 5.4, -81.0), Vector3(25.0, 3.1, -70.0), 40.0)
+			hud.clear_voice_line()
+		"patgyror_flight_combat":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(true, false, false)
+			var bpos_pg := Vector3(0.0, 0.0, -210.0)
+			if world != null and is_instance_valid(world.giant_boss):
+				world.giant_boss.global_position = bpos_pg
+				world.giant_boss.qa_set_dragon_showcase("AN_Dragon_Hit_Stagger", 10.0 / 30.0, false, false, 180.0, 120.0)
+			_enter_patgyror_flight_immediate()
+			dekamachine_hangar.snap_patgyror_flight_qa(false, bpos_pg)
+			in_patgyror_flight = true
+			hud.clear_voice_line()
+		"patgyror_flight_1p":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(true, false, false)
+			var bpos_pg1 := Vector3(0.0, 0.0, -210.0)
+			if world != null and is_instance_valid(world.giant_boss):
+				world.giant_boss.global_position = bpos_pg1
+				world.giant_boss.qa_set_dragon_showcase("AN_Dragon_Hit_Stagger", 10.0 / 30.0, false, false, 180.0, 120.0)
+			_enter_patgyror_flight_immediate()
+			dekamachine_hangar.snap_patgyror_flight_qa(true, bpos_pg1)
+			in_patgyror_flight = true
+			hud.clear_voice_line()
+		"squad_5veh_autodrive":
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(true, false, false)
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.rotation.y = 0.0
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, true)
+			dekamachine_hangar.snap_autodrive_squad_qa()
+			# Pre-fire a couple of live S.P.D. support energy bolts streaking toward 82m Boss Daijinryuu for crisp combat read!
+			if world != null and is_instance_valid(world.giant_boss):
+				dekamachine_hangar._ai_cached_target = world.giant_boss
+				dekamachine_hangar._ai_cached_target_giant = true
+				dekamachine_hangar._ai_combat_active = true
+				dekamachine_hangar._ai_mode_label = "YỂM TRỢ CHIẾN ĐẤU!"
+				var b_aim := world.giant_boss.global_position + Vector3(0.0, 34.0, 0.0)
+				dekamachine_hangar._spawn_ai_support_bolt(0, dekamachine_hangar._vehicles[0].global_position + Vector3(0.0, 4.8, -14.0), b_aim)
+				dekamachine_hangar._spawn_ai_support_bolt(1, dekamachine_hangar._vehicles[1].global_position + Vector3(0.0, 1.5, -14.0), b_aim)
+				dekamachine_hangar._spawn_ai_support_bolt(2, dekamachine_hangar._vehicles[2].global_position + Vector3(0.0, 4.8, -14.0), b_aim)
+			player.global_position = Vector3(-52.0, 0.05, -62.0)
+			_spawn_qa_camera(Vector3(-48.0, 27.0, -68.0), Vector3(2.0, 12.0, -138.0), 54.0)
 			hud.clear_voice_line()
 		"dekaranger_scale_45m_88m":
 			dekamachine_hangar.snap_combined_qa()
@@ -1151,6 +1543,33 @@ func _apply_cli_preset(preset: String) -> void:
 			dekaranger_robo.qa_lock_pose("AN_DekaRobo_Signal_Cannon", 0.60)
 			dekaranger_robo.qa_spawn_action_vfx("signal_cannon")
 			hud.clear_voice_line()
+		"dekaranger_cockpit_1p":
+			_apply_hero_role("dekared")
+			dekamachine_hangar.snap_combined_qa()
+			set_giant_boss_enabled(true, false, false)
+			dekaranger_robo.set_combined_active(true, Vector3(0.0, 0.0, -116.0), 0.0, false)
+			_enter_dekaranger_robo_immediate()
+			dekaranger_robo.set_cockpit_cam_mode(DekarangerRoboCockpit.CamMode.HELM_1P)
+			dekaranger_robo.set_first_person(true)
+			hud.clear_voice_line()
+		"dekaranger_cockpit_shoulder":
+			_apply_hero_role("dekared")
+			dekamachine_hangar.snap_combined_qa()
+			set_giant_boss_enabled(true, false, false)
+			dekaranger_robo.set_combined_active(true, Vector3(0.0, 0.0, -116.0), 0.0, false)
+			_enter_dekaranger_robo_immediate()
+			dekaranger_robo.set_cockpit_cam_mode(DekarangerRoboCockpit.CamMode.OVER_SHOULDER)
+			dekaranger_robo.set_first_person(true)
+			hud.clear_voice_line()
+		"dekaranger_cockpit_toei":
+			_apply_hero_role("dekared")
+			dekamachine_hangar.snap_combined_qa()
+			set_giant_boss_enabled(true, false, false)
+			dekaranger_robo.set_combined_active(true, Vector3(0.0, 0.0, -116.0), 0.0, false)
+			_enter_dekaranger_robo_immediate()
+			dekaranger_robo.set_cockpit_cam_mode(DekarangerRoboCockpit.CamMode.TOEI_HERO_FRONT)
+			dekaranger_robo.set_first_person(true)
+			hud.clear_voice_line()
 		"dekaranger_wingman_ai":
 			dekamachine_hangar.snap_combined_qa()
 			set_giant_boss_enabled(true, true, false)
@@ -1168,6 +1587,291 @@ func _apply_cli_preset(preset: String) -> void:
 			dekaranger_robo.qa_lock_pose("AN_DekaRobo_Signal_Cannon", 0.60)
 			dekaranger_robo.qa_spawn_action_vfx("signal_cannon")
 			hud.clear_voice_line()
+		"c2f_form1_hq_wide":
+			# 1. Form 1A Japanese DekaRoom HQ (`tn_01` / `ep49_34s` wide front shot: table + chairs + S.P.D desk + DekaMaster + rear bar + POLICE crest!)
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(true, false, true)
+			mecha.bridge.qa_reset_bridge_state()
+			mecha.bridge.cockpit_form_override = -1
+			mecha.bridge.set_bridge_state(true, false, 0)
+			mecha.bridge.set_pilot_head_hidden(false)
+			mecha.bridge.set_bridge_light_mode_instant(UniversalWalkableBridge.BridgeLightMode.NORMAL)
+			mecha.bridge.aim_action_cutin_local(Vector3(0.0, 1.22, -3.12), Vector3(0.0, 1.12, +1.55), 68.0, 0.0)
+			mecha.bridge.cam_action_cutin.current = true
+			hud.clear_voice_line()
+		"c2f_form1_crawler_1p":
+			# 2. Form 1A Crawler `D.B.D.S.` 1P Helm (`crwl_10s` / `crwl_80s` roller + 7 hex keys + cobra grip + live D.B.D.S. + Megalo vista!)
+			mecha.set_form(DekaBaseMechaController.Form.CRAWLER, true)
+			_apply_mode(true, false, false)
+			mecha.bridge.qa_reset_bridge_state()
+			mecha.bridge.cockpit_form_override = -1
+			mecha.bridge.set_bridge_state(true, false, 1)
+			mecha.bridge.set_bridge_light_mode_instant(UniversalWalkableBridge.BridgeLightMode.NORMAL)
+			mecha.bridge.step_locomotion_rumble(0.05, 140.0, 180.0, 0.45, 0.0, true, true, false, 0.7, 0.8)
+			mecha.bridge.cam_1p_helm.fov = 78.0
+			mecha.bridge.cam_1p_helm.position = Vector3(0.0, 1.50, -0.32)
+			mecha.bridge.cam_1p_helm.rotation_degrees = Vector3(-22.5, 0.0, 0.0)
+			mecha.bridge.cam_1p_helm.current = true
+			mecha.bridge.set_pilot_head_hidden(true)
+			hud.clear_voice_line()
+		"c2f_form1_beat0_launch":
+			# 3. Form 1A Beat 0 Transform Activation (`tn_02` + `ep44_30s` front-3/4 Crimson Alert hero shot, hand locked on Red-Ball `-SPD-` lever!)
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(true, false, true)
+			mecha.bridge.qa_reset_bridge_state()
+			mecha.bridge.cockpit_form_override = -1
+			mecha.bridge.set_bridge_state(true, false, 0)
+			mecha.bridge.set_pilot_head_hidden(false)
+			mecha.bridge.set_bridge_light_mode_instant(UniversalWalkableBridge.BridgeLightMode.ALERT)
+			mecha.bridge.qa_pose_lever_grip()
+			mecha.bridge.aim_action_cutin_local(Vector3(+0.92, 1.38, -2.02), Vector3(-0.04, 1.22, -0.35), 48.0, 0.0)
+			mecha.bridge.cam_action_cutin.current = true
+			hud.clear_voice_line()
+		"c2f_form2a_solo_bare":
+			# 4. Form 2A Robo Solo Bare Deck (`rkyv_wide_135s` — ALL 5 team pedestals retracted, cool-teal standby, clean desk-rest pose!)
+			mecha.set_form(DekaBaseMechaController.Form.ROBO, true)
+			_apply_mode(true, false, false)
+			mecha.bridge.qa_reset_bridge_state()
+			mecha.bridge.cockpit_form_override = -1
+			mecha.bridge.set_team_stations_deployed(false, true)
+			mecha.bridge.set_bridge_state(true, false, 2)
+			mecha.bridge.set_pilot_head_hidden(false)
+			mecha.bridge.set_bridge_light_mode_instant(UniversalWalkableBridge.BridgeLightMode.NORMAL)
+			mecha.bridge.aim_action_cutin_local(Vector3(-1.82, 1.42, -2.55), Vector3(0.28, 1.32, 1.45), 66.0, 0.0)
+			mecha.bridge.cam_action_cutin.current = true
+			hud.clear_voice_line()
+		"c2f_form2b_team_patrol":
+			# 5. Form 2B Robo Full 6-Station Team Bridge Patrol Bright (`rkyv_wide_183s` / `uvfa_101s` — neutral steel-sage lighting, full #5 numeral!)
+			mecha.set_form(DekaBaseMechaController.Form.ROBO, true)
+			_apply_mode(true, false, false)
+			mecha.bridge.qa_reset_bridge_state()
+			mecha.bridge.cockpit_form_override = -1
+			mecha.bridge.set_team_stations_deployed(true, true)
+			mecha.bridge.set_bridge_state(true, false, 2)
+			mecha.bridge.set_pilot_head_hidden(false)
+			mecha.bridge.set_bridge_light_mode_instant(UniversalWalkableBridge.BridgeLightMode.NORMAL)
+			mecha.bridge.aim_action_cutin_local(Vector3(-2.12, 1.42, -3.02), Vector3(0.24, 1.08, 1.35), 68.0, 0.0)
+			mecha.bridge.cam_action_cutin.current = true
+			hud.clear_voice_line()
+		"c2f_form2b_volcanic_dark":
+			# 6. Form 2B Robo VOLCANIC_DARK (`ep16_49s` / `ep16_59s` — dead-center symmetrical 4 CRTs, 'H' OFF, warm peach-apricot '\___/' blazing!)
+			mecha.set_form(DekaBaseMechaController.Form.ROBO, true)
+			_apply_mode(true, false, false)
+			mecha.bridge.qa_reset_bridge_state()
+			mecha.bridge.cockpit_form_override = -1
+			mecha.bridge.manual_volcanic_dark = true
+			mecha.bridge.set_team_stations_deployed(true, true)
+			mecha.bridge.set_bridge_state(true, false, 2)
+			mecha.bridge.set_pilot_head_hidden(false)
+			mecha.bridge.set_bridge_light_mode_instant(UniversalWalkableBridge.BridgeLightMode.VOLCANIC_DARK)
+			mecha.bridge.aim_action_cutin_local(Vector3(0.0, 1.28, -2.96), Vector3(0.0, 1.62, 2.00), 68.0, 0.0)
+			mecha.bridge.cam_action_cutin.current = true
+			hud.clear_voice_line()
+		"cinema_day_street":
+			# 1. Cinema Daytime Street-Level Hero + Upgraded HQ Plaza + Grounded Traffic + Backlit Foliage + Odaiba Clouds!
+			world.set_light_mode(SpdHubWorld.LightMode.DAY, true)
+			world.set_cinema_backdrop_clean(false)
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, false)
+			player.global_position = Vector3(-16.0, 0.05, -24.0)
+			player.rotation.y = deg_to_rad(-16.0); player.set_first_person(false)
+			player.cam_yaw = deg_to_rad(-16.0); player.cam_pitch = deg_to_rad(4.0); player.cam_dist = 4.6
+			player._cam_3p.make_current()
+			player.set_drawn_sword_guard_pose()
+			hud.clear_voice_line()
+		"cinema_day_skyline":
+			# 2. Cinema Daytime Wide 88.5m Robo + Rooftop Clutter + Low-Rise Infill + Analytic Curtain Glass + Height Haze!
+			world.set_light_mode(SpdHubWorld.LightMode.DAY, true)
+			mecha.global_position = Vector3(0.0, 0.0, -118.0)
+			mecha.set_form(DekaBaseMechaController.Form.ROBO, true)
+			_apply_mode(true, false, false)
+			set_giant_boss_enabled(true, false, false)
+			if world.giant_boss != null:
+				world.giant_boss.global_position = Vector3(0.0, 0.0, -265.0)
+			mecha.set_first_person(false)
+			mecha.cam_yaw = deg_to_rad(32.0); mecha.cam_pitch = deg_to_rad(-6.5); mecha.cam_3p_dist = 136.0
+			hud.clear_voice_line()
+		"cinema_sunset_bay":
+			# 3. 100% Unobstructed Golden Sunset Odaiba Waterfront: Sparkling Tokyo Bay + Foam + Parabolic Rainbow Bridge + Odaiba Far-Shore + Ferris Wheel + Crawler!
+			world.set_light_mode(SpdHubWorld.LightMode.SUNSET, true)
+			mecha.global_position = Vector3(238.0, 0.0, 118.0)
+			mecha.rotation.y = deg_to_rad(-118.0)
+			mecha.set_form(DekaBaseMechaController.Form.CRAWLER, true)
+			_apply_mode(true, false, false)
+			mecha.set_first_person(false)
+			_spawn_qa_camera(Vector3(172.0, 26.0, 174.0), Vector3(448.0, 20.0, 162.0), 58.0)
+			hud.clear_voice_line()
+		"cinema_night_alert":
+			# 4. Tokyo Bay Night Alert: Whole-Floor Lit Office Bands, Colored Neon Rooftop Signs, Pulsing Red Halos, Moving Car Headlights/Taillights & Lit Rainbow Bridge!
+			world.set_light_mode(SpdHubWorld.LightMode.NIGHT, true)
+			mecha.global_position = Vector3(0.0, 0.0, 26.0)
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(true, false, true)
+			mecha.alert_active = true
+			mecha.set_first_person(false)
+			_spawn_qa_camera(Vector3(-82.0, 34.0, -96.0), Vector3(14.0, 28.0, -245.0), 58.0)
+			hud.clear_voice_line()
+		"cinema_1p_cockpit":
+			# 5. 1P Form 1A Crawler Cockpit Windshield Vista looking down Living Megalo Central Blvd!
+			world.set_light_mode(SpdHubWorld.LightMode.DAY, true)
+			mecha.global_position = Vector3(0.0, 0.0, -48.0)
+			mecha.set_form(DekaBaseMechaController.Form.CRAWLER, true)
+			_apply_mode(true, false, false)
+			mecha.bridge.cockpit_form_override = -1
+			mecha.bridge.manual_volcanic_dark = false
+			mecha.bridge.set_bridge_state(true, false, 1)
+			mecha.bridge.set_bridge_light_mode_instant(UniversalWalkableBridge.BridgeLightMode.NORMAL)
+			mecha.bridge.cam_1p_helm.position = Vector3(0.0, 1.62, -0.18)
+			mecha.bridge.cam_1p_helm.look_at(mecha.bridge.to_global(Vector3(0.0, 1.18, -1.60)), Vector3.UP)
+			mecha.bridge.cam_1p_helm.current = true
+			mecha.bridge.set_pilot_head_hidden(true)
+			hud.clear_voice_line()
+		"cinema_squad_control":
+			# 6. 5 DekaMachines Dynamic High-Speed Boulevard Action + Shuto Expressway + Control Physics Telemetry Self-Test!
+			world.set_light_mode(SpdHubWorld.LightMode.DAY, true)
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			if dekamachine_hangar != null:
+				dekamachine_hangar.state = DekaMachineHangarSystem.State.SQUAD_5_VEHICLES
+				dekamachine_hangar._squad_root.visible = true
+				dekamachine_hangar.is_piloted_squad = true
+				dekamachine_hangar.is_first_person = false
+				dekamachine_hangar.lead_speed_mps = 34.0
+				dekamachine_hangar.speed_kmh = 122.4
+				dekamachine_hangar.lead_steer_rad = 0.22
+				if dekamachine_hangar._vehicles.size() >= 5:
+					var lp := Vector3(-4.0, 0.0, -136.0)
+					dekamachine_hangar._vehicles[0].global_position = lp
+					dekamachine_hangar._vehicles[0].rotation.y = deg_to_rad(6.0)
+					for vi in range(1, 5):
+						dekamachine_hangar._vehicles[vi].global_position = dekamachine_hangar.get_deployed_formation_pos(vi, lp, deg_to_rad(6.0))
+						dekamachine_hangar._vehicles[vi].rotation.y = deg_to_rad(6.0)
+				in_5squad_drive = true
+				in_mecha = false
+				dekamachine_hangar._cam_3p.make_current()
+			print("CONTROLS_SELFTEST: foot_coyote=%s mecha_recenter=%s dekarobo_harmonic=%s squad_orbit_hold=%s" % [
+				str(player.get("_coyote_timer") != null),
+				str(mecha.get("_cam_orbit_idle_t") != null),
+				str(dekaranger_robo.get("_cam_orbit_idle_t") != null),
+				str(dekamachine_hangar.get("_mouse_orbit_hold_t") != null),
+			])
+			hud.clear_voice_line()
+		"patstriker01_near_prompt":
+			# QA 1: DekaRed #01 standing beside parked #01 PatStriker on HQ Plaza -> glowing boarding ring + clickable [E] button!
+			world.set_light_mode(SpdHubWorld.LightMode.DAY, true)
+			_apply_hero_role("dekared")
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, false)
+			if dekamachine_hangar != null:
+				dekamachine_hangar.park_patstriker_solo_on_plaza()
+			player.global_position = Vector3(-7.6, 0.05, -20.5)
+			player.rotation.y = deg_to_rad(-82.0)
+			player.set_first_person(false)
+			player.cam_yaw = deg_to_rad(-62.0)
+			player.cam_pitch = deg_to_rad(10.0)
+			player.cam_dist = 7.4
+			player._cam_3p.make_current()
+			hud.clear_voice_line()
+		"patstriker01_cockpit_1p":
+			# QA 2: DekaRed #01 seated inside EXISTING PatStriker Cockpit (HELM_1P) driving #01 Solo down Megalo Central Blvd!
+			world.set_light_mode(SpdHubWorld.LightMode.DAY, true)
+			_apply_hero_role("dekared")
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			if dekamachine_hangar != null:
+				dekamachine_hangar.park_patstriker_solo_on_plaza(Vector3(0.0, 0.0, -96.0), 0.0, true)
+				_enter_5squad_drive_immediate(true)
+				dekamachine_hangar.lead_speed_mps = 33.0
+				dekamachine_hangar.speed_kmh = 118.8
+				dekamachine_hangar.lead_steer_rad = 0.08
+				dekamachine_hangar.alert_active = true
+				if dekamachine_hangar.patstriker_cockpit != null:
+					dekamachine_hangar.patstriker_cockpit.set_cam_mode(DekarangerRoboCockpit.CamMode.HELM_1P)
+					dekamachine_hangar.patstriker_cockpit.set_cockpit_strobe(true, false)
+					dekamachine_hangar.patstriker_cockpit.snap_to_driving_grip()
+					dekamachine_hangar.patstriker_cockpit.step_cockpit(0.05, 0.88, -0.18, true, false, false, true, 6800.0, 6800.0, 100.0, 118.8, 291.0, "TUẦN TRA MEGALO", Vector3(0.15, 0.0, 0.35), 0.14)
+					dekamachine_hangar._activate_camera()
+			hud.clear_voice_line()
+		"patstriker01_cockpit_toei":
+			# QA 3: TOEI_HERO_FRONT reverse hero shot of DekaRed #01 gripping the steering wheel inside #01 PatStriker!
+			world.set_light_mode(SpdHubWorld.LightMode.DAY, true)
+			_apply_hero_role("dekared")
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			if dekamachine_hangar != null:
+				dekamachine_hangar.park_patstriker_solo_on_plaza(Vector3(0.0, 0.0, -96.0), 0.0, true)
+				_enter_5squad_drive_immediate(true)
+				dekamachine_hangar.lead_speed_mps = 35.0
+				dekamachine_hangar.speed_kmh = 126.0
+				dekamachine_hangar.alert_active = true
+				if dekamachine_hangar.patstriker_cockpit != null:
+					dekamachine_hangar.patstriker_cockpit.set_cam_mode(DekarangerRoboCockpit.CamMode.TOEI_HERO_FRONT)
+					dekamachine_hangar.patstriker_cockpit.set_cockpit_strobe(true, false)
+					dekamachine_hangar.patstriker_cockpit.snap_to_driving_grip()
+					dekamachine_hangar.patstriker_cockpit.step_cockpit(0.05, 0.92, 0.16, true, false, false, true, 6800.0, 6800.0, 100.0, 126.0, 291.0, "TURBO 155KM/H!", Vector3(-0.12, 0.0, 0.4), -0.10)
+					dekamachine_hangar._activate_camera()
+			hud.clear_voice_line()
+		"patstriker01_grip_closeup":
+			# QA 3B: Macro close-up of DekaRed's white-gloved hands, fingers & thumbs wrapping the 9-and-3 steering wheel bolsters!
+			world.set_light_mode(SpdHubWorld.LightMode.DAY, true)
+			_apply_hero_role("dekared")
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			if dekamachine_hangar != null:
+				dekamachine_hangar.park_patstriker_solo_on_plaza(Vector3(0.0, 0.0, -96.0), 0.0, true)
+				_enter_5squad_drive_immediate(true)
+				dekamachine_hangar.lead_speed_mps = 24.0
+				dekamachine_hangar.speed_kmh = 86.4
+				dekamachine_hangar.alert_active = false
+				if dekamachine_hangar.patstriker_cockpit != null:
+					var ck := dekamachine_hangar.patstriker_cockpit
+					ck.set_cam_mode(DekarangerRoboCockpit.CamMode.OVER_SHOULDER)
+					ck.set_cockpit_strobe(false, false)
+					ck.snap_to_driving_grip()
+					ck.step_cockpit(0.05, 0.65, -0.20, false, false, false, false, 6800.0, 6800.0, 100.0, 86.4, -1.0, "TUẦN TRA MEGALO", Vector3.ZERO, 0.0)
+					# Attach macro QA camera DIRECTLY to PatStriker cockpit so it moves 1:1 with the car!
+					var mc := Camera3D.new()
+					mc.name = "QA_GripMacroCam"
+					mc.fov = 44.0
+					mc.near = 0.03
+					mc.far = 200.0
+					ck.add_child(mc)
+					mc.position = DekarangerRoboCockpit.b2l(-0.26, -0.14, 1.24)
+					mc.look_at(ck._sw_piv.global_position + Vector3(0.0, 0.02, 0.0), Vector3.UP)
+					mc.current = true
+					if hud != null: hud.set_reticle_visible(false)
+			hud.clear_voice_line()
+		"patstriker01_drive_3p":
+			# QA 4: 3P Chase Camera driving Solo #01 PatStriker down Megalo Central Blvd!
+			world.set_light_mode(SpdHubWorld.LightMode.DAY, true)
+			_apply_hero_role("dekared")
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			if dekamachine_hangar != null:
+				dekamachine_hangar.park_patstriker_solo_on_plaza(Vector3(0.0, 0.0, -96.0), 0.0, true)
+				_enter_5squad_drive_immediate(false)
+				dekamachine_hangar.is_first_person = false
+				dekamachine_hangar._sync_patstriker_cockpit_mount()
+				dekamachine_hangar.lead_speed_mps = 34.5
+				dekamachine_hangar.speed_kmh = 124.2
+				dekamachine_hangar.alert_active = true
+				dekamachine_hangar.cam_yaw = deg_to_rad(14.0)
+				dekamachine_hangar.cam_pitch = deg_to_rad(11.0)
+				dekamachine_hangar.cam_dist = 20.5
+				dekamachine_hangar._activate_camera()
+			hud.clear_voice_line()
+		"qa_settings_menu":
+			world.set_light_mode(SpdHubWorld.LightMode.DAY, true)
+			_apply_hero_role("dekamaster")
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, true)
+			hud.set_settings_open(true, settings_mgr.to_dict(), "graphics")
+			hud.clear_voice_line()
+		_:
+			push_error("UNKNOWN CLI PRESET: " + preset)
 
 
 func _qa_lock_robo_pose(prefix: String, seek_t: float) -> void:
@@ -1206,8 +1910,13 @@ func _apply_mode(pilot_mecha: bool, bridge_walk: bool, keep_hq_form: bool) -> vo
 	if in_5squad_drive and dekamachine_hangar != null:
 		in_5squad_drive = false
 		dekamachine_hangar.set_squad_piloted(false)
+	if in_patgyror_flight and dekamachine_hangar != null:
+		in_patgyror_flight = false
+		dekamachine_hangar.set_patgyror_piloted(false)
 	in_mecha = pilot_mecha
 	in_bridge_walk = (not pilot_mecha) and bridge_walk
+	if player != null and player.has_method("set_elevator_ride_state"):
+		player.set_elevator_ride_state(false, 0.0, 0.0)
 	player.set_active_mode(not pilot_mecha)
 	if pilot_mecha:
 		mecha.set_piloted(true, keep_hq_form)
@@ -1223,20 +1932,278 @@ func _apply_mode(pilot_mecha: bool, bridge_walk: bool, keep_hq_form: bool) -> vo
 	world.set_alert_level(1.0 if mecha.alert_active else 0.0)
 
 
-func _enter_5squad_drive_immediate() -> void:
-	if dekamachine_hangar == null or dekamachine_hangar.state != DekaMachineHangarSystem.State.SQUAD_5_VEHICLES:
+func _enter_5squad_drive_immediate(start_in_cockpit_1p: bool = false, veh_idx: int = -1) -> void:
+	if dekamachine_hangar == null:
+		return
+	if dekamachine_hangar.state != DekaMachineHangarSystem.State.SQUAD_5_VEHICLES and dekamachine_hangar.state != DekaMachineHangarSystem.State.PATSTRIKER_01_SOLO:
 		return
 	in_mecha = false
 	in_bridge_walk = false
 	in_dekaranger_robo = false
+	in_patgyror_flight = false
 	in_5squad_drive = true
+	if player != null and player.has_method("set_elevator_ride_state"):
+		player.set_elevator_ride_state(false, 0.0, 0.0)
 	player.set_active_mode(false)
 	mecha.set_piloted(false)
 	mecha.set_bridge_walk_mode(false)
 	if dekaranger_robo != null:
 		dekaranger_robo.set_piloted(false)
-	dekamachine_hangar.set_squad_piloted(true)
+	dekamachine_hangar.set_patgyror_piloted(false)
+	dekamachine_hangar.set_squad_piloted(true, start_in_cockpit_1p, veh_idx)
 	world.set_alert_level(1.0 if dekamachine_hangar.alert_active else 0.0)
+
+
+func _enter_vehicle_by_index(veh_idx: int, start_in_cockpit_1p: bool = false) -> void:
+	## Direct universal boarding/switching for ALL 5 DekaMachines (#01 PatStriker, #02 PatGyror, #03 PatRailer, #04 PatArmor, #05 PatSignaler)!
+	if _transitioning or dekamachine_hangar == null or dekamachine_hangar.is_busy_transitioning() or (mecha != null and mecha.is_film_transform_active()):
+		return
+	var idx := clampi(veh_idx, 0, 4)
+	if idx == 1:
+		_enter_patgyror_flight()
+		return
+	if idx == 0 and not in_5squad_drive and not in_patgyror_flight:
+		_enter_patstriker_01_drive(start_in_cockpit_1p)
+		return
+	if dekamachine_hangar.state == DekaMachineHangarSystem.State.COMBINED_ROBO_45M and dekaranger_robo != null:
+		var rpos := dekaranger_robo.global_position
+		var ryaw := dekaranger_robo.rotation.y
+		if in_dekaranger_robo:
+			in_dekaranger_robo = false
+			dekaranger_robo.set_piloted(false)
+		dekaranger_robo.set_combined_active(false)
+		dekamachine_hangar.request_split_and_pilot_vehicle(idx, rpos, ryaw)
+		return
+	if dekamachine_hangar.state == DekaMachineHangarSystem.State.DOCKED_IN_HANGAR:
+		dekamachine_hangar.request_launch_and_pilot_vehicle(idx)
+		return
+	if dekamachine_hangar.state == DekaMachineHangarSystem.State.PATSTRIKER_01_SOLO and idx != 0:
+		dekamachine_hangar.promote_solo_to_5squad(idx)
+	if in_5squad_drive and dekamachine_hangar.active_vehicle_idx == idx:
+		var sp_same: Dictionary = DekaMachineHangarSystem.VEHICLE_SPECS[idx]
+		hud.show_voice_line("%s · %s" % [str(sp_same["short"]), str(sp_same["pilot"])], "Đang lái %s! [LMB] %s · [Q] %s · [F] %s · [T] %s · [R] %s · [X] Tách Đội · [6/7/8/9/0] Đổi 5 Xe!" % [str(sp_same["short"]), str(sp_same["weapon"]), str(sp_same["special"]), str(sp_same["f_name"]), str(sp_same["t_name"]), str(sp_same["r_name"])], 4.8)
+		return
+	if in_5squad_drive or in_patgyror_flight:
+		# Instant zero-delay switch across all 5 vehicles when already inside the 5-vehicle squad!
+		if sfx:
+			sfx.play_sfx("hq_cockpit_chime", -2.2, 0.0, 1.04 + float(idx) * 0.04)
+		_enter_5squad_drive_immediate(start_in_cockpit_1p and idx == 0, idx)
+		var sp_fast: Dictionary = DekaMachineHangarSystem.VEHICLE_SPECS[idx]
+		hud.show_voice_line(
+			"%s · %s" % [str(sp_fast["short"]), str(sp_fast["pilot"])],
+			"Đã chuyển sang %s! [LMB] %s · [Q] %s · [F] %s · [T] %s · [R] %s · [X] Tách/Gom Đội · [6–0] Đổi 5 Xe!" % [
+				str(sp_fast["short"]), str(sp_fast["weapon"]), str(sp_fast["special"]),
+				str(sp_fast["f_name"]), str(sp_fast["t_name"]), str(sp_fast["r_name"])
+			],
+			4.6
+		)
+		return
+	_transitioning = true
+	if sfx:
+		sfx.play_sfx("hq_cockpit_chime", -2.2, 0.0, 1.04 + float(idx) * 0.04)
+	hud.flash_transition(func():
+		_enter_5squad_drive_immediate(start_in_cockpit_1p and idx == 0, idx)
+		var sp_v: Dictionary = DekaMachineHangarSystem.VEHICLE_SPECS[idx]
+		hud.show_voice_line(
+			"%s · %s XUẤT KÍCH!" % [str(sp_v["short"]), str(sp_v["pilot"])],
+			"Đã vào lái %s! [LMB] %s · [Q] %s · [F] %s · [T] %s · [R] %s · [X] Tách/Gom Đội · [6/7/8/9/0] Đổi 5 Xe!" % [
+				str(sp_v["short"]), str(sp_v["weapon"]), str(sp_v["special"]),
+				str(sp_v["f_name"]), str(sp_v["t_name"]), str(sp_v["r_name"])
+			],
+			5.4
+		)
+		_transitioning = false
+	)
+
+
+func _trigger_dual_mecha_sync() -> void:
+	## [Shift+R] DUAL-MECHA CO-OP SYNC FINISHER: Coordinates 88.5m DekaBase Robo (Volcanic Buster) + 45m Dekaranger Robo (Justice Flash)!
+	var dkr_ready := (dekaranger_robo != null and dekaranger_robo.combined_active)
+	if not dkr_ready:
+		if in_mecha and mecha != null:
+			mecha.trigger_robo_full_burst_allout()
+		elif in_dekaranger_robo and dekaranger_robo != null:
+			dekaranger_robo.trigger_justice_flash()
+		return
+	if in_dekaranger_robo:
+		dekaranger_robo.justice_charge = maxf(dekaranger_robo.justice_charge, 45.0)
+		dekaranger_robo.trigger_justice_flash()
+		if mecha != null:
+			var was_mp := mecha.is_piloted
+			mecha.is_piloted = true
+			mecha.volcanic_charge = maxf(mecha.volcanic_charge, 60.0)
+			mecha.trigger_form_ultimate_r()
+			mecha.is_piloted = was_mp
+	elif in_mecha:
+		if mecha.form == DekaBaseMechaController.Form.ROBO and mecha.volcanic_charge >= 80.0:
+			mecha.trigger_robo_full_burst_allout()
+		else:
+			mecha.volcanic_charge = maxf(mecha.volcanic_charge, 45.0)
+			mecha.trigger_form_ultimate_r()
+		dekaranger_robo.justice_charge = maxf(dekaranger_robo.justice_charge, 60.0)
+		dekaranger_robo.trigger_justice_flash()
+	else:
+		return
+	if sfx:
+		sfx.play_sfx("spd_siren", -1.5, 0.0, 1.15)
+	hud.show_voice_line(
+		"SONG HỢP KÍCH 2 SIÊU ROBOT S.P.D. [SHIFT+R]!!",
+		"DEKABASE ROBO 88.5M (VOLCANIC BUSTER) × DEKARANGER ROBO 45M (JUSTICE FLASH) — KHAI HỎA ĐỒNG BỘ CÔNG LÝ!!",
+		5.2
+	)
+
+
+func _shutdown_5squad_and_45m() -> void:
+	## [Shift+H] / Fleet Bar `[Shift+H] TẮT 5X`: cleanly turns off AI 5X & AI 45M, splits/docks all 5 vehicles back inside DekaBase B1 Hangar!
+	if _transitioning or dekamachine_hangar == null or dekamachine_hangar.is_busy_transitioning() or (mecha != null and mecha.is_transforming()):
+		return
+	if in_5squad_drive or in_patgyror_flight or in_dekaranger_robo:
+		_apply_mode(false, false, true)
+		player.global_position = SpdHubWorld.PLAYER_SPAWN_POS
+		player.rotation.y = 0.0; player.cam_yaw = 0.0
+	unmanned_ai_master_enabled = false
+	if dekaranger_robo != null:
+		dekaranger_robo.set_wingman_ai(false)
+		if dekaranger_robo.combined_active:
+			dekaranger_robo.set_combined_active(false)
+	dekamachine_hangar.set_unmanned_ai(false)
+	dekamachine_hangar.auto_drive_ai_enabled = false
+	dekamachine_hangar.formation_detached = false
+	dekamachine_hangar.set_squad_piloted(false)
+	dekamachine_hangar.set_patgyror_piloted(false)
+	dekamachine_hangar._snap_docked_in_hangar(false)
+	if sfx:
+		sfx.play_sfx("hq_door_servo", -2.5, 0.02, 0.92)
+	hud.show_voice_line("KHO 5 XE DEKAMACHINE [SHIFT+H]", "Đã tắt AI & thu hồi gọn toàn bộ 5 xe DekaMachine + Robo 45M về Hầm B1 DekaBase HQ!", 4.2)
+
+
+func _enter_patstriker_01_drive(start_in_cockpit_1p: bool = true) -> void:
+	## Boards #01 PatStriker directly into the existing film-accurate PatStriker Cockpit (1P) & lets DekaRed drive immediately!
+	if _transitioning or dekamachine_hangar == null or dekamachine_hangar.is_busy_transitioning() or (mecha != null and mecha.is_transforming()):
+		return
+	if in_5squad_drive:
+		if dekamachine_hangar.active_vehicle_idx != 0:
+			_enter_5squad_drive_immediate(start_in_cockpit_1p, 0)
+		elif start_in_cockpit_1p and not dekamachine_hangar.is_in_patstriker_cockpit_1p():
+			dekamachine_hangar.toggle_camera_view()
+		hud.show_voice_line("DEKARED #01 · BUỒNG LÁI PATSTRIKER #01", "Đang ngồi Buồng Lái Xe #01! [WASD] Chạy ngay · [Shift] Turbo 155km/h · [Space] Drift · [LMB] Song Pháo Mũi · [C] 3 Góc Buồng Lái · [V] 1P/3P · [Z/B] Đèn Chớp · [E] Xuống Xe!", 4.8)
+		return
+	if dekamachine_hangar.state == DekaMachineHangarSystem.State.COMBINED_ROBO_45M and dekaranger_robo != null:
+		var rpos := dekaranger_robo.global_position
+		var ryaw := dekaranger_robo.rotation.y
+		if in_dekaranger_robo:
+			in_dekaranger_robo = false
+			dekaranger_robo.set_piloted(false)
+		dekaranger_robo.set_combined_active(false)
+		_pending_split_1p_cockpit = start_in_cockpit_1p
+		dekamachine_hangar._pending_pilot_vehicle_idx = 0
+		_set_mouse_capture(false)
+		dekamachine_hangar.request_split_from_robo(rpos, ryaw, true, false)
+		return
+	_transitioning = true
+	if sfx:
+		sfx.play_sfx("hq_cockpit_chime", -1.8, 0.0, 1.12)
+		sfx.play_mecha_sfx("tf_ignition_boom", -5.5, 0.06, 1.16)
+	hud.flash_transition(func():
+		if dekamachine_hangar.state == DekaMachineHangarSystem.State.DOCKED_IN_HANGAR:
+			dekamachine_hangar.park_patstriker_solo_on_plaza(DekaMachineHangarSystem.PATSTRIKER_PLAZA_PARK_POS, 0.0, false)
+		_enter_5squad_drive_immediate(start_in_cockpit_1p, 0)
+		var is_solo_car := (dekamachine_hangar.state == DekaMachineHangarSystem.State.PATSTRIKER_01_SOLO)
+		hud.show_voice_line(
+			"DEKARED #01 · LÊN XE PATSTRIKER #01!",
+			"Đã vào Buồng Lái Xe Số 1 (%s)! [WASD] Lái ngay · [Shift] Turbo 155km/h · [Space] Drift · [LMB] Song Pháo · [C] Đổi 3 Góc Buồng Lái · [V] 1P/3P · [Z/B] Đèn Còi · [E] Xuống Xe!" % ("Chế Độ Solo" if is_solo_car else "Dẫn Đội 5 Xe"),
+			5.6
+		)
+		_transitioning = false
+	)
+
+
+func _enter_patgyror_flight_immediate() -> void:
+	if dekamachine_hangar == null:
+		return
+	in_mecha = false
+	in_bridge_walk = false
+	in_dekaranger_robo = false
+	in_5squad_drive = false
+	in_patgyror_flight = true
+	if player != null and player.has_method("set_elevator_ride_state"):
+		player.set_elevator_ride_state(false, 0.0, 0.0)
+	player.set_active_mode(false)
+	mecha.set_piloted(false)
+	mecha.set_bridge_walk_mode(false)
+	if dekaranger_robo != null:
+		dekaranger_robo.set_piloted(false)
+	dekamachine_hangar.set_squad_piloted(false)
+	dekamachine_hangar.set_patgyror_piloted(true)
+	world.set_alert_level(1.0 if dekamachine_hangar.alert_active else 0.0)
+
+
+func _enter_patgyror_flight() -> void:
+	## Hotkey [7] & Dock Button `[7] BAY #02`: Launches/splits/promotes if needed, then enters Playable #02 Pat Gyror VTOL Free-Flight & Aerial Combat!
+	if _transitioning or dekamachine_hangar == null or dekamachine_hangar.is_busy_transitioning() or (mecha != null and mecha.is_film_transform_active()):
+		return
+	if in_patgyror_flight:
+		hud.show_voice_line("DEKABLUE #02 · PAT GYROR VTOL", "Đang bay chiến đấu cơ #02 Pat Gyror! [WASD+Space/Ctrl] Bay 6-DOF · [Shift] Mach 295km/h · [LMB] Vulcan · [RMB] Khiên Phản Đòn · [Q] 6 Tên Lửa · [F] Còng Gyro Wapper · [X] Lộn 360° · [T] Đèn Quét · [R] GYRO STORM!", 4.8)
+		return
+	if dekamachine_hangar.state == DekaMachineHangarSystem.State.DOCKED_IN_HANGAR:
+		_set_mouse_capture(false)
+		dekamachine_hangar.request_launch_and_pilot_patgyror()
+		return
+	if dekamachine_hangar.state == DekaMachineHangarSystem.State.PATSTRIKER_01_SOLO:
+		dekamachine_hangar.promote_solo_to_5squad(1)
+	if dekamachine_hangar.state == DekaMachineHangarSystem.State.COMBINED_ROBO_45M and dekaranger_robo != null:
+		var rpos := dekaranger_robo.global_position
+		var ryaw := dekaranger_robo.rotation.y
+		if in_dekaranger_robo:
+			in_dekaranger_robo = false
+			dekaranger_robo.set_piloted(false)
+		dekaranger_robo.set_combined_active(false)
+		_set_mouse_capture(false)
+		dekamachine_hangar.request_split_and_pilot_patgyror(rpos, ryaw)
+		return
+	if in_5squad_drive:
+		if sfx:
+			sfx.play_sfx("hq_cockpit_chime", -2.2, 0.0, 1.15)
+		_enter_patgyror_flight_immediate()
+		hud.show_voice_line("DEKABLUE #02 · PAT GYROR CẤT CÁNH!", "Đã chuyển sang máy bay #02 Pat Gyror! [Space/Ctrl] Lên/Xuống · [Shift] Mach 295km/h · [LMB/RMB/Q/F/X/T/R] 7 Chiêu Không Chiến · [Shift+X] Tách Đội!", 5.2)
+		return
+	_transitioning = true
+	if sfx:
+		sfx.play_sfx("hq_cockpit_chime", -2.2, 0.0, 1.15)
+	hud.flash_transition(func():
+		_enter_patgyror_flight_immediate()
+		hud.show_voice_line("DEKABLUE #02 · PAT GYROR CẤT CÁNH!", "Đã vào buồng lái máy bay #02 Pat Gyror! [Space/Ctrl] Lên/Xuống · [Shift] Mach 295km/h · [LMB] Vulcan · [RMB] Khiên Phản Đòn · [Q] 6 Tên Lửa · [F] Gyro Wapper · [X] Barrel Roll · [Shift+X] Tách Đội · [T] Đèn Quét · [R] GYRO STORM!", 5.6)
+		_transitioning = false
+	)
+
+
+func _on_patgyror_flight_ready() -> void:
+	_enter_patgyror_flight_immediate()
+	hud.show_voice_line("DEKABLUE #02 · PAT GYROR CẤT CÁNH!", "5 Xe đã xuất kích! Đang điều khiển máy bay #02 Pat Gyror VTOL! [Space/Ctrl] Độ Cao · [Shift] Mach · [LMB/RMB/Q/F/X/T/R] 7 Chiêu Không Chiến!", 5.2)
+
+
+func _exit_patgyror_flight() -> void:
+	if _transitioning or not in_patgyror_flight or dekamachine_hangar == null:
+		return
+	_transitioning = true
+	if sfx:
+		sfx.play_sfx("hq_door_servo", -4.2, 0.02)
+	hud.flash_transition(func():
+		var pp := dekamachine_hangar.get_patgyror_pos()
+		var py := dekamachine_hangar.get_patgyror_yaw()
+		var drop_p := Vector3(pp.x, 0.05, pp.z) + Vector3(-6.0, 0.0, 0.0).rotated(Vector3.UP, py)
+		drop_p.y = 0.05
+		_apply_mode(false, false, false)
+		player.global_position = drop_p
+		player.rotation.y = py
+		player.cam_yaw = py
+		player.velocity = Vector3.ZERO
+		if dekamachine_hangar.auto_drive_ai_enabled:
+			hud.show_voice_line("#02 PAT GYROR · AI TRỐNG LÁI TỰ ĐỘNG!", "Đã rời buồng lái #02 Pat Gyror — AI Trống Lái đang BẬT nên cả 5 xe tự động tuần tra & yểm trợ! ([Shift+7] để tắt/bật)", 4.6)
+		else:
+			hud.show_voice_line("#02 PAT GYROR VTOL", "Đã hạ cánh & rời buồng lái #02 Pat Gyror! Bấm [7] bay tiếp, [6] lái Đội 5 Xe, [Shift+7] bật AI Trống Lái hoặc [5] Thu hồi Kho!", 4.2)
+		_transitioning = false
+	)
 
 
 func _exit_5squad_drive() -> void:
@@ -1246,16 +2213,22 @@ func _exit_5squad_drive() -> void:
 	if sfx:
 		sfx.play_sfx("hq_door_servo", -4.5, 0.02)
 	hud.flash_transition(func():
+		var was_solo := (dekamachine_hangar.state == DekaMachineHangarSystem.State.PATSTRIKER_01_SOLO)
 		var lp := dekamachine_hangar.get_lead_vehicle_pos()
 		var ly := dekamachine_hangar.get_lead_vehicle_yaw()
-		var exit_pos := lp + Vector3(-6.2, 0.05, 0.0).rotated(Vector3.UP, ly)
+		var exit_pos := lp + Vector3(-5.8, 0.05, 0.0).rotated(Vector3.UP, ly)
 		exit_pos.y = 0.05
 		_apply_mode(false, false, false)
 		player.global_position = exit_pos
 		player.rotation.y = ly
 		player.cam_yaw = ly
 		player.velocity = Vector3.ZERO
-		hud.show_voice_line("ĐỘI 5 XE DEKAMACHINE", "Đã xuống xe PatStriker #01! Bấm [C] Hợp Thể 45m, [5] Thu hồi về Kho 01–05, hoặc [4] lên lái tiếp!", 4.0)
+		if dekamachine_hangar.auto_drive_ai_enabled:
+			hud.show_voice_line("AI TRỐNG LÁI · TỰ ĐỘNG ĐIỀU KHIỂN!", "Đã xuống xe — AI Trống Lái đang BẬT nên %s tự động tuần tra & yểm trợ hỏa lực! ([Shift+7] để tắt/bật)" % ("#01 PatStriker" if was_solo else "Đội 5 Xe DekaMachine"), 4.6)
+		elif was_solo:
+			hud.show_voice_line("XE #01 PATSTRIKER · ĐÃ XUỐNG XE", "Đã rời Buồng Lái PatStriker #01! Tiến lại gần bấm [E] (hoặc [6]) lên lái tiếp, [Shift+7] bật AI Trống Lái, [5] Phóng cả 5 Xe!", 4.4)
+		else:
+			hud.show_voice_line("ĐỘI 5 XE DEKAMACHINE", "Đã xuống xe PatStriker #01! Bấm [E/6] lên lại Buồng Lái, [Shift+7] bật AI Trống Lái, [Backspace] Hợp Thể 45m, hoặc [5] Thu hồi Kho!", 4.2)
 		_transitioning = false
 	)
 
@@ -1266,8 +2239,10 @@ func _enter_dekaranger_robo_immediate() -> void:
 	in_mecha = false
 	in_bridge_walk = false
 	in_5squad_drive = false
+	in_patgyror_flight = false
 	if dekamachine_hangar != null:
 		dekamachine_hangar.set_squad_piloted(false)
+		dekamachine_hangar.set_patgyror_piloted(false)
 	in_dekaranger_robo = true
 	player.set_active_mode(false)
 	mecha.set_piloted(false)
@@ -1281,10 +2256,14 @@ func _enter_dekaranger_robo_immediate() -> void:
 func _enter_dekaranger_robo() -> void:
 	if _transitioning or dekaranger_robo == null or dekamachine_hangar == null:
 		return
-	if dekamachine_hangar.is_busy_transitioning():
+	if dekamachine_hangar.is_busy_transitioning() or (mecha != null and mecha.is_film_transform_active()):
 		return
 	# STRICT FILM RULE: Must open 5 Hangar Doors & launch 5 wheeled DekaMachines first before combining into 45m Robo!
-	if dekamachine_hangar.state == DekaMachineHangarSystem.State.DOCKED_IN_HANGAR:
+	if dekamachine_hangar.state == DekaMachineHangarSystem.State.DOCKED_IN_HANGAR or dekamachine_hangar.state == DekaMachineHangarSystem.State.PATSTRIKER_01_SOLO:
+		if in_5squad_drive:
+			in_5squad_drive = false
+			dekamachine_hangar.set_squad_piloted(false)
+		_set_mouse_capture(false)
 		dekamachine_hangar.request_open_hangar_and_launch(true, false, false)
 		return
 	if dekamachine_hangar.state == DekaMachineHangarSystem.State.SQUAD_5_VEHICLES:
@@ -1301,7 +2280,7 @@ func _enter_dekaranger_robo() -> void:
 			)
 		return
 	if in_dekaranger_robo:
-		hud.show_voice_line("DEKARANGER ROBO (45M)", "Đang điều khiển Dekaranger Robo (45m)! [LMB] Kiếm 3 đòn · [Q] Signal Cannon · [R] JUSTICE FLASH! · [C] Tách 5 Xe · [H/5] Về Kho!", 4.4)
+		hud.show_voice_line("DEKARED #01 · DEKARANGER ROBO (45M)", "Siêu Nhân Đỏ #01 đang lái Dekaranger Robo (45m)! [V] Buồng Lái PatStriker 1P/3P · [C] Đổi 3 Góc Buồng Lái · [LMB] Kiếm · [Q] Pháo · [R] JUSTICE FLASH!", 4.6)
 		return
 	_transitioning = true
 	if sfx:
@@ -1309,49 +2288,172 @@ func _enter_dekaranger_robo() -> void:
 		sfx.play_mecha_sfx("mecha_hydraulic", -4.0, 0.03, 1.15)
 	hud.flash_transition(func():
 		_enter_dekaranger_robo_immediate()
-		var spk := "DEKARED #01" if active_hero_role == "dekared" else "DEKAMASTER #100"
-		hud.show_voice_line(spk, "ĐÃ VÀO BUỒNG LÁI DEKARANGER ROBO (45M)! [LMB] Kiếm Phán Quyết · [Q] Signal Cannon · [R] JUSTICE FLASH! · [C] Tách 5 Xe · [E/P] Xuống!", 4.8)
+		hud.show_voice_line("DEKARED #01 · BUỒNG LÁI PATSTRIKER", "Siêu Nhân Đỏ #01 đã vào Buồng Lái Dekaranger Robo (45M · 5 Xe Hợp Thể)! [V] Vào/Ra Buồng Lái 1P · [C] Đổi 3 Góc Buồng Lái · [R] JUSTICE FLASH!", 5.2)
 		_transitioning = false
 	)
 
 
-func _toggle_5bay_hangar() -> void:
-	if dekamachine_hangar == null or dekamachine_hangar.is_busy_transitioning():
+func _toggle_5squad_autodrive() -> void:
+	## Clickable HUD Button `[Shift+5] AI 5X` & Hotkey `[Shift+5]`:
+	## Toggles Deep Autonomous 5-Vehicle Self-Driving Boulevard Patrol + Tactical Combat Support AI (also works mid-flight in #02 PatGyror!).
+	if dekamachine_hangar == null:
 		return
-	if dekamachine_hangar.state == DekaMachineHangarSystem.State.DOCKED_IN_HANGAR:
-		dekamachine_hangar.request_open_hangar_and_launch(true, false, false)
-	elif dekamachine_hangar.state == DekaMachineHangarSystem.State.SQUAD_5_VEHICLES:
+	if in_patgyror_flight and dekamachine_hangar.state == DekaMachineHangarSystem.State.SQUAD_5_VEHICLES:
+		var want_g4 := not dekamachine_hangar.unmanned_ai_enabled
+		dekamachine_hangar.set_unmanned_ai(want_g4, false)
+		if sfx:
+			sfx.play_sfx("hq_radar_ping" if want_g4 else "hq_console_beep", -2.5, 0.0, 1.12 if want_g4 else 0.90)
+		hud.show_voice_line("AI 4 XE MẶT ĐẤT [Shift+5]", "Đội 4 Xe #01/#03/#04/#05 yểm trợ dưới mặt đất: %s! (Bạn vẫn tiếp tục lái #02 Pat Gyror tự do!)" % ("ĐÃ BẬT TỰ LÁI & KHAI HỎA!" if want_g4 else "ĐÃ TẮT (Đậu chờ)"), 4.2)
+		return
+	if dekamachine_hangar.auto_drive_ai_enabled or dekamachine_hangar._pending_autodrive_after_launch or dekamachine_hangar._pending_autodrive_after_split:
+		dekamachine_hangar.set_auto_drive_ai(false)
+		return
+	if dekamachine_hangar.state == DekaMachineHangarSystem.State.COMBINED_ROBO_45M:
+		var rpos := dekaranger_robo.global_position
+		var ryaw := dekaranger_robo.rotation.y
+		if in_dekaranger_robo:
+			_apply_mode(false, false, false)
+			player.global_position = rpos + Vector3(-16.0, 0.05, 8.0)
+		dekaranger_robo.set_combined_active(false)
+		dekamachine_hangar.request_split_from_robo(rpos, ryaw, false, false, true)
+		return
+	if in_5squad_drive:
+		var lp := dekamachine_hangar.get_lead_vehicle_pos()
+		var ly := dekamachine_hangar.get_lead_vehicle_yaw()
+		_apply_mode(false, false, false)
+		var out_p := lp + Vector3(-9.5, 0.05, 4.0).rotated(Vector3.UP, ly)
+		out_p.y = 0.05
+		player.global_position = out_p
+		player.rotation.y = ly
+		player.cam_yaw = ly
+	var keep_robo := (mecha != null and mecha.form == DekaBaseMechaController.Form.ROBO)
+	dekamachine_hangar.set_auto_drive_ai(true, keep_robo)
+
+
+func _toggle_unmanned_ai_master() -> void:
+	## Master Toggle `[Shift+7]` / HUD `[Shift+7] TỰ LÁI`:
+	## Arms/Disarms Autonomous AI when nobody is piloting BOTH Dekaranger Robo 45M AND all 5 DekaMachines (#01..#05)!
+	var currently_on := unmanned_ai_master_enabled or (dekaranger_robo != null and dekaranger_robo.unmanned_ai_enabled) or (dekamachine_hangar != null and dekamachine_hangar.unmanned_ai_enabled)
+	var want := not currently_on
+	unmanned_ai_master_enabled = want
+	if dekaranger_robo != null:
+		dekaranger_robo.set_unmanned_ai(want)
+	if dekamachine_hangar != null:
+		dekamachine_hangar.set_unmanned_ai(want, false)
+	if sfx:
+		sfx.play_sfx("hq_radar_ping" if want else "hq_console_beep", -2.2, 0.0, 1.15 if want else 0.88)
+	if want:
+		hud.show_voice_line(
+			"AI TỰ ĐỘNG KHI TRỐNG LÁI [Shift+7] · ĐÃ BẬT!",
+			"Robo 45M & 5 Xe DekaMachine sẽ TỰ ĐỘNG tuần tra Megalo City, né tòa nhà & yểm trợ chiến đấu mỗi khi không có người lái! (Lên lái vẫn ưu tiên điều khiển tay!)",
+			5.2
+		)
+	else:
+		hud.show_voice_line(
+			"AI TỰ ĐỘNG KHI TRỐNG LÁI [Shift+7] · ĐÃ TẮT!",
+			"Robo 45M & 5 Xe DekaMachine đã tắt tự lái — khi không có người điều khiển sẽ phanh dừng an toàn tại chỗ!",
+			4.4
+		)
+
+
+func _handle_b1_bay_interact() -> bool:
+	if dekamachine_hangar == null or player == null:
+		return false
+	var b1_bay := dekamachine_hangar.get_b1_nearest_bay_info(player.global_position)
+	if b1_bay.is_empty():
+		return false
+	var bidx := int(b1_bay["bay_idx"])
+	if bidx == 0:
+		if not bool(b1_bay["parked_in_b1"]):
+			dekamachine_hangar.recall_patstriker_solo_to_b1()
+			hud.show_voice_line("KHOANG 01 · PATSTRIKER #01", "Đã đưa #01 PatStriker về Khoang 01 B1 — Cả 5 xe DekaMachine đã tụ hội đầy đủ! Bấm [E] lên lái hoặc [5] Xuất Kích 5 Xe!", 4.8)
+		elif Input.is_key_pressed(KEY_SHIFT):
+			_toggle_5bay_hangar()
+		else:
+			_enter_patstriker_01_drive(true)
+	elif bidx == 1:
+		_enter_patgyror_flight()
+	else:
+		if Input.is_key_pressed(KEY_SHIFT):
+			var info := dekamachine_hangar.inspect_b1_bay_vehicle(bidx)
+			hud.show_voice_line(str(info["title"]), str(info["body"]), 5.0)
+		else:
+			_enter_vehicle_by_index(bidx, false)
+	return true
+
+
+func _toggle_5bay_hangar() -> void:
+	if dekamachine_hangar == null or dekamachine_hangar.is_busy_transitioning() or (mecha != null and mecha.is_film_transform_active()):
+		return
+	dekamachine_hangar.visible = true
+	dekamachine_hangar.set_physics_process(true)
+	# Reconcile any state desync if Dekaranger Robo 45M is visibly active on the plaza!
+	if dekaranger_robo != null and dekaranger_robo.combined_active and dekamachine_hangar.state != DekaMachineHangarSystem.State.COMBINED_ROBO_45M:
+		dekamachine_hangar.snap_combined_qa()
+	if dekamachine_hangar.state == DekaMachineHangarSystem.State.DOCKED_IN_HANGAR or dekamachine_hangar.state == DekaMachineHangarSystem.State.PATSTRIKER_01_SOLO:
 		if in_5squad_drive:
-			var lp := dekamachine_hangar.get_lead_vehicle_pos()
+			in_5squad_drive = false
+			dekamachine_hangar.set_squad_piloted(false)
+		var keep_robo := (in_mecha and mecha != null and mecha.form == DekaBaseMechaController.Form.ROBO)
+		_set_mouse_capture(false)
+		dekamachine_hangar.request_open_hangar_and_launch(not keep_robo, false, false, keep_robo)
+	elif dekamachine_hangar.state == DekaMachineHangarSystem.State.SQUAD_5_VEHICLES:
+		dekamachine_hangar.formation_detached = false
+		dekamachine_hangar.auto_drive_ai_enabled = false
+		if in_5squad_drive or in_patgyror_flight:
+			var lp := dekamachine_hangar.get_patgyror_pos() if in_patgyror_flight else dekamachine_hangar.get_lead_vehicle_pos()
 			_apply_mode(false, false, true)
-			player.global_position = Vector3(28.0, 0.05, 16.0) if lp.distance_to(DekaMachineHangarSystem.HANGAR_WORLD_POS) < 80.0 else (lp + Vector3(-8.0, 0.05, 0.0))
+			var base_p := mecha.global_position if mecha != null else DekaMachineHangarSystem.HANGAR_WORLD_POS
+			player.global_position = Vector3(28.0, 0.05, 16.0) if lp.distance_to(base_p) < 85.0 else Vector3(lp.x - 8.0, 0.05, lp.z)
+		_set_mouse_capture(false)
 		dekamachine_hangar.request_recall_to_hangar()
 	elif dekamachine_hangar.state == DekaMachineHangarSystem.State.COMBINED_ROBO_45M:
 		var rpos := dekaranger_robo.global_position
 		var ryaw := dekaranger_robo.rotation.y
+		_ai_pending_after_gattai = false
+		dekaranger_robo.set_wingman_ai(false)
 		if in_dekaranger_robo:
 			_apply_mode(false, false, true)
 			player.global_position = Vector3(28.0, 0.05, 16.0)
 		dekaranger_robo.set_combined_active(false)
+		_set_mouse_capture(false)
 		dekamachine_hangar.request_split_from_robo(rpos, ryaw, false, true)
 
 
 func _toggle_gattai_split() -> void:
-	if dekamachine_hangar == null or dekamachine_hangar.is_busy_transitioning():
+	if dekamachine_hangar == null or dekamachine_hangar.is_busy_transitioning() or (mecha != null and mecha.is_film_transform_active()):
 		return
-	if dekamachine_hangar.state == DekaMachineHangarSystem.State.DOCKED_IN_HANGAR:
+	dekamachine_hangar.visible = true
+	dekamachine_hangar.set_physics_process(true)
+	# Reconcile any state desync if Dekaranger Robo 45M is visibly active on the plaza!
+	if dekaranger_robo != null and dekaranger_robo.combined_active and dekamachine_hangar.state != DekaMachineHangarSystem.State.COMBINED_ROBO_45M:
+		dekamachine_hangar.snap_combined_qa()
+	if dekamachine_hangar.state == DekaMachineHangarSystem.State.DOCKED_IN_HANGAR or dekamachine_hangar.state == DekaMachineHangarSystem.State.PATSTRIKER_01_SOLO:
+		if in_5squad_drive:
+			in_5squad_drive = false
+			dekamachine_hangar.set_squad_piloted(false)
 		# Strict Film Rule: opens 5 Hangar Doors & rolls 5 vehicles out FIRST, then chains straight into 3D Tokusou Gattai!
+		_set_mouse_capture(false)
 		dekamachine_hangar.request_combine_gattai(true)
 	elif dekamachine_hangar.state == DekaMachineHangarSystem.State.SQUAD_5_VEHICLES:
+		_set_mouse_capture(false)
 		dekamachine_hangar.request_combine_gattai(true)
 	elif dekamachine_hangar.state == DekaMachineHangarSystem.State.COMBINED_ROBO_45M:
 		var was_piloting := in_dekaranger_robo
 		var rpos := dekaranger_robo.global_position
 		var ryaw := dekaranger_robo.rotation.y
+		_ai_pending_after_gattai = false
+		dekaranger_robo.set_wingman_ai(false)
 		if in_dekaranger_robo:
 			in_dekaranger_robo = false
 			dekaranger_robo.set_piloted(false)
+		elif player != null and player.global_position.distance_to(Vector3(rpos.x, player.global_position.y, rpos.z)) < 18.0:
+			# Keep on-foot hero cleanly outside #01 PatStriker's landing hull so hero is never trapped inside a split vehicle!
+			var side_safe := Vector3(-22.0, 0.0, -8.0).rotated(Vector3.UP, ryaw)
+			player.global_position = Vector3(rpos.x + side_safe.x, maxf(0.05, player.global_position.y), rpos.z + side_safe.z)
 		dekaranger_robo.set_combined_active(false)
+		dekamachine_hangar._pending_pilot_vehicle_idx = 0
+		_set_mouse_capture(false)
 		dekamachine_hangar.request_split_from_robo(rpos, ryaw, was_piloting, false)
 
 
@@ -1359,14 +2461,14 @@ func _on_dekamachine_gattai_completed(world_pos: Vector3, world_yaw: float, auto
 	if dekaranger_robo == null:
 		return
 	dekaranger_robo.set_combined_active(true, world_pos, world_yaw, true)
-	if _ai_pending_after_gattai:
+	if _ai_pending_after_gattai or ((not auto_pilot) and (dekaranger_robo.unmanned_ai_enabled or unmanned_ai_master_enabled)):
 		_ai_pending_after_gattai = false
 		dekaranger_robo.set_wingman_ai(true)
 		_restore_active_camera_after_hangar()
-		hud.show_voice_line("DEKARANGER ROBO 45M · AI ĐỒNG MINH!", "Hợp thể hoàn tất! Dekaranger Robo 45m đã xuất kích bọc sườn bằng Signal Cannon & Kiếm Phán Quyết!", 4.5)
+		hud.show_voice_line("DEKARANGER ROBO 45M · AI ĐỒNG MINH!", "Hợp thể hoàn tất! Dekaranger Robo 45m đã tự động kích hoạt AI tuần tra & bọc sườn chiến đấu!", 4.5)
 	elif auto_pilot:
 		_enter_dekaranger_robo_immediate()
-		hud.show_voice_line("DEKARANGER ROBO 45M · HỢP THỂ HOÀN TẤT!", "TOKUSOU GATTAI THÀNH CÔNG! [LMB] Kiếm 36m · [Q] Signal Cannon · [R] JUSTICE FLASH! · [C] Tách 5 Xe · [H/5] Về Kho!", 4.8)
+		hud.show_voice_line("DEKARED #01 · HỢP THỂ 5 XE HOÀN TẤT!", "TOKUSOU GATTAI! 5 Xe Pat Striker · Pat Gyror · Pat Railer · Pat Armor · Pat Signaler! Bấm [V] vào Buồng Lái Siêu Nhân Đỏ #01 · [C] Đổi 3 Góc Buồng Lái · [R] JUSTICE FLASH!", 5.4)
 	else:
 		_restore_active_camera_after_hangar()
 
@@ -1381,13 +2483,16 @@ func _on_dekamachine_launch_completed(auto_pilot_squad: bool) -> void:
 func _on_dekamachine_state_changed(new_state: int, _lbl: String) -> void:
 	if new_state == DekaMachineHangarSystem.State.DOCKED_IN_HANGAR:
 		in_5squad_drive = false
+		in_patgyror_flight = false
 		_restore_active_camera_after_hangar()
 
 
 func _on_dekamachine_split_completed(_world_pos: Vector3, _world_yaw: float, auto_pilot_squad: bool) -> void:
+	var want_1p := _pending_split_1p_cockpit
+	_pending_split_1p_cockpit = false
 	if auto_pilot_squad:
-		_enter_5squad_drive_immediate()
-		hud.show_voice_line("ĐỘI HÌNH 5 XE DEKAMACHINE", "Đã tách thành 5 xe bánh lăn! [WASD+Shift] Lái PatStriker #01 + 4 Xe · [C] Hợp Thể 45m · [5/H] Thu Hồi Về Kho 01–05!", 4.6)
+		_enter_5squad_drive_immediate(want_1p)
+		hud.show_voice_line("ĐỘI HÌNH 5 XE DEKAMACHINE", "Đã tách thành 5 xe bánh lăn! [WASD+Shift] Lái #01–#05 · [6–0] Đổi 5 Xe · [Backspace / C] Hợp Thể 45m · [5 / H] Thu Hồi Về Kho!", 4.6)
 	else:
 		_restore_active_camera_after_hangar()
 
@@ -1395,6 +2500,8 @@ func _on_dekamachine_split_completed(_world_pos: Vector3, _world_yaw: float, aut
 func _restore_active_camera_after_hangar() -> void:
 	if in_dekaranger_robo and dekaranger_robo != null:
 		dekaranger_robo.set_piloted(true)
+	elif in_patgyror_flight and dekamachine_hangar != null:
+		dekamachine_hangar.set_patgyror_piloted(true)
 	elif in_5squad_drive and dekamachine_hangar != null:
 		dekamachine_hangar.set_squad_piloted(true)
 	elif in_mecha and mecha != null:
@@ -1417,33 +2524,57 @@ func _exit_dekaranger_robo() -> void:
 		player.rotation.y = dekaranger_robo.rotation.y
 		player.cam_yaw = dekaranger_robo.rotation.y
 		player.velocity = Vector3.ZERO
-		hud.show_voice_line("DEKARANGER ROBO (45M)", "Đã rời buồng lái Dekaranger Robo! Bấm [4] để lái lại, hoặc [Shift+4] bật AI Đồng Minh 45m chiến đấu cùng DekaBase!", 4.0)
+		if dekaranger_robo.ai_wingman_enabled:
+			hud.show_voice_line("DEKARANGER ROBO 45M · AI TRỐNG LÁI!", "Đã rời buồng lái — AI Trống Lái đang BẬT nên Dekaranger Robo 45m tự động tuần tra & chiến đấu! ([Shift+4]/[Shift+7] để tắt)", 4.6)
+		else:
+			hud.show_voice_line("DEKARANGER ROBO (45M)", "Đã rời buồng lái Dekaranger Robo! Bấm [4] lái lại, [Shift+4] AI 45M hoặc [Shift+7] AI Trống Lái tự động!", 4.0)
 		_transitioning = false
 	)
 
 
 func _toggle_dekaranger_wingman() -> void:
-	if dekaranger_robo == null:
+	if _transitioning or dekaranger_robo == null:
+		return
+	if (mecha != null and mecha.is_film_transform_active()) or (dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning()):
 		return
 	if in_dekaranger_robo:
-		hud.show_voice_line("DEKARANGER ROBO (45M)", "Hãy bấm [E/P] rời buồng lái hoặc [1/2/3] sang DekaBase trước khi bật AI Đồng Minh [Shift+4]!", 3.2)
+		# Allow arming/disarming Unmanned Auto-AI while sitting inside the cockpit (activates seamlessly on exit!)
+		var want_arm := not dekaranger_robo.unmanned_ai_enabled
+		dekaranger_robo.set_unmanned_ai(want_arm)
+		if sfx:
+			sfx.play_sfx("hq_radar_ping" if want_arm else "hq_console_beep", -2.5, 0.0, 1.12 if want_arm else 0.90)
+		hud.show_voice_line("AI TRỐNG LÁI ROBO 45M [Shift+4]", "AI Tự Lái khi rời buồng lái Robo 45M: %s! %s" % [
+			"ĐÃ BẬT SẴN!" if want_arm else "ĐÃ TẮT!",
+			"Ngay khi bạn bấm [E/P] rời ghế, Robo 45m sẽ tự động tuần tra & chiến đấu!" if want_arm else "Khi rời ghế, Robo 45m sẽ dừng trực chiến tại chỗ."
+		], 4.2)
 		return
 	if dekamachine_hangar != null and dekamachine_hangar.state != DekaMachineHangarSystem.State.COMBINED_ROBO_45M:
+		if dekaranger_robo.unmanned_ai_enabled:
+			dekaranger_robo.set_unmanned_ai(false)
+			if sfx: sfx.play_sfx("hq_console_beep", -2.5, 0.0, 0.90)
+			hud.show_voice_line("AI ĐỒNG MINH 45M [Shift+4]", "Đã TẮT AI Trống Lái cho Dekaranger Robo 45M!", 3.4)
+			return
+		if in_5squad_drive or in_patgyror_flight:
+			var out_p := dekamachine_hangar.get_patgyror_pos() if in_patgyror_flight else dekamachine_hangar.get_lead_vehicle_pos()
+			_apply_mode(false, false, false)
+			if player != null:
+				player.global_position = Vector3(out_p.x - 10.0, 0.05, out_p.z + 6.0)
+				player.velocity = Vector3.ZERO
 		_ai_pending_after_gattai = true
 		dekamachine_hangar.request_combine_gattai(false)
 		return
-	var want_ai := not dekaranger_robo.ai_wingman_enabled
+	var want_ai := not (dekaranger_robo.ai_wingman_enabled or dekaranger_robo.unmanned_ai_enabled)
 	dekaranger_robo.set_wingman_ai(want_ai)
 	if sfx:
 		sfx.play_sfx("hq_radar_ping" if want_ai else "hq_console_beep", -2.5, 0.0, 1.12 if want_ai else 0.90)
-	hud.show_voice_line("AI ĐỒNG MINH 45M [Shift+4]", "Dekaranger Robo (45m) AI Đồng Minh: %s! %s" % [
+	hud.show_voice_line("AI ĐỒNG MINH 45M [Shift+4]", "Dekaranger Robo (45m) AI Đồng Minh & Trống Lái: %s! %s" % [
 		"ĐÃ XUẤT KÍCH!" if want_ai else "ĐÃ TẮT (Trực chiến)",
-		"Đang tự động bọc sườn yểm trợ bằng Signal Cannon & Kiếm Phán Quyết!" if want_ai else "Đã chuyển về chế độ chờ tại vị trí."
+		"Đang tự động tuần tra Megalo & yểm trợ bằng Signal Cannon, Kiếm Phán Quyết & Booster Slam!" if want_ai else "Đã chuyển về chế độ dừng chờ tại vị trí."
 	], 4.2)
 
 
 func _stand_up_from_chair() -> void:
-	if _transitioning or not in_mecha:
+	if _transitioning or not in_mecha or (mecha != null and mecha.is_transforming()) or (dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning()):
 		return
 	_transitioning = true
 	if sfx:
@@ -1459,7 +2590,7 @@ func _stand_up_from_chair() -> void:
 
 
 func _sit_down_in_chair(keep_current_form: bool = true) -> void:
-	if _transitioning or in_mecha:
+	if _transitioning or in_mecha or (mecha != null and mecha.is_transforming()) or (dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning()):
 		return
 	_transitioning = true
 	if sfx:
@@ -1476,7 +2607,7 @@ func _sit_down_in_chair(keep_current_form: bool = true) -> void:
 
 
 func _airdrop_to_street() -> void:
-	if _transitioning:
+	if _transitioning or (mecha != null and mecha.is_transforming()) or (dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning()):
 		return
 	_transitioning = true
 	if sfx: sfx.play_sfx("hq_airdrop_chute", -1.5, 0.0)
@@ -1495,7 +2626,7 @@ func _airdrop_to_street() -> void:
 
 
 func _recall_mecha_to_hq_hub() -> void:
-	if _transitioning:
+	if _transitioning or (mecha != null and mecha.is_transforming()) or (dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning()):
 		return
 	_transitioning = true
 	if sfx:
@@ -1532,7 +2663,8 @@ func _on_dummy_damaged(dummy: TrainingDummy, amount: float, _hit_pos: Vector3, a
 	if dummy.preset == TrainingDummy.Preset.GIANT_MECHANOID and not dummy.combat_ai_enabled and _cli_preset == "":
 		dummy.combat_ai_enabled = true
 		if sfx: sfx.play_sfx("spd_siren", -2.0, 0.0)
-		hud.show_voice_line("CẢNH BÁO RADAR S.P.D.", "Đại Thần Long Daijinryuu 82m đã nổi giận & chuẩn bị PHUN LỬA! Canh tia cảnh báo bật [Q] Khiên HQ hoặc [Shift] Chắn Giáp Robo!", 4.5)
+		var g_hint := "giữ [RMB] Chắn Phản Đòn Dekaranger Robo 45m!" if in_dekaranger_robo else "bật [Q] Khiên HQ hoặc giữ [Shift] Chắn Giáp DekaBase Robo!"
+		hud.show_voice_line("CẢNH BÁO RADAR S.P.D.", "Đại Thần Long Daijinryuu 82m đã nổi giận & chuẩn bị PHUN LỬA! Canh tia cảnh báo %s" % g_hint, 4.5)
 
 
 func _on_alienizer_damaged(_u: Node3D, amount: float, atk_name: String, killed: bool) -> void:
@@ -1623,7 +2755,7 @@ func set_peaceful_mode() -> void:
 
 
 func _on_mode_cleared(mode_title: String, rank: String, elapsed_s: float, kills: int) -> void:
-	if in_mecha or in_dekaranger_robo:
+	if in_mecha or in_bridge_walk or in_dekaranger_robo or in_5squad_drive or in_patgyror_flight:
 		_apply_mode(false, false, false)
 	player.trigger_victory_sheath()
 	if sfx: sfx.play_sfx("dr_henshin" if active_hero_role == "dekared" else "henshin", -1.0)
@@ -1637,32 +2769,58 @@ func _on_transform_finished(new_form: int) -> void:
 	hud.set_ruby_flash(0.0)
 	if not in_mecha and player != null:
 		player.set_active_mode(true)
+		if in_bridge_walk and mecha != null and mecha.bridge != null:
+			player.global_position = mecha.bridge.get_chair_stand_world_pos()
+			player.velocity = Vector3.ZERO
 	if new_form == DekaBaseMechaController.Form.HQ:
 		hud.show_voice_line("CĂN CỨ DEKABASE HQ", "Đã thu hồi hoàn tất Dạng 1 HQ (68m) — Toàn bộ Nội thất 5 Tầng & Cửa Nhỏ mặt đất đã mở lại!", 3.8)
 
 
+func _reset_mecha_to_hq_park() -> void:
+	if mecha == null:
+		return
+	mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+	mecha.rotation = Vector3.ZERO
+	mecha.velocity = Vector3.ZERO
+	mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+	mecha.set_recall_beacon_visible(false)
+
+
 func _request_form_switch(target_form: int) -> void:
-	if _transitioning or mecha == null or mecha.is_film_transform_active():
+	if _transitioning or mecha == null or mecha.is_transforming():
+		return
+	if dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning():
 		return
 	var tgt := clampi(target_form, DekaBaseMechaController.Form.HQ, DekaBaseMechaController.Form.ROBO)
-	if in_dekaranger_robo:
-		_apply_mode(true, false, tgt == DekaBaseMechaController.Form.HQ)
+	if in_dekaranger_robo or in_patgyror_flight or in_5squad_drive:
+		# Pass keep_hq_form=true so entering DekaBase doesn't do an unwanted HQ->ROBO step before switching to CRAWLER!
+		_apply_mode(true, false, true)
 		if tgt != mecha.form:
+			_set_mouse_capture(false)
 			mecha.set_form(tgt, false)
 		return
 	if tgt == mecha.form:
 		return
 	if not in_mecha and not in_bridge_walk:
-		# Commander triggers transformation remotely from outside HQ on foot!
+		# Commander triggers transformation remotely from outside HQ on foot (relative to mecha's live world position!)
+		var safe_standoff := mecha.to_global(Vector3(-7.63, 0.05, -50.0))
+		safe_standoff.y = 0.05
 		if mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null and mecha.hq_interior.is_player_inside_hq(player.global_position):
-			player.global_position = Vector3(-7.63, 0.05, -24.0)
+			player.global_position = safe_standoff
 			player.velocity = Vector3.ZERO
 		if tgt != DekaBaseMechaController.Form.HQ and player.global_position.distance_to(mecha.global_position) < 46.0:
-			player.global_position = Vector3(-7.63, 0.05, -24.0)
-			player.rotation.y = PI; player.cam_yaw = PI; player.cam_pitch = deg_to_rad(22.0)
+			player.global_position = safe_standoff
+			player.rotation.y = mecha.rotation.y + PI; player.cam_yaw = mecha.rotation.y + PI; player.cam_pitch = deg_to_rad(22.0)
 			player.velocity = Vector3.ZERO
 		player.trigger_emergency_henshin()
+	elif in_bridge_walk and player != null:
+		# Hide & freeze walking commander while bridge seated pilot performs Beat 0/4 cutscene (prevents duplicate commander!)
+		player.set_active_mode(false)
+	_set_mouse_capture(false)
 	mecha.set_form(tgt, false)
+	if in_bridge_walk and player != null and mecha.bridge != null:
+		player.global_position = mecha.bridge.get_chair_stand_world_pos()
+		player.velocity = Vector3.ZERO
 
 
 func _on_boss_warning(active: bool, time_left: float) -> void:
@@ -1670,14 +2828,21 @@ func _on_boss_warning(active: bool, time_left: float) -> void:
 		if _boss_warning_text == "" and sfx:
 			sfx.play_mecha_sfx("boss_charge", -1.5, 0.0)
 			sfx.play_sfx("hq_radar_ping", -3.0, 0.0)
-		_boss_warning_text = "! CẢNH BÁO: RỒNG THẦN DAIJINRYUU 82M SẮP PHUN LỬA (%.1fs)! [Q] KHIÊN HQ · [Shift] CHẮN GIÁP ROBO · NÉ! !" % time_left
+		if in_dekaranger_robo:
+			_boss_warning_text = "! CẢNH BÁO: RỒNG THẦN DAIJINRYUU 82M SẮP PHUN LỬA (%.1fs)! GIỮ [RMB] CHẮN GIÁP 45M · [T] FLASH CẮT ĐÒN! !" % time_left
+		else:
+			_boss_warning_text = "! CẢNH BÁO: RỒNG THẦN DAIJINRYUU 82M SẮP PHUN LỬA (%.1fs)! [Q] KHIÊN HQ · [Shift] CHẮN GIÁP ROBO · NÉ! !" % time_left
 	else:
 		_boss_warning_text = ""
 
 
 func _on_boss_fired_plasma(dmg: float, origin: Vector3) -> void:
 	if sfx: sfx.play_mecha_sfx("mecha_cannon", -2.5, 0.04, 0.85)
-	if in_dekaranger_robo and dekaranger_robo != null:
+	if in_patgyror_flight and dekamachine_hangar != null:
+		dekamachine_hangar.take_patgyror_damage(dmg, origin)
+	elif in_5squad_drive and dekamachine_hangar != null:
+		dekamachine_hangar.take_squad_damage(dmg, origin)
+	elif in_dekaranger_robo and dekaranger_robo != null:
 		dekaranger_robo.take_mecha_damage(dmg, origin)
 	else:
 		mecha.take_mecha_damage(dmg, origin)
@@ -1704,6 +2869,23 @@ func _on_boss_stomp_quake(origin: Vector3, intensity: float) -> void:
 					false,
 					0.0
 				)
+	if dekaranger_robo != null and dekaranger_robo.combined_active:
+		var dist_dr := dekaranger_robo.global_position.distance_to(origin)
+		if dist_dr < 240.0:
+			var att_dr := pow(1.0 - clampf(dist_dr / 240.0, 0.0, 1.0), 1.35)
+			dekaranger_robo.shake_strength = maxf(dekaranger_robo.shake_strength, 0.38 * intensity * att_dr)
+			if dekaranger_robo.cockpit != null and in_dekaranger_robo and dekaranger_robo.is_first_person:
+				dekaranger_robo.cockpit.trigger_combat_impulse("footstep_l", 0.55 * intensity * att_dr)
+
+
+func _on_cinema_beat(wash_col: Color, wash_strength: float, sky_dim: float, hold_s: float, bloom_boost: float, letterbox: bool) -> void:
+	if world != null and world.has_method("trigger_cinema_beat"):
+		world.trigger_cinema_beat(wash_col, wash_strength, sky_dim, hold_s, bloom_boost)
+	if hud != null and hud.has_method("trigger_action_cinema_bars"):
+		if hold_s <= 0.0:
+			hud.trigger_action_cinema_bars(0.0)
+		elif letterbox:
+			hud.trigger_action_cinema_bars(hold_s)
 
 
 func _on_mecha_damaged(dmg: float, label: String) -> void:
@@ -1711,8 +2893,11 @@ func _on_mecha_damaged(dmg: float, label: String) -> void:
 		hud.register_hit(0.0, label, false)
 		hud.flash_screen_feedback(Color(1.0, 0.86, 0.22), 0.34)
 		hud.trigger_hitmarker(true)
+	elif label.find("SIÊU GIÁP") >= 0 or label.find("CHỐNG NGÃ") >= 0:
+		hud.register_hit(dmg, label, false)
+		hud.flash_screen_feedback(Color(0.24, 0.88, 1.0), 0.24)
 	else:
-		hud.flash_screen_feedback(Color(1.0, 0.18, 0.12), clampf(dmg / 900.0, 0.18, 0.42))
+		hud.flash_screen_feedback(Color(1.0, 0.18, 0.12), clampf(dmg / 900.0, 0.16, 0.38))
 
 
 func _on_mecha_ground_quake(origin: Vector3, intensity: float) -> void:
@@ -1738,20 +2923,43 @@ func _toggle_tactical_map() -> void:
 
 
 func _on_map_teleport(district_id: String, world_pos: Vector3) -> void:
+	if _transitioning:
+		return
 	hud.set_tactical_map_open(false)
 	if sfx: sfx.play_sfx("hq_console_beep", -3.0, 0.0)
 	var dst_name := "TỌA ĐỘ (%d, %d)" % [int(world_pos.x), int(world_pos.z)]
 	var tp_pos := world_pos
-	for d in MegaloCityLayout.DISTRICTS:
-		if str(d["id"]) == district_id:
-			dst_name = str(d["name"])
-			tp_pos = d["tp_mecha"] if in_mecha else d["tp_foot"]
-			break
-	if MegaloCityLayout.is_in_bay(tp_pos.x, tp_pos.z):
-		hud.show_voice_line("BẢN ĐỒ S.P.D.", "Điểm chọn nằm ngoài mặt nước Vịnh Megalo — hãy chọn khu vực đất liền hoặc 1 trong 8 Khu vực!", 3.2)
+	var is_neo := (world != null and world.is_neo_city_active())
+	if district_id == "BOSS_82M":
+		dst_name = "CHIẾN TRƯỜNG BOSS RỒNG 82M"
+		if world != null and is_instance_valid(world.giant_boss):
+			if not giant_boss_enabled:
+				set_giant_boss_enabled(true, true, false)
+			tp_pos = world.giant_boss.global_position + Vector3(0.0, 0.0, 115.0)
+		else:
+			tp_pos = SpdHubWorld.GIANT_BOSS_POS + Vector3(0.0, 0.0, 115.0)
+	else:
+		for d in MegaloCityLayout.DISTRICTS:
+			if str(d["id"]) == district_id:
+				dst_name = str(d["name"])
+				tp_pos = d["tp_mecha"] if (in_mecha or in_dekaranger_robo or in_5squad_drive or in_patgyror_flight) else d["tp_foot"]
+				break
+	if is_neo:
+		# Keep Neo City 2099 teleports safely inside open Neon Central Boulevard (avoiding solid NeoCyberCore tower blocks!)
+		if absf(tp_pos.x) > 62.0:
+			tp_pos.x = clampf(tp_pos.x, -56.0, 56.0)
+	elif not in_patgyror_flight and MegaloCityLayout.is_in_bay(tp_pos.x, tp_pos.z):
+		hud.show_voice_line("BẢN ĐỒ S.P.D.", "Điểm chọn nằm ngoài mặt nước Vịnh Megalo — hãy chọn đất liền, 1 trong 8 Khu vực, hoặc dùng #02 Pat Gyror bay qua Vịnh!", 3.6)
 		return
+	_transitioning = true
 	hud.flash_transition(func():
-		if in_dekaranger_robo and dekaranger_robo != null:
+		if in_patgyror_flight and dekamachine_hangar != null and dekamachine_hangar._vehicles.size() >= 2:
+			var v2: Node3D = dekamachine_hangar._vehicles[1]
+			v2.global_position = Vector3(tp_pos.x, maxf(24.0, v2.global_position.y), tp_pos.z)
+			dekamachine_hangar.pg_vel = Vector3.ZERO
+		elif in_5squad_drive and dekamachine_hangar != null and not dekamachine_hangar._vehicles.is_empty():
+			dekamachine_hangar.teleport_squad_to(tp_pos)
+		elif in_dekaranger_robo and dekaranger_robo != null:
 			dekaranger_robo.global_position = Vector3(tp_pos.x, 0.0, tp_pos.z)
 			dekaranger_robo.velocity = Vector3.ZERO
 		elif in_mecha:
@@ -1768,11 +2976,22 @@ func _on_map_teleport(district_id: String, world_pos: Vector3) -> void:
 				_apply_mode(false, false, false)
 			player.global_position = Vector3(tp_pos.x, 0.08, tp_pos.z)
 			player.velocity = Vector3.ZERO
-		hud.show_voice_line("ĐIỀU ĐỘNG MEGALO CITY", "Đã triển khai tới %s!" % dst_name, 3.6)
+		hud.show_voice_line("ĐIỀU ĐỘNG %s" % ("NEO CITY 2099" if is_neo else "MEGALO CITY"), "Đã triển khai tới %s!" % dst_name, 3.6)
+		_transitioning = false
 	)
 
 
 func _on_qa_action(aid: String) -> void:
+	if _role_hub_active:
+		const ROLE_HUB_SAFE_ACTIONS := [
+			"toggle_settings", "test_audio_sfx", "toggle_day_night", "toggle_city_map",
+			"toggle_monsters", "toggle_giant_boss", "toggle_film_grade", "toggle_controls_help",
+			"open_role_hub", "toggle_bgm", "toggle_auto_24h",
+		]
+		if not ROLE_HUB_SAFE_ACTIONS.has(aid):
+			if hud != null:
+				hud.show_voice_line("TRUNG TÂM CHỌN NHÂN VẬT", "Bấm nút XUẤT KÍCH trước khi kích hoạt lệnh tác chiến / phương tiện!", 2.8)
+			return
 	match aid:
 		"form_switch_0":
 			_request_form_switch(DekaBaseMechaController.Form.HQ)
@@ -1782,12 +3001,102 @@ func _on_qa_action(aid: String) -> void:
 			_request_form_switch(DekaBaseMechaController.Form.ROBO)
 		"pilot_dekaranger_45m":
 			_enter_dekaranger_robo()
+		"pilot_patgyror_02":
+			_enter_patgyror_flight()
+		"board_patstriker_01":
+			_enter_patstriker_01_drive(true)
+		"b1_bay_interact":
+			_handle_b1_bay_interact()
+		"teleport_b1":
+			if _transitioning or (mecha != null and mecha.is_film_transform_active()) or (dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning()):
+				return
+			if in_mecha or in_bridge_walk or in_dekaranger_robo or in_5squad_drive or in_patgyror_flight:
+				_apply_mode(false, false, true)
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.rotation = Vector3.ZERO
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			mecha.set_recall_beacon_visible(false)
+			if dekamachine_hangar != null and dekamachine_hangar.state == DekaMachineHangarSystem.State.PATSTRIKER_01_SOLO:
+				dekamachine_hangar.recall_patstriker_solo_to_b1()
+			if mecha.hq_interior != null:
+				mecha.hq_interior.snap_elevator_to_floor(HqWalkableInterior.FLOOR_IDX_B1)
+				player.global_position = mecha.hq_interior.get_b1_concourse_world_pos()
+			player.velocity = Vector3.ZERO
+			player.rotation.y = 0.0; player.cam_yaw = 0.0; player.cam_pitch = -0.06; player.cam_dist = 4.4
+			player.set_first_person(false)
+			if dekamachine_hangar != null:
+				dekamachine_hangar.set_observer_world_pos(player.global_position, player.global_position)
+			hud.show_voice_line("TẦNG HẦM B1 · KHO 5 XE (-11M)", "Chào mừng tới Hầm Ngầm B1! Đi lại gần từng xe #01–#05 bấm [E] kiểm tra / lái / cất cánh · [Giữ Alt] xoay camera 360° · [5] Phóng 5 Xe!", 5.2)
+		"skill_car_lmb":
+			if in_5squad_drive and dekamachine_hangar != null: dekamachine_hangar.trigger_patstriker_nose_blaster()
+		"skill_car_q":
+			if in_5squad_drive and dekamachine_hangar != null: dekamachine_hangar.trigger_active_vehicle_special_q()
+		"skill_car_f":
+			if in_5squad_drive and dekamachine_hangar != null: dekamachine_hangar.trigger_ground_skill_f()
+		"skill_car_t":
+			if in_5squad_drive and dekamachine_hangar != null: dekamachine_hangar.trigger_ground_skill_t()
+		"skill_car_r":
+			if in_5squad_drive and dekamachine_hangar != null: dekamachine_hangar.trigger_ground_ultimate_r()
+		"toggle_formation_detached", "toggle_5squad_detach":
+			if dekamachine_hangar != null: dekamachine_hangar.toggle_formation_detached()
+		"shutdown_5squad_and_45m":
+			_shutdown_5squad_and_45m()
+		"toggle_move_pad":
+			if hud != null: hud.toggle_move_pad()
+		"toggle_fleet_bar":
+			if hud != null: hud.toggle_fleet_bar()
+		"virtual_q_tap":
+			if in_patgyror_flight and dekamachine_hangar != null: dekamachine_hangar.trigger_patgyror_missiles()
+			elif in_5squad_drive and dekamachine_hangar != null: dekamachine_hangar.trigger_active_vehicle_special_q()
+			elif in_dekaranger_robo and dekaranger_robo != null: dekaranger_robo.trigger_signal_cannon()
+			elif in_mecha and mecha != null: mecha.trigger_form_special_q()
+			elif player != null: player.trigger_toggle_sword()
+		"virtual_e_tap":
+			var ev_ve := InputEventKey.new()
+			ev_ve.keycode = KEY_E
+			ev_ve.pressed = true
+			_unhandled_input(ev_ve)
+		"virtual_space_tap":
+			if in_mecha and mecha != null: mecha.trigger_mecha_space_action()
+			elif in_dekaranger_robo and dekaranger_robo != null: dekaranger_robo.trigger_booster_jump()
+			elif not in_5squad_drive and not in_patgyror_flight and player != null: player.trigger_jump()
+		"cycle_ground_vehicle":
+			if in_5squad_drive and dekamachine_hangar != null: dekamachine_hangar.cycle_ground_vehicle()
+		"select_vehicle_0", "pilot_vehicle_0":
+			_enter_vehicle_by_index(0, true)
+		"select_vehicle_1", "pilot_vehicle_1":
+			_enter_vehicle_by_index(1, false)
+		"select_vehicle_2", "pilot_vehicle_2":
+			_enter_vehicle_by_index(2, false)
+		"select_vehicle_3", "pilot_vehicle_3":
+			_enter_vehicle_by_index(3, false)
+		"select_vehicle_4", "pilot_vehicle_4":
+			_enter_vehicle_by_index(4, false)
+		"skill_mecha_jump":
+			if in_mecha and mecha != null: mecha.trigger_mecha_space_action()
+			elif in_dekaranger_robo and dekaranger_robo != null: dekaranger_robo.trigger_booster_jump()
+		"skill_pg_lmb":
+			if in_patgyror_flight and dekamachine_hangar != null: dekamachine_hangar.trigger_patgyror_vulcan()
+		"skill_pg_q":
+			if in_patgyror_flight and dekamachine_hangar != null: dekamachine_hangar.trigger_patgyror_missiles()
+		"skill_pg_f":
+			if in_patgyror_flight and dekamachine_hangar != null: dekamachine_hangar.trigger_patgyror_wapper()
+		"skill_pg_alt":
+			if in_patgyror_flight and dekamachine_hangar != null: dekamachine_hangar.trigger_patgyror_barrel_roll()
+		"skill_pg_t":
+			if in_patgyror_flight and dekamachine_hangar != null: dekamachine_hangar.trigger_patgyror_searchlight_mark()
+		"skill_pg_r":
+			if in_patgyror_flight and dekamachine_hangar != null: dekamachine_hangar.trigger_patgyror_gyro_storm()
 		"toggle_5bay_hangar":
 			_toggle_5bay_hangar()
+		"toggle_5squad_autodrive":
+			_toggle_5squad_autodrive()
 		"toggle_gattai_split":
 			_toggle_gattai_split()
 		"toggle_dekaranger_ai":
 			_toggle_dekaranger_wingman()
+		"toggle_unmanned_ai_master":
+			_toggle_unmanned_ai_master()
 		"skill_dkr_lmb":
 			if in_dekaranger_robo and dekaranger_robo != null: dekaranger_robo.trigger_primary_attack()
 		"skill_dkr_q":
@@ -1799,7 +3108,13 @@ func _on_qa_action(aid: String) -> void:
 		"skill_dkr_r":
 			if in_dekaranger_robo and dekaranger_robo != null: dekaranger_robo.trigger_justice_flash()
 		"skill_dkr_g":
+			if in_dekaranger_robo and dekaranger_robo != null: dekaranger_robo.trigger_gyro_wapper()
+		"skill_dkr_u":
+			if in_dekaranger_robo and dekaranger_robo != null: dekaranger_robo.trigger_stop_barrier_blast()
+		"skill_dkr_y":
 			if in_dekaranger_robo and dekaranger_robo != null: dekaranger_robo.trigger_rollcall()
+		"skill_dual_sync":
+			_trigger_dual_mecha_sync()
 		"cinema_full_showcase":
 			_start_full_cinema_showcase()
 		"tf_toggle_cam":
@@ -1827,16 +3142,20 @@ func _on_qa_action(aid: String) -> void:
 				mecha.replay_film_transform()
 				hud.show_voice_line("ĐẠO DIỄN BIẾN HÌNH", "Đã phát lại từ đầu chuỗi biến hình chuẩn phim!", 2.2)
 		"tf_clean_film":
-			if mecha != null and mecha.is_film_transform_active():
+			if (mecha != null and mecha.is_film_transform_active()) or (dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning()):
 				var cf := hud.toggle_cinema_clean_hud()
 				if cf:
 					hud.clear_voice_line()
 				else:
-					hud.show_voice_line("CHẾ ĐỘ RẠP CHIẾU 2.35:1", "Đã hiện lại thanh điều khiển Phim Toei ([H] ẩn/hiện · [1–6] nhảy cảnh DVD)!", 2.4)
+					hud.show_voice_line("CHẾ ĐỘ RẠP CHIẾU 2.35:1", "Đã hiện lại thanh điều khiển Phim Toei ([H] ẩn/hiện)!", 2.4)
 		"tf_skip":
 			if mecha != null and mecha.is_film_transform_active():
 				mecha.skip_film_transform()
+			elif dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning():
+				dekamachine_hangar.skip_active_cinema()
 		"mode_episode":
+			if _transitioning or (mecha != null and mecha.is_transforming()) or (dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning()):
+				return
 			hud.hide_episode_clear()
 			if ai_director != null and ai_director.mode == AlienizerAiDirector.GameMode.EPISODE:
 				ai_director.start_sandbox()
@@ -1844,11 +3163,14 @@ func _on_qa_action(aid: String) -> void:
 				hud.show_voice_line("TẬP PHIM DEKARANGER", "Đã TẮT chế độ Tập Phim & trở về Tự Do Sandbox! ([F7] Quái · [F8] Boss 75m)", 3.2)
 			else:
 				if not monsters_enabled: set_monsters_enabled(true, false)
-				if in_mecha or in_bridge_walk: _apply_mode(false, false, false)
+				if in_mecha or in_bridge_walk or in_dekaranger_robo or in_5squad_drive or in_patgyror_flight: _apply_mode(false, false, false)
 				player.global_position = Vector3(-6.0, 0.05, -18.0)
+				player.velocity = Vector3.ZERO
 				player.rotation.y = 0.0; player.cam_yaw = 0.0
 				ai_director.start_episode_mode(Vector3(0.0, 0.05, -26.0))
 		"mode_hyakunin":
+			if _transitioning or (mecha != null and mecha.is_transforming()) or (dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning()):
+				return
 			hud.hide_episode_clear()
 			if ai_director != null and ai_director.mode == AlienizerAiDirector.GameMode.HYAKUNIN_100:
 				ai_director.start_sandbox()
@@ -1856,14 +3178,37 @@ func _on_qa_action(aid: String) -> void:
 				hud.show_voice_line("BÁCH NHÂN TRẢM 1 VS 100", "Đã TẮT chế độ 1 vs 100 & trở về Tự Do Sandbox!", 3.2)
 			else:
 				if not monsters_enabled: set_monsters_enabled(true, false)
-				if in_mecha or in_bridge_walk: _apply_mode(false, false, false)
+				if in_mecha or in_bridge_walk or in_dekaranger_robo or in_5squad_drive or in_patgyror_flight: _apply_mode(false, false, false)
 				player.global_position = Vector3(0.0, 0.05, -24.0)
+				player.velocity = Vector3.ZERO
 				player.rotation.y = 0.0; player.cam_yaw = 0.0
 				ai_director.start_hyakunin_100_mode(Vector3(0.0, 0.05, -24.0))
 		"toggle_monsters":
 			set_monsters_enabled(not monsters_enabled, true)
+			if _role_hub_active: _sync_role_hub_toolbar()
 		"toggle_giant_boss":
 			set_giant_boss_enabled(not giant_boss_enabled, true, true)
+			if _role_hub_active: _sync_role_hub_toolbar()
+		"toggle_city_map":
+			if world != null:
+				var cmap := world.toggle_city_map()
+				var neo_now := world.is_neo_city_active()
+				if dekamachine_hangar != null:
+					dekamachine_hangar.is_neo_city_active = neo_now
+				# Keep outdoor entities safely inside Neo City's open central Grand Boulevard (`|x| <= 56m`) so skyscrapers never spawn on top of them!
+				if neo_now and not _role_hub_active:
+					if player != null and absf(player.global_position.x) > 62.0 and (mecha == null or mecha.hq_interior == null or not mecha.hq_interior.is_player_inside_hq(player.global_position)):
+						player.global_position.x = clampf(player.global_position.x, -56.0, 56.0)
+						player.velocity = Vector3.ZERO
+					if mecha != null and absf(mecha.global_position.x) > 62.0:
+						mecha.global_position.x = clampf(mecha.global_position.x, -54.0, 54.0)
+						mecha.velocity = Vector3.ZERO
+					if dekaranger_robo != null and dekaranger_robo.combined_active and absf(dekaranger_robo.global_position.x) > 62.0:
+						dekaranger_robo.global_position.x = clampf(dekaranger_robo.global_position.x, -54.0, 54.0)
+						dekaranger_robo.velocity = Vector3.ZERO
+				if _role_hub_active: _sync_role_hub_toolbar()
+				if sfx: sfx.play_sfx("hq_cockpit_chime", -3.0, 0.0, 1.12 if neo_now else 0.94)
+				hud.show_voice_line("CHUYỂN BẢN ĐỒ [F11]", "Đã chuyển sang %s! (Toàn bộ DekaBase, Hầm B1, 5 Xe & Boss 75m sẵn sàng!)" % ("NEO CITY 2099 · ĐÊM CYBERPUNK" if cmap == "NEO CITY 2099" else "MEGALO CITY · VỊNH ODAIBA"), 3.8)
 		"peaceful_mode":
 			set_peaceful_mode()
 		"mode_sandbox":
@@ -1871,29 +3216,118 @@ func _on_qa_action(aid: String) -> void:
 			ai_director.start_sandbox()
 			hud.show_voice_line("S.P.D. SANDBOX", "Đã trở về Chế Độ Tự Do Sandbox! Bấm [F7] Bật/Tắt Quái · [F8] Bật/Tắt Boss 75m · [1/2/3] Đổi Dạng!", 3.8)
 		"trigger_judgement":
-			if not in_mecha: player.trigger_judgement_time()
+			if in_dekaranger_robo:
+				if not _judge_active and world != null and world.giant_boss != null and world.giant_boss.entity_enabled and not world.giant_boss.is_ko:
+					if sfx: sfx.play_voice("vo_judgement", 0.5, true)
+					_on_judgement_started(world.giant_boss)
+					hud.show_voice_line("DEKARANGER ROBO (45M)", "JUDGEMENT TIME!! Kết nối Tòa Án Vũ Trụ xét xử Đại Thần Long 82m!", 3.8)
+				elif not _judge_active:
+					hud.show_voice_line("DEKARANGER ROBO (45M)", "Chưa có Boss Khổng Lồ — bấm [F8] để triệu hồi Boss 82m!", 3.0)
+			elif in_mecha:
+				if not _judge_active and world != null and world.giant_boss != null and world.giant_boss.entity_enabled and not world.giant_boss.is_ko:
+					if sfx: sfx.play_voice("vo_judgement", 0.5, true)
+					_on_judgement_started(world.giant_boss)
+					hud.show_voice_line("CẦU CHỈ HUY S.P.D.", "JUDGEMENT TIME!! Xét xử Đại Thần Long Daijinryuu 82m! (X = 2× DMG + 100% VOLCANIC!)", 4.2)
+				elif not _judge_active:
+					hud.show_voice_line("CẦU CHỈ HUY S.P.D.", "Chưa có Boss Khổng Lồ đang hoạt động — bấm [F8] để triệu hồi Boss 82m!", 3.0)
+			else:
+				player.trigger_judgement_time()
+		"toggle_weapon":
+			if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight:
+				player.trigger_toggle_sword()
 		"trigger_vega":
-			if not in_mecha: player.trigger_vega_impulse()
+			if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight: player.trigger_vega_impulse()
 		"skill_foot_lmb":
-			if not in_mecha: player.trigger_primary_attack()
+			if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight: player.trigger_primary_attack()
 		"skill_foot_rmb":
-			if not in_mecha: player.trigger_secondary_flourish()
+			if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight: player.trigger_secondary_flourish()
 		"skill_foot_f":
-			if not in_mecha: player.trigger_whirlwind()
+			if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight: player.trigger_whirlwind()
 		"skill_foot_k":
-			if not in_mecha: player.trigger_emergency_henshin()
+			if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight: player.trigger_emergency_henshin()
+		"skill_foot_u":
+			if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight: player.trigger_iaido_blink_slash()
+		"skill_foot_r":
+			if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight: player.trigger_rising_vega_fang()
+		"skill_foot_b":
+			if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight: player.trigger_spinning_back_slash()
+		"skill_foot_n":
+			if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight: player.trigger_cross_x_execution()
+		"skill_foot_g":
+			if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight: player.trigger_rollcall()
+		"skill_foot_t":
+			if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight: player.trigger_talk_command()
+		"skill_foot_lock":
+			if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight: player.toggle_lock_on()
+		"skill_foot_dash":
+			if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight: player.trigger_phantom_dash()
+		"skill_foot_dodge":
+			if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight: player.trigger_tactical_dodge()
 		"skill_mecha_lmb":
 			if in_mecha: mecha.trigger_primary_fire()
 		"skill_mecha_q":
 			if in_mecha: mecha.trigger_form_special_q()
+		"skill_mecha_catch_rope":
+			if in_mecha: mecha.trigger_robo_catch_rope()
 		"skill_mecha_f":
 			if in_mecha: mecha.trigger_robo_knee_laser()
+		"skill_mecha_stomp":
+			if in_mecha: mecha.trigger_robo_heavy_stomp_quake()
 		"skill_mecha_u":
 			if in_mecha: mecha.trigger_robo_shoulder_cannon()
+		"skill_mecha_intro":
+			if in_mecha: mecha.trigger_robo_battle_ready_intro()
 		"skill_mecha_t":
 			if in_mecha: mecha.trigger_robo_eye_laser()
+		"skill_mecha_headbutt":
+			if in_mecha: mecha.trigger_robo_head_butt_ram()
 		"skill_mecha_r":
 			if in_mecha: mecha.trigger_form_ultimate_r()
+		"skill_mecha_full_burst":
+			if in_mecha: mecha.trigger_robo_full_burst_allout()
+		"skill_mecha_kick":
+			if in_mecha and mecha.form == DekaBaseMechaController.Form.ROBO: mecha.trigger_robo_low_sweep_kick()
+		"skill_mecha_hammer":
+			if in_mecha and mecha.form == DekaBaseMechaController.Form.ROBO: mecha.trigger_robo_double_hammer()
+		"skill_mecha_roar":
+			if in_mecha: mecha.trigger_robo_power_roar()
+		"skill_mecha_shield_bash":
+			if in_mecha: mecha.trigger_robo_shield_bash()
+		"skill_mecha_knee_drop":
+			if in_mecha: mecha.trigger_robo_knee_drop_brace()
+		"skill_mecha_salute":
+			if in_mecha: mecha.trigger_robo_emergency_rollcall()
+		"toggle_auto_24h":
+			if world != null:
+				var auto_on := world.toggle_auto_24h()
+				hud.show_voice_line("CHU KỲ 24H MEGALO CITY [Shift+N]", "Chu kỳ Mặt Trời Ngày-Hoàng Hôn-Đêm Tự Động: %s!" % ("ĐANG CHẠY" if auto_on else "ĐÃ TẮT"), 3.4)
+		"hq_floor_b1", "hq_floor_1", "hq_floor_2", "hq_floor_3", "hq_floor_4", "hq_floor_5":
+			if _transitioning or (mecha != null and mecha.is_film_transform_active()) or (dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning()):
+				return
+			if mecha != null and mecha.hq_interior != null and mecha.form == DekaBaseMechaController.Form.HQ:
+				var fidx := HqWalkableInterior.FLOOR_IDX_B1 if aid == "hq_floor_b1" else (int(aid.right(1)) - 1)
+				if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight and mecha.hq_interior.is_player_in_elevator(player.global_position):
+					mecha.hq_interior.command_elevator_to(fidx)
+					hud.show_voice_line("THANG MÁY KÍNH HQ", "Đang di chuyển tới tầng %s!" % ("Hầm B1 (-11m)" if fidx == HqWalkableInterior.FLOOR_IDX_B1 else "F%d" % (fidx + 1)), 2.6)
+				elif fidx == HqWalkableInterior.FLOOR_IDX_B1:
+					_on_qa_action("teleport_b1")
+				elif fidx == 3:
+					_on_qa_action("teleport_f4")
+				elif fidx == 4:
+					_on_qa_action("teleport_f5")
+				else:
+					if in_mecha or in_bridge_walk or in_dekaranger_robo or in_5squad_drive or in_patgyror_flight:
+						_apply_mode(false, false, true)
+					_reset_mecha_to_hq_park()
+					mecha.hq_interior.snap_elevator_to_floor(fidx)
+					player.global_position = mecha.hq_interior.get_f1_lobby_world_pos() if fidx == 0 else mecha.hq_interior.to_global(Vector3(0.0, 12.05 if fidx == 1 else 28.05, -0.5))
+					player.velocity = Vector3.ZERO
+					hud.show_voice_line("NỘI THẤT HQ", "Đã chuyển nhanh tới Tầng F%d!" % (fidx + 1), 2.4)
+		"hq_interact":
+			var ev_e := InputEventKey.new()
+			ev_e.keycode = KEY_E
+			ev_e.pressed = true
+			_unhandled_input(ev_e)
 		"toggle_map":
 			_toggle_tactical_map()
 		"toggle_controls_help":
@@ -1905,7 +3339,8 @@ func _on_qa_action(aid: String) -> void:
 			hud.toggle_qa_panel()
 			if hud._panel_qa.visible: _set_mouse_capture(false)
 		"open_role_hub":
-			_open_role_select_hub(false)
+			if not _role_hub_active:
+				_open_role_select_hub(false)
 		"role_preview_weapon":
 			if _role_hub_active and player != null:
 				player.trigger_showcase_action("weapon")
@@ -1916,31 +3351,89 @@ func _on_qa_action(aid: String) -> void:
 			if sfx:
 				var on_bgm := sfx.toggle_bgm_enabled()
 				hud.show_voice_line("NHẠC NỀN OST DEKARANGER", "Nhạc nền OST chuẩn phim: %s ([F6] Bật/Tắt)" % ("ĐÃ BẬT" if on_bgm else "ĐÃ TẮT"), 2.5)
-		"toggle_alert_siren":
+		"toggle_alert_siren", "toggle_cockpit_red_light":
 			if in_5squad_drive and dekamachine_hangar != null:
+				var car_st := dekamachine_hangar.toggle_patstriker_cockpit_strobe()
+				world.set_alert_level(1.0 if car_st else 0.0)
+				hud.show_voice_line("PATSTRIKER #01 · ĐÈN CHỚP & CÒI [Z/B]", "Đèn chớp cảnh sát & còi S.P.D. Xe #01: %s!" % ("ĐÃ BẬT" if car_st else "ĐÃ TẮT"), 2.6)
+			elif in_patgyror_flight and dekamachine_hangar != null:
 				dekamachine_hangar.alert_active = not dekamachine_hangar.alert_active
 				world.set_alert_level(1.0 if dekamachine_hangar.alert_active else 0.0)
-				if sfx and dekamachine_hangar.alert_active: sfx.play_sfx("spd_siren", -2.0, 0.0)
+				if sfx: sfx.play_sfx("spd_siren" if dekamachine_hangar.alert_active else "hq_console_beep", -2.5, 0.0)
 			elif in_dekaranger_robo and dekaranger_robo != null:
-				dekaranger_robo.alert_active = not dekaranger_robo.alert_active
-				world.set_alert_level(1.0 if dekaranger_robo.alert_active else 0.0)
-				if sfx and dekaranger_robo.alert_active: sfx.play_sfx("spd_siren", -2.0, 0.0)
+				var dr_on := dekaranger_robo.toggle_cockpit_red_light()
+				world.set_alert_level(1.0 if dr_on else 0.0)
 			elif mecha != null:
-				mecha.toggle_alert()
-				world.set_alert_level(1.0 if mecha.alert_active else 0.0)
+				var db_on := mecha.toggle_cockpit_red_light()
+				world.set_alert_level(1.0 if db_on else 0.0)
 		"toggle_day_night":
 			_toggle_day_night()
 		"toggle_film_grade":
 			if world != null:
 				var fg_on := world.toggle_film_grade()
-				hud.show_voice_line("BỘ LỌC PHIM 35MM TOEI", "Chỉnh màu Kodak 2004 + Quầng Đỏ Quang Học: %s!" % ("ĐÃ BẬT" if fg_on else "ĐÃ TẮT (Nguyên bản)"), 2.8)
+				hud.show_voice_line("BỘ LỌC PHIM 35MM TOEI", "Chỉnh màu Kodak 2004 + Viền Thấu Kính: %s!" % ("ĐÃ BẬT" if fg_on else "ĐÃ TẮT"), 2.8)
+		"cycle_weather":
+			if world != null:
+				var wlbl := world.cycle_weather_mode()
+				if sfx: sfx.play_sfx("hq_console_beep", -4.0, 0.0, 1.06)
+				hud.show_voice_line("THỜI TIẾT MEGALO CITY [Shift+L]", "Trạng thái thời tiết toàn cầu: %s!" % wlbl, 2.8)
+		"toggle_telephoto_lens":
+			if mecha != null:
+				var ton: bool = mecha.toggle_telephoto_lens()
+				if sfx: sfx.play_sfx("hq_console_beep", -4.0, 0.0, 1.18 if ton else 0.94)
+				hud.show_voice_line("ỐNG KÍNH MECHA 3P [Shift+C]", "Đã chuyển sang ống kính %s!" % mecha.get_lens_label(), 2.8)
+		"toggle_compositor_optics":
+			if settings_mgr != null:
+				settings_mgr.compositor_optics = not settings_mgr.compositor_optics
+				_apply_all_user_settings(false, true)
+				settings_mgr.save_to_disk()
+				hud.show_voice_line("QUANG HỌC 35MM HDR", "Halation + Độ Sâu IMAX + Motion Blur: %s!" % ("ĐÃ BẬT" if settings_mgr.compositor_optics else "ĐÃ TẮT"), 2.8)
 		"toggle_bridge_walk":
-			if in_5squad_drive: _exit_5squad_drive()
+			if in_patgyror_flight: _exit_patgyror_flight()
+			elif in_5squad_drive: _exit_5squad_drive()
 			elif in_dekaranger_robo: _exit_dekaranger_robo()
 			elif in_mecha: _stand_up_from_chair()
 			else: _sit_down_in_chair(true)
+		"cycle_cockpit_form":
+			if mecha != null and mecha.bridge != null:
+				var lbl_fm: String = str(mecha.bridge.cycle_cockpit_form_override())
+				hud.show_voice_line("2 DẠNG BUỒNG LÁI [ \\ ]", lbl_fm, 3.8)
+		"toggle_team_stations":
+			if mecha != null and mecha.bridge != null:
+				var lbl_st: String = str(mecha.bridge.toggle_team_stations_mode())
+				hud.show_voice_line("CHẾ ĐỘ SÀN BUỒNG LÁI [ [ ]", "Đã chuyển bố trí Buồng Lái: %s!" % lbl_st, 3.8)
+		"toggle_volcanic_dark":
+			if in_dekaranger_robo and dekaranger_robo != null and dekaranger_robo.cockpit != null:
+				var lbl_drd: String = str(dekaranger_robo.cockpit.toggle_battle_dark_mode())
+				if sfx: sfx.play_sfx("hq_console_beep", -3.0, 0.0, 0.88 if dekaranger_robo.cockpit.manual_battle_dark else 1.12)
+				hud.show_voice_line("ĐÈN CHIẾU BUỒNG LÁI ROBO 45M [ ] ]", "Chế Độ Đèn Chiếu Buồng Lái 45M: %s!" % lbl_drd, 3.6)
+			elif in_5squad_drive and dekamachine_hangar != null and dekamachine_hangar.patstriker_cockpit != null:
+				var lbl_car: String = str(dekamachine_hangar.patstriker_cockpit.toggle_battle_dark_mode())
+				if sfx: sfx.play_sfx("hq_console_beep", -3.0, 0.0, 0.88 if dekamachine_hangar.patstriker_cockpit.manual_battle_dark else 1.12)
+				hud.show_voice_line("ĐÈN CHIẾU BUỒNG LÁI XE #01 [ ] ]", "Chế Độ Đèn Chiếu Buồng Lái #01: %s!" % lbl_car, 3.6)
+			elif mecha != null and mecha.bridge != null:
+				var lbl_vd: String = str(mecha.bridge.toggle_volcanic_dark_mode())
+				hud.show_voice_line("ĐÈN CHIẾU BUỒNG LÁI DEKABASE [ ] ]", "Chế Độ Đèn Buồng Lái DekaBase: %s!" % lbl_vd, 3.8)
+		"toggle_police_overdrive":
+			police_lights_overdrive = not police_lights_overdrive
+			if sfx:
+				sfx.play_sfx("spd_siren" if police_lights_overdrive else "hq_console_beep", -2.5, 0.0)
+			if world != null:
+				world.set_alert_level(1.0 if police_lights_overdrive else (1.0 if (mecha != null and mecha.alert_active) else 0.0))
+			if hud != null:
+				hud.show_voice_line("ĐÈN CẢNH SÁT S.P.D. [I]", "Đèn Còi Cảnh Sát Toàn Đội Hình: %s!" % ("TRUY ĐUỔI CỰC ĐẠI (OVERDRIVE)!" if police_lights_overdrive else "TUẦN TRA TIÊU CHUẨN"), 3.4)
+		"cycle_bridge_shake":
+			var next_sh_i := (settings_mgr.shake_intensity + 2) % 3 if settings_mgr != null else 0 # Cycles 2(PHIM)->1(VỪA)->0(TẮT)->2
+			if settings_mgr != null:
+				settings_mgr.shake_intensity = next_sh_i
+				_apply_all_user_settings(false, false)
+				settings_mgr.save_to_disk()
+			var lbl_sh := "PHIM (100%)" if next_sh_i == 2 else ("VỪA (50%)" if next_sh_i == 1 else "TẮT (0%)")
+			if sfx: sfx.play_sfx("hq_console_beep", -4.0, 0.0, 1.15)
+			hud.show_voice_line("RUNG CAMERA & BUỒNG LÁI 6-DOF [Shift+V]", "Cường độ Rung Toàn Hệ Thống: %s!" % lbl_sh, 3.0)
 		"toggle_pilot":
-			if in_5squad_drive: _exit_5squad_drive()
+			if in_patgyror_flight: _exit_patgyror_flight()
+			elif in_5squad_drive: _exit_5squad_drive()
 			elif in_dekaranger_robo: _exit_dekaranger_robo()
 			elif in_mecha: _stand_up_from_chair()
 			else: _sit_down_in_chair(false)
@@ -1960,45 +3453,218 @@ func _on_qa_action(aid: String) -> void:
 		"teleport_hq_door":
 			_recall_mecha_to_hq_hub()
 		"teleport_f4":
-			if in_mecha: _apply_mode(false, false, true)
+			if _transitioning or (mecha != null and mecha.is_film_transform_active()) or (dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning()):
+				return
+			if in_mecha or in_bridge_walk or in_dekaranger_robo or in_5squad_drive or in_patgyror_flight:
+				_apply_mode(false, false, true)
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.rotation = Vector3.ZERO
 			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			mecha.set_recall_beacon_visible(false)
 			player.global_position = mecha.hq_interior.get_f4_atrium_world_pos()
+			player.velocity = Vector3.ZERO
 			player.rotation.y = 0.0; player.cam_yaw = 0.0
 			hud.show_voice_line("TẦNG F4 ATRIUM (40M)", "Sảnh Kính Xanh F4 nhìn thẳng ra Quảng trường Hub & Đại lộ Thành phố!")
 		"teleport_f5":
+			if _transitioning or (mecha != null and mecha.is_transforming()) or (dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning()):
+				return
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.rotation = Vector3.ZERO
 			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			mecha.set_recall_beacon_visible(false)
 			_apply_mode(false, true, true)
 			hud.show_voice_line("TẦNG F5 BUỒNG LÁI (48M)", "Đang đứng trong Buồng Lái F5! Bấm [E] cạnh Ghế Chỉ Huy hoặc Bệ #1–#3!")
 		"teleport_arena":
-			if in_mecha or in_bridge_walk or in_dekaranger_robo or in_5squad_drive:
+			if _transitioning or (mecha != null and mecha.is_transforming()) or (dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning()):
+				return
+			if in_mecha or in_bridge_walk or in_dekaranger_robo or in_5squad_drive or in_patgyror_flight:
 				_apply_mode(false, false, false)
 			player.global_position = SpdHubWorld.ARENA_CENTER + Vector3(0.0, 0.05, 3.0)
+			player.velocity = Vector3.ZERO
 			player.rotation.y = 0.0; player.cam_yaw = 0.0
 			if active_hero_role == "dekared":
 				hud.show_voice_line("BÃI TẬP ALIENIZER · #01", "Sẵn sàng thử [Q] Song Súng D-Magnum, [LMB] Akimbo 44m, [F] Gun-Kata 360° & [X] Hybrid Magnum!")
 			else:
 				hud.show_voice_line("BÃI TẬP ALIENIZER · #100", "Sẵn sàng thử [Q] D-Sword Vega, [LMB] 4 Chuỗi Liên Kiếm & [RMB] Phản Đạn Laze!")
 		"toggle_cam":
-			if in_5squad_drive and dekamachine_hangar != null: dekamachine_hangar.toggle_camera_view()
+			if (in_5squad_drive or in_patgyror_flight) and dekamachine_hangar != null: dekamachine_hangar.toggle_camera_view()
 			elif in_dekaranger_robo and dekaranger_robo != null: dekaranger_robo.toggle_camera_view()
 			elif in_mecha: mecha.set_first_person(not mecha.is_first_person)
 			else: player.set_first_person(not player.is_first_person)
 		"toggle_cockpit_cam":
-			if in_mecha: mecha.set_first_person(true); mecha.toggle_cockpit_subcam()
+			if in_5squad_drive and dekamachine_hangar != null:
+				if not dekamachine_hangar.is_in_patstriker_cockpit_1p():
+					dekamachine_hangar.toggle_camera_view()
+				else:
+					dekamachine_hangar.toggle_patstriker_cockpit_subcam()
+			elif in_dekaranger_robo and dekaranger_robo != null:
+				if not dekaranger_robo.is_first_person:
+					dekaranger_robo.set_first_person(true)
+				else:
+					dekaranger_robo.toggle_cockpit_subcam()
+			elif in_mecha:
+				if not mecha.is_first_person:
+					mecha.set_first_person(true)
+				else:
+					mecha.toggle_cockpit_subcam()
 		"fill_energy":
-			player.vega_gauge = 100.0; mecha.volcanic_charge = 100.0; mecha.hp = mecha.max_hp
-			if dekaranger_robo != null: dekaranger_robo.justice_charge = 100.0; dekaranger_robo.hp = dekaranger_robo.max_hp
-			hud.show_voice_line("QA SYSTEM", "Đã nạp đầy 100% Năng lượng Tuyệt Chiêu & Giáp S.P.D.!")
-		"respawn_dummies":
+			player.hp = player.max_hp; player.vega_gauge = 100.0; mecha.volcanic_charge = 100.0; mecha.hp = mecha.max_hp; mecha.poise = mecha.max_poise
+			if dekaranger_robo != null: dekaranger_robo.justice_charge = 100.0; dekaranger_robo.hp = dekaranger_robo.max_hp; dekaranger_robo.poise = dekaranger_robo.max_poise
+			if dekamachine_hangar != null:
+				dekamachine_hangar.pg_gauge = 100.0; dekamachine_hangar.pg_hp = dekamachine_hangar.pg_max_hp
+				dekamachine_hangar.sq_gauge = 100.0; dekamachine_hangar.sq_hp = dekamachine_hangar.sq_max_hp
+			hud.show_voice_line("QA SYSTEM", "Đã nạp đầy 100% Năng lượng Tuyệt Chiêu, Ổn Định & Giáp S.P.D.!")
+		"respawn_dummies", "respawn_targets":
 			world.respawn_all_targets()
 			hud.show_voice_line("QA SYSTEM", "Đã hồi sinh toàn bộ mục tiêu tập & Quái vật khổng lồ 75m!")
+		"toggle_settings":
+			var open_s := not hud.is_settings_open()
+			hud.set_settings_open(open_s, settings_mgr.to_dict())
+			if sfx: sfx.play_sfx("hq_console_beep", -4.0, 0.0, 1.14 if open_s else 0.90)
+			if open_s: _set_mouse_capture(false)
+		"test_audio_sfx":
+			if sfx != null:
+				sfx.play_sfx("spd_siren", -3.0, 0.0, 1.05)
+				sfx.play_voice("vo_judgement", 0.0, true)
+		"skill_foot_q":
+			if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight:
+				player.trigger_toggle_sword()
+		"skill_pg_rmb_pulse":
+			if in_patgyror_flight and dekamachine_hangar != null:
+				dekamachine_hangar.pulse_patgyror_shield(1.6)
+		"skill_dkr_rmb_pulse":
+			if in_dekaranger_robo and dekaranger_robo != null:
+				dekaranger_robo.pulse_guard_shield(1.5)
+		"skill_mecha_shift_pulse":
+			if in_mecha and mecha != null:
+				mecha.trigger_shift_skill_pulse(1.6)
+		"skill_car_turbo_pulse":
+			if in_5squad_drive and dekamachine_hangar != null:
+				dekamachine_hangar.pulse_car_turbo_surge(2.4)
+
+
+func _apply_all_user_settings(allow_window_change: bool = true, refresh_ui: bool = true) -> void:
+	if settings_mgr == null:
+		return
+	var allow_win := allow_window_change and (_cli_shot_path == "" and _cli_preset == "")
+	settings_mgr.apply_display_and_engine(get_viewport(), allow_win)
+	if _cli_novsync:
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	if world != null:
+		world.apply_graphics_settings(
+			settings_mgr.shadow_quality,
+			settings_mgr.ssao_enabled,
+			settings_mgr.glow_enabled,
+			settings_mgr.fog_enabled,
+			settings_mgr.film_grade_35mm,
+			settings_mgr.compositor_optics
+		)
+	if sfx != null:
+		sfx.apply_audio_settings(
+			settings_mgr.vol_master,
+			settings_mgr.vol_bgm,
+			settings_mgr.vol_sfx,
+			settings_mgr.vol_mecha,
+			settings_mgr.vol_voice,
+			settings_mgr.vol_ambience,
+			settings_mgr.mute_all
+		)
+	var sh_sc := settings_mgr.get_shake_scale()
+	var ck_shake_idx := 2 - clampi(settings_mgr.shake_intensity, 0, 2) # 0=FILM_100, 1=MEDIUM_55, 2=OFF_0
+	if player != null:
+		player.user_fov_offset = settings_mgr.fov_offset
+		player.user_shake_scale = sh_sc
+	if mecha != null:
+		mecha.user_fov_offset = settings_mgr.fov_offset
+		mecha.user_shake_scale = sh_sc
+		if mecha.bridge != null:
+			mecha.bridge.set_bridge_shake_mode(ck_shake_idx)
+			mecha.bridge.user_fov_offset = settings_mgr.fov_offset
+	if dekaranger_robo != null:
+		dekaranger_robo.user_fov_offset = settings_mgr.fov_offset
+		dekaranger_robo.user_shake_scale = sh_sc
+		if dekaranger_robo.cockpit != null:
+			dekaranger_robo.cockpit.shake_mode = ck_shake_idx
+	if dekamachine_hangar != null:
+		dekamachine_hangar.user_fov_offset = settings_mgr.fov_offset
+		dekamachine_hangar.user_shake_scale = sh_sc
+		dekamachine_hangar.user_cinema_bars_enabled = settings_mgr.cinema_bars_enabled
+		if dekamachine_hangar.patstriker_cockpit != null:
+			dekamachine_hangar.patstriker_cockpit.shake_mode = ck_shake_idx
+	if hud != null:
+		hud.set_fps_counter_visible(settings_mgr.show_fps_counter)
+		hud.set_action_cinema_bars_enabled(settings_mgr.cinema_bars_enabled)
+		if refresh_ui and hud.is_settings_open() and hud.settings_modal != null:
+			hud.settings_modal.refresh_values(settings_mgr.to_dict())
+
+
+func _on_setting_changed(key: String, val: Variant) -> void:
+	if settings_mgr == null:
+		return
+	if key == "_save_only":
+		settings_mgr.save_to_disk()
+		return
+	match key:
+		"render_scale": settings_mgr.render_scale = clampf(float(val), 0.70, 1.0)
+		"window_mode": settings_mgr.window_mode = clampi(int(val), 0, 2)
+		"vsync_enabled": settings_mgr.vsync_enabled = bool(val)
+		"fps_cap": settings_mgr.fps_cap = int(val)
+		"shadow_quality": settings_mgr.shadow_quality = clampi(int(val), 0, 3)
+		"ssao_enabled": settings_mgr.ssao_enabled = bool(val)
+		"glow_enabled": settings_mgr.glow_enabled = bool(val)
+		"fog_enabled": settings_mgr.fog_enabled = bool(val)
+		"film_grade_35mm": settings_mgr.film_grade_35mm = bool(val)
+		"compositor_optics": settings_mgr.compositor_optics = bool(val)
+		"show_fps_counter": settings_mgr.show_fps_counter = bool(val)
+		"vol_master": settings_mgr.vol_master = clampf(float(val), 0.0, 1.0)
+		"vol_bgm": settings_mgr.vol_bgm = clampf(float(val), 0.0, 1.0)
+		"vol_sfx": settings_mgr.vol_sfx = clampf(float(val), 0.0, 1.0)
+		"vol_mecha": settings_mgr.vol_mecha = clampf(float(val), 0.0, 1.0)
+		"vol_voice": settings_mgr.vol_voice = clampf(float(val), 0.0, 1.0)
+		"vol_ambience": settings_mgr.vol_ambience = clampf(float(val), 0.0, 1.0)
+		"mute_all": settings_mgr.mute_all = bool(val)
+		"mouse_sensitivity": settings_mgr.mouse_sensitivity = clampf(float(val), 0.30, 2.50)
+		"invert_y": settings_mgr.invert_y = bool(val)
+		"fov_offset": settings_mgr.fov_offset = clampf(float(val), -10.0, 15.0)
+		"shake_intensity": settings_mgr.shake_intensity = clampi(int(val), 0, 2)
+		"cinema_bars_enabled": settings_mgr.cinema_bars_enabled = bool(val)
+		_: return
+	var is_slider := key.begins_with("vol_") or key == "mouse_sensitivity" or key == "fov_offset"
+	_apply_all_user_settings(not is_slider, not is_slider)
+	if not is_slider:
+		settings_mgr.save_to_disk()
+		if sfx != null:
+			sfx.play_sfx("hq_console_beep", -6.5, 0.0, 1.12)
+
+
+func _on_settings_preset_requested(preset_idx: int) -> void:
+	if settings_mgr == null:
+		return
+	settings_mgr.apply_graphics_preset(preset_idx)
+	_apply_all_user_settings(true)
+	settings_mgr.save_to_disk()
+	if sfx != null:
+		sfx.play_sfx("hq_cockpit_chime", -4.5, 0.0, 1.08)
+
+
+func _on_settings_reset_requested() -> void:
+	if settings_mgr == null:
+		return
+	settings_mgr.reset_defaults()
+	_apply_all_user_settings(true)
+	settings_mgr.save_to_disk()
+	if sfx != null:
+		sfx.play_sfx("hq_cockpit_chime", -4.0, 0.0, 0.96)
 
 
 func _start_full_cinema_showcase() -> void:
 	if _transitioning or mecha == null or mecha.is_film_transform_active():
 		return
+	if dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning():
+		return
 	if hud.is_tactical_map_open(): hud.set_tactical_map_open(false)
 	if hud.is_controls_help_open(): hud.set_controls_help_open(false)
+	if hud.is_settings_open(): hud.set_settings_open(false)
 	if not in_mecha:
 		_apply_mode(true, false, false)
 	mecha.set_first_person(false)
@@ -2009,6 +3675,11 @@ func _start_full_cinema_showcase() -> void:
 func _set_mouse_capture(captured: bool) -> void:
 	mouse_captured = captured
 	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED if captured else Input.MOUSE_MODE_VISIBLE)
+	if not captured:
+		if player != null:
+			player.set_guard_held(false)
+		if dekamachine_hangar != null:
+			dekamachine_hangar.set_patgyror_shield_held(false)
 
 
 func _apply_hero_role(role_id: String) -> void:
@@ -2034,7 +3705,8 @@ func _sync_role_hub_toolbar() -> void:
 	if hud == null:
 		return
 	var bgm_now: bool = (sfx != null and sfx.bgm_enabled)
-	hud.update_role_hub_toolbar(_get_light_short_label(), bgm_now, _role_auto_orbit)
+	var neo_now: bool = (world != null and world.is_neo_city_active())
+	hud.update_role_hub_toolbar(_get_light_short_label(), bgm_now, _role_auto_orbit, neo_now, monsters_enabled, giant_boss_enabled)
 
 
 func _open_role_select_hub(initial_launch: bool) -> void:
@@ -2055,17 +3727,27 @@ func _open_role_select_hub(initial_launch: bool) -> void:
 	_role_saved_in_mecha = in_mecha
 	_role_saved_in_dekaranger = in_dekaranger_robo
 	_role_saved_in_5squad = in_5squad_drive
+	_role_saved_in_patgyror = in_patgyror_flight
 	_role_saved_in_bridge = in_bridge_walk
 	_role_saved_form = mecha.form if mecha != null else 0
 	_role_saved_pos = player.global_position if player != null else SpdHubWorld.PLAYER_SPAWN_POS
 	_role_saved_rot_y = player.rotation.y if player != null else PI
 	_role_saved_weapon_drawn = player.weapon_drawn if player != null else false
 	_role_saved_fp = player.is_first_person if player != null else false
+	_role_saved_patstriker_1p = in_5squad_drive and dekamachine_hangar != null and dekamachine_hangar.is_in_patstriker_cockpit_1p()
+	_role_saved_hero_role = active_hero_role
+	_role_saved_mecha_fp = mecha.is_first_person if mecha != null else false
+	_role_saved_dkr_fp = dekaranger_robo.is_first_person if dekaranger_robo != null else false
+	_role_saved_active_veh_idx = dekamachine_hangar.active_vehicle_idx if dekamachine_hangar != null else 0
+	_role_saved_boss_ai = (world != null and is_instance_valid(world.giant_boss) and world.giant_boss.combat_ai_enabled)
+	if world != null and is_instance_valid(world.giant_boss):
+		world.giant_boss.combat_ai_enabled = false
 	_set_mouse_capture(false)
 	if hud != null:
 		hud.clear_voice_line()
 		if hud.is_tactical_map_open(): hud.set_tactical_map_open(false)
 		if hud.is_controls_help_open(): hud.set_controls_help_open(false)
+		if hud.is_settings_open(): hud.set_settings_open(false)
 		hud.hide_episode_clear()
 		if ai_director != null and ai_director.mode == AlienizerAiDirector.GameMode.EPISODE:
 			hud.set_role_deploy_mode("episode")
@@ -2087,8 +3769,12 @@ func _open_role_select_hub(initial_launch: bool) -> void:
 	if dekaranger_robo != null:
 		dekaranger_robo.set_piloted(false)
 		dekaranger_robo.visible = false
-	if dekamachine_hangar != null and in_5squad_drive:
-		dekamachine_hangar.set_squad_piloted(false)
+	if dekamachine_hangar != null:
+		if in_5squad_drive or in_patgyror_flight:
+			dekamachine_hangar.set_squad_piloted(false)
+			dekamachine_hangar.set_patgyror_piloted(false)
+		dekamachine_hangar.visible = false
+		dekamachine_hangar.set_physics_process(false)
 	if player != null:
 		player.set_first_person(false)
 		player.global_position = Vector3(0.0, 0.05, -28.0)
@@ -2096,7 +3782,16 @@ func _open_role_select_hub(initial_launch: bool) -> void:
 		player.velocity = Vector3.ZERO
 		player.set_showcase_preview_mode(true)
 	if world != null and player != null:
+		world.set_enclosed_f3_mode(false)
+		world.set_cockpit_studio_ambient(false)
+		if mecha != null and mecha.has_method("set_hq_enclosed_f3_cull"):
+			mecha.set_hq_enclosed_f3_cull(false)
 		world.set_role_showcase_lighting(true, active_hero_role, player.global_position)
+		world.set_cinema_backdrop_clean(true)
+		for d in world.dummies_foot:
+			if is_instance_valid(d): d.set_hp_label_visible(false)
+		if is_instance_valid(world.giant_boss):
+			world.giant_boss.set_hp_label_visible(false)
 	if _role_cam == null:
 		_role_cam = Camera3D.new()
 		_role_cam.name = "RoleSelectShowcaseCam"
@@ -2165,6 +3860,33 @@ func _on_role_hub_action(action_id: String) -> void:
 			if sfx != null:
 				sfx.toggle_bgm_enabled()
 			_sync_role_hub_toolbar()
+		"toggle_city":
+			if world != null:
+				world.toggle_city_map()
+				if dekamachine_hangar != null:
+					dekamachine_hangar.is_neo_city_active = world.is_neo_city_active()
+				if sfx: sfx.play_sfx("hq_cockpit_chime", -3.5, 0.0, 1.12 if world.is_neo_city_active() else 0.94)
+			_sync_role_hub_toolbar()
+		"toggle_monsters":
+			set_monsters_enabled(not monsters_enabled, false)
+			if sfx != null:
+				sfx.play_sfx("hq_radar_ping" if monsters_enabled else "hq_console_beep", -4.5, 0.0, 1.10 if monsters_enabled else 0.88)
+			_sync_role_hub_toolbar()
+		"toggle_boss":
+			set_giant_boss_enabled(not giant_boss_enabled, false, false)
+			_role_saved_boss_ai = giant_boss_enabled
+			if world != null and is_instance_valid(world.giant_boss):
+				world.giant_boss.set_hp_label_visible(false)
+			if sfx != null:
+				sfx.play_sfx("hq_radar_ping" if giant_boss_enabled else "hq_console_beep", -4.5, 0.0, 1.10 if giant_boss_enabled else 0.88)
+			_sync_role_hub_toolbar()
+		"open_help":
+			if hud != null:
+				hud.set_controls_help_open(not hud.is_controls_help_open(), active_hero_role)
+		"open_settings":
+			if hud != null:
+				hud.set_settings_open(not hud.is_settings_open(), settings_mgr.to_dict())
+				if sfx: sfx.play_sfx("hq_console_beep", -4.0, 0.0, 1.12)
 		"close_cancel":
 			if not _role_hub_initial:
 				_close_role_select_hub(false)
@@ -2182,13 +3904,18 @@ func _confirm_hero_deploy_configured(role_id: String, spawn_preset: String, mode
 
 
 func _restore_role_saved_gameplay_state() -> void:
-	if _role_saved_in_5squad and dekamachine_hangar != null and dekamachine_hangar.state == DekaMachineHangarSystem.State.SQUAD_5_VEHICLES:
-		_enter_5squad_drive_immediate()
+	if _role_saved_in_patgyror and dekamachine_hangar != null and dekamachine_hangar.state == DekaMachineHangarSystem.State.SQUAD_5_VEHICLES:
+		_enter_patgyror_flight_immediate()
+	elif _role_saved_in_5squad and dekamachine_hangar != null and (dekamachine_hangar.state == DekaMachineHangarSystem.State.SQUAD_5_VEHICLES or dekamachine_hangar.state == DekaMachineHangarSystem.State.PATSTRIKER_01_SOLO):
+		_enter_5squad_drive_immediate(_role_saved_patstriker_1p, _role_saved_active_veh_idx)
 	elif _role_saved_in_dekaranger and dekaranger_robo != null and dekaranger_robo.combined_active:
 		_enter_dekaranger_robo_immediate()
+		dekaranger_robo.set_first_person(_role_saved_dkr_fp)
 	else:
 		_apply_mode(_role_saved_in_mecha, _role_saved_in_bridge, true)
-		if not _role_saved_in_mecha and not _role_saved_in_bridge and player != null:
+		if _role_saved_in_mecha and mecha != null:
+			mecha.set_first_person(_role_saved_mecha_fp)
+		elif not _role_saved_in_mecha and not _role_saved_in_bridge and player != null:
 			player.global_position = _role_saved_pos
 			player.rotation.y = _role_saved_rot_y
 			player.cam_yaw = _role_saved_rot_y
@@ -2201,6 +3928,9 @@ func _close_role_select_hub(deploy_confirmed: bool, spawn_preset: String = "", m
 		return
 	_role_hub_active = false
 	_role_dragging = false
+	if dekamachine_hangar != null:
+		dekamachine_hangar.visible = true
+		dekamachine_hangar.set_physics_process(true)
 	if hud != null:
 		hud.set_role_hub_visible(false)
 	if _role_cam != null:
@@ -2211,6 +3941,8 @@ func _close_role_select_hub(deploy_confirmed: bool, spawn_preset: String = "", m
 	if world != null:
 		world.set_role_showcase_lighting(false, active_hero_role, Vector3.ZERO)
 		world.set_cinema_backdrop_clean(false)
+		if is_instance_valid(world.giant_boss):
+			world.giant_boss.combat_ai_enabled = _role_saved_boss_ai and giant_boss_enabled
 	_last_dummy_lbl_vis = -1
 	_last_boss_lbl_vis = -1
 	_last_ai_lbl_vis = -1
@@ -2218,6 +3950,8 @@ func _close_role_select_hub(deploy_confirmed: bool, spawn_preset: String = "", m
 		dekaranger_robo.visible = dekaranger_robo.combined_active
 
 	if not deploy_confirmed:
+		if active_hero_role != _role_saved_hero_role:
+			_apply_hero_role(_role_saved_hero_role)
 		_restore_role_saved_gameplay_state()
 		return
 
@@ -2231,43 +3965,87 @@ func _close_role_select_hub(deploy_confirmed: bool, spawn_preset: String = "", m
 			_restore_role_saved_gameplay_state()
 		"hq_f1":
 			_apply_mode(false, false, true)
-			if mecha != null:
-				mecha.set_form(DekaBaseMechaController.Form.HQ, true)
-				if mecha.hq_interior != null and player != null:
-					player.global_position = mecha.hq_interior.get_f1_lobby_world_pos()
-					player.rotation.y = 0.0; player.cam_yaw = 0.0; player.cam_pitch = deg_to_rad(8.0)
-					player.set_first_person(false)
+			_reset_mecha_to_hq_park()
+			if mecha != null and mecha.hq_interior != null and player != null:
+				player.global_position = mecha.hq_interior.get_f1_lobby_world_pos()
+				player.rotation.y = 0.0; player.cam_yaw = 0.0; player.cam_pitch = deg_to_rad(8.0)
+				player.velocity = Vector3.ZERO
+				player.set_first_person(false)
+		"hq_b1":
+			_apply_mode(false, false, true)
+			_reset_mecha_to_hq_park()
+			if dekamachine_hangar != null and dekamachine_hangar.state == DekaMachineHangarSystem.State.PATSTRIKER_01_SOLO:
+				dekamachine_hangar.recall_patstriker_solo_to_b1()
+			if mecha != null and mecha.hq_interior != null and player != null:
+				mecha.hq_interior.snap_elevator_to_floor(HqWalkableInterior.FLOOR_IDX_B1)
+				player.global_position = mecha.hq_interior.get_b1_concourse_world_pos()
+				player.rotation.y = 0.0; player.cam_yaw = 0.0; player.cam_pitch = -0.06; player.cam_dist = 4.4
+				player.velocity = Vector3.ZERO
+				player.set_first_person(false)
+			if dekamachine_hangar != null and player != null:
+				dekamachine_hangar.set_observer_world_pos(player.global_position, player.global_position)
 		"hq_f5":
-			if mecha != null:
-				mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_reset_mecha_to_hq_park()
 			_apply_mode(false, true, true)
 			if player != null:
 				player.set_first_person(false)
 		"arena":
 			_apply_mode(false, false, false)
-			if mecha != null:
-				mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_reset_mecha_to_hq_park()
 			if player != null:
 				player.global_position = SpdHubWorld.ARENA_CENTER + Vector3(0.0, 0.05, 4.0)
 				player.rotation.y = 0.0; player.cam_yaw = 0.0; player.cam_pitch = deg_to_rad(11.0)
+				player.velocity = Vector3.ZERO
 				player.weapon_drawn = true
 				player.set_first_person(false)
+		"mecha_crawler":
+			if mecha != null:
+				mecha.set_form(DekaBaseMechaController.Form.CRAWLER, true)
+			_apply_mode(true, false, false)
+			if mecha != null:
+				mecha.set_first_person(false)
 		"mecha_robo":
 			if mecha != null:
 				mecha.set_form(DekaBaseMechaController.Form.ROBO, true)
 			_apply_mode(true, false, false)
 			if mecha != null:
 				mecha.set_first_person(false)
+		"dekaranger_45m":
+			if dekamachine_hangar != null:
+				dekamachine_hangar.snap_combined_qa()
+			if dekaranger_robo != null:
+				dekaranger_robo.qa_pose_locked = false
+				dekaranger_robo.set_combined_active(true, Vector3(0.0, 0.0, -102.0), 0.0, false)
+				_enter_dekaranger_robo_immediate()
+				dekaranger_robo.set_cockpit_cam_mode(DekarangerRoboCockpit.CamMode.HELM_1P)
+				dekaranger_robo.set_first_person(true)
+		"patstriker_01":
+			_apply_mode(false, false, false)
+			_enter_patstriker_01_drive(true)
+		"patgyror_02":
+			_apply_mode(false, false, false)
+			_enter_patgyror_flight()
+		"squad_5x":
+			_apply_mode(false, false, false)
+			if dekaranger_robo != null and dekaranger_robo.combined_active:
+				dekaranger_robo.set_combined_active(false)
+			if dekamachine_hangar != null:
+				dekamachine_hangar.deploy_5squad_instant_plaza(0, false)
+				_enter_5squad_drive_immediate(false, 0)
+				hud.show_voice_line("ĐỘI 5 XE DEKAMACHINE (#01–#05)", "Đã xuất kích trọn bộ 5 Xe! [6/7/8/9/0] Đổi lái từng xe #01–#05 · [X] Tách Đội · [Backspace] Hợp Thể 45M · [Shift+5] AI 5 Xe · [Shift+H] Tắt!", 5.6)
 		_:
 			_apply_mode(false, false, false)
-			if mecha != null:
-				mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_reset_mecha_to_hq_park()
 			if player != null:
 				player.global_position = SpdHubWorld.PLAYER_SPAWN_POS
 				player.rotation.y = PI
 				player.cam_yaw = PI
 				player.cam_pitch = deg_to_rad(13.5)
+				player.velocity = Vector3.ZERO
 				player.set_first_person(false)
+
+	if active_hero_role == "dekared" and (sp == "hub_plaza" or sp == "arena") and dekamachine_hangar != null and dekamachine_hangar.state == DekaMachineHangarSystem.State.DOCKED_IN_HANGAR:
+		dekamachine_hangar.park_patstriker_solo_on_plaza()
 
 	var started_mission := false
 	match md:
@@ -2299,10 +4077,27 @@ func _close_role_select_hub(deploy_confirmed: bool, spawn_preset: String = "", m
 	if sfx != null:
 		sfx.play_sfx("dr_henshin" if active_hero_role == "dekared" else "henshin", -1.5, 0.0)
 	if not started_mission and hud != null:
-		if active_hero_role == "dekared":
-			hud.show_voice_line("S.P.D. #01 · DEKARED", "1! Hitotsu! DekaRed xuất kích! [Q] Song Súng D-Magnum · [F/U/R/B/N] Gun-Fu · [X] Hybrid Magnum · [V] 1P Visor · [F9] Hub Đổi Nhân Vật!", 6.8)
-		else:
-			hud.show_voice_line("S.P.D. #100 · DEKAMASTER", "Chỉ huy DekaMaster xuất kích! [Q] D-Sword Vega · [LMB/RMB] 4 Chuỗi Kiếm & Phản Đạn · [X] Vega Impulse · [1/2/3] 3 Dạng DekaBase · [F9] Hub!", 6.8)
+		var h_tag := "DEKARED #01" if active_hero_role == "dekared" else "DEKAMASTER #100"
+		match sp:
+			"dekaranger_45m":
+				hud.show_voice_line("%s · DEKARANGER ROBO (45M)" % h_tag, "Đã vào Buồng Lái Robo 5 Xe! [WASD] Di chuyển · [Shift] Chạy / Lướt · [Space] Nhảy phản lực · [LMB] Kiếm · [RMB] Chắn · [Q] Pháo · [G/U/T] Chiêu #02/#04/#05 · [R / Shift+R] JUSTICE / HỢP KÍCH · [Backspace] Tách 5 Xe!", 7.2)
+			"mecha_crawler":
+				hud.show_voice_line("%s · DEKABASE CRAWLER (DẠNG 2)" % h_tag, "Đã tiếp quản pháo đài di động DekaBase Crawler! [WASD+Shift] Lái 128km/h · [LMB] Song Pháo · [Q] Tên Lửa · [R] Đại Pháo Beam · [3] Biến Hình Robo 88.5M!", 6.4)
+			"mecha_robo":
+				hud.show_voice_line("%s · DEKABASE ROBO (88.5M)" % h_tag, "Đã tiếp quản Siêu Robot 88.5m DekaBase Robo! [LMB] Đấm / Pháo Tay · [RMB] Giữ Khiên Anubicium / Nhấp Húc Giáp · [Q/F/U/T] Vũ Khí · [R] VOLCANIC BUSTER · [V] 1P/3P · [C] 3 Góc Lái!", 6.4)
+			"hq_b1":
+				hud.show_voice_line("TẦNG HẦM B1 · KHO 5 XE (-11M)", "Chào mừng tới Hầm Ngầm B1! Tiến gần xe #01–#05 bấm [E] lái / cất cánh · [5] Phóng 5 Xe · [6/7/8/9/0] Đổi 5 Xe · [F9] Hub!", 5.6)
+			"hq_f1":
+				hud.show_voice_line("SẢNH AN NINH F1 · DEKABASE HQ", "Đang ở Sảnh Chính F1 DekaBase! Đi Thang Máy Kính bên phải lên B1 / F2–F5, hoặc ra Cổng Trước tới Quảng Trường Hub!", 5.2)
+			"hq_f5":
+				hud.show_voice_line("BUỒNG LÁI CHỈ HUY F5 (48M)", "Đang đứng trong Buồng Lái F5! Tới Ghế Chỉ Huy bấm [E] ngồi lái, hoặc tương tác Bệ #1 Đỏ · #2 Lam · #3 Lục!", 5.2)
+			"squad_5x", "patstriker_01", "patgyror_02":
+				pass
+			_:
+				if active_hero_role == "dekared":
+					hud.show_voice_line("S.P.D. #01 · DEKARED", "1! Hitotsu! DekaRed xuất kích! Xe #01 PatStriker đang đậu ngay trước sân — tiến lại gần bấm [E] (hoặc [6]) để lên ngồi Buồng Lái & chạy ngay! · [Q] D-Magnum · [F9] Hub!", 7.2)
+				else:
+					hud.show_voice_line("S.P.D. #100 · DEKAMASTER", "Chỉ huy DekaMaster xuất kích! [Q] D-Sword Vega · [LMB/RMB] 4 Chuỗi Kiếm & Phản Đạn · [X] Vega Impulse · [1/2/3] 3 Dạng DekaBase · [6–0] 5 Xe · [F9] Hub!", 6.8)
 
 
 func _handle_bridge_interaction(res: String) -> void:
@@ -2319,11 +4114,16 @@ func _handle_bridge_interaction(res: String) -> void:
 			mecha.toggle_auto_turret()
 		"BRIDGE_REPAIR":
 			mecha.hp = minf(mecha.max_hp, mecha.hp + 2200.0)
+			mecha.poise = mecha.max_poise
 			mecha.alert_active = false
 			if sfx: sfx.play_sfx("hq_cockpit_chime", -2.5, 0.0, 1.12)
-			hud.show_voice_line("BỆ #3 LỤC · SỬA GIÁP", "Đã sửa chữa +2.200 HP Giáp Anubicium (%d/%d HP)!" % [int(mecha.hp), int(mecha.max_hp)], 3.4)
+			hud.show_voice_line("BỆ #3 LỤC · SỬA GIÁP", "Đã sửa chữa +2.200 HP & hồi 100%% Ổn Định Giáp Anubicium (%d/%d HP)!" % [int(mecha.hp), int(mecha.max_hp)], 3.4)
 		"COOLDOWN_REPAIR":
 			hud.show_voice_line("BỆ #3 LỤC", "Hệ thống sửa chữa giáp đang hồi chiêu!", 2.0)
+		"FORM1_TACTICAL_SCAN":
+			mecha.volcanic_charge = minf(100.0, mecha.volcanic_charge + 30.0)
+			if sfx: sfx.play_sfx("hq_radar_ping", -2.0, 0.0)
+			hud.show_voice_line("TRẠM CHỈ HUY DEKAROOM (1A)", "Quét Radar Lục Giác Megalo City hoàn tất! Nạp +30%% Năng lượng D.B.D.S. (%d%%)!" % int(mecha.volcanic_charge), 3.4)
 		"TOGGLE_SHUTTER":
 			hud.show_voice_line("CỬA CUỐN BUỒNG LÁI F5", "Cửa cuốn bạc: %s" % ("ĐANG MỞ" if mecha.bridge.manual_shutter_open else "TỰ ĐỘNG"), 2.4)
 		"AIRDROP_GROUND":
@@ -2332,6 +4132,28 @@ func _handle_bridge_interaction(res: String) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if _cli_shot_path != "":
+		return
+	if hud != null and hud.is_settings_open():
+		if event is InputEventKey and event.pressed and not event.echo:
+			var sk_k := (event as InputEventKey).keycode
+			if sk_k == KEY_ESCAPE or (sk_k == KEY_F12 and Input.is_key_pressed(KEY_SHIFT)):
+				hud.set_settings_open(false)
+				if settings_mgr != null:
+					settings_mgr.save_to_disk()
+			elif sk_k == KEY_F4:
+				hud.set_controls_help_open(true, active_hero_role)
+		return
+	if hud != null and hud.is_controls_help_open():
+		if event is InputEventKey and event.pressed and not event.echo:
+			var hk := (event as InputEventKey).keycode
+			if hk == KEY_F4 or hk == KEY_ESCAPE:
+				hud.set_controls_help_open(false)
+		return
+	if hud != null and hud.is_qa_panel_open():
+		if event is InputEventKey and event.pressed and not event.echo:
+			var qk := (event as InputEventKey).keycode
+			if qk == KEY_F1 or qk == KEY_ESCAPE:
+				hud.set_qa_panel_open(false)
 		return
 	if _role_hub_active:
 		if event is InputEventMouseButton:
@@ -2346,6 +4168,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif rmb.pressed and rmb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 				_role_orbit_dist = clampf(_role_orbit_dist + 0.25, 2.25, 4.95)
 		elif event is InputEventMouseMotion and _role_dragging:
+			if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+				_role_dragging = false
+				return
 			var rmm := event as InputEventMouseMotion
 			_role_orbit_yaw -= rmm.relative.x * 0.0085
 			_role_orbit_pitch = clampf(_role_orbit_pitch + rmm.relative.y * 0.0045, -0.18, 0.36)
@@ -2373,6 +4198,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				_on_role_hub_action("toggle_light")
 			elif rk == KEY_F6:
 				_on_role_hub_action("toggle_bgm")
+			elif rk == KEY_F7:
+				_on_role_hub_action("toggle_monsters")
+			elif rk == KEY_F8:
+				_on_role_hub_action("toggle_boss")
+			elif rk == KEY_F11:
+				_on_role_hub_action("toggle_city")
+			elif rk == KEY_F4:
+				_on_role_hub_action("open_help")
 			elif (rk == KEY_ESCAPE or rk == KEY_F9) and not _role_hub_initial:
 				_close_role_select_hub(false)
 		return
@@ -2383,17 +4216,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				hud.set_tactical_map_open(false)
 			elif mk == KEY_N or mk == KEY_L:
 				_toggle_day_night()
-		return
-	if hud != null and hud.is_controls_help_open():
-		if event is InputEventKey and event.pressed and not event.echo:
-			var hk := (event as InputEventKey).keycode
-			if hk == KEY_F4 or hk == KEY_ESCAPE:
-				hud.set_controls_help_open(false)
+			elif mk == KEY_F11:
+				_on_qa_action("toggle_city_map")
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
-		if mecha != null and mecha.is_film_transform_active():
-			if mb.pressed and mecha.is_film_transform_orbit_mode():
+		if (mecha != null and mecha.is_film_transform_active()) or (dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning()):
+			if mecha != null and mecha.is_film_transform_active() and mb.pressed and mecha.is_film_transform_orbit_mode():
 				if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
 					mecha.handle_film_transform_zoom(-9.0)
 				elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
@@ -2401,33 +4230,91 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if mb.pressed:
 			if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
-				if in_5squad_drive and dekamachine_hangar != null: dekamachine_hangar.handle_mouse_zoom(-1.0)
+				if (in_5squad_drive or in_patgyror_flight) and dekamachine_hangar != null: dekamachine_hangar.handle_mouse_zoom(-1.0)
 				elif in_dekaranger_robo: dekaranger_robo.handle_mouse_zoom(-5.5)
 				elif in_mecha: mecha.handle_zoom(-0.6)
 				else: player.handle_zoom(-0.45)
 			elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-				if in_5squad_drive and dekamachine_hangar != null: dekamachine_hangar.handle_mouse_zoom(1.0)
+				if (in_5squad_drive or in_patgyror_flight) and dekamachine_hangar != null: dekamachine_hangar.handle_mouse_zoom(1.0)
 				elif in_dekaranger_robo: dekaranger_robo.handle_mouse_zoom(5.5)
 				elif in_mecha: mecha.handle_zoom(0.6)
 				else: player.handle_zoom(0.45)
 			elif mb.button_index == MOUSE_BUTTON_LEFT:
-				if not mouse_captured: _set_mouse_capture(true)
-				elif in_5squad_drive: pass
+				if not mouse_captured:
+					if in_5squad_drive and dekamachine_hangar != null and dekamachine_hangar.is_in_patstriker_cockpit_1p():
+						var hit_car_sw := dekamachine_hangar.patstriker_cockpit.try_click_cockpit_switch(mb.position)
+						if hit_car_sw != "":
+							match hit_car_sw:
+								"strobe":
+									# try_click_cockpit_switch already toggled cockpit_strobes_on — sync alert & SFX without double-toggling!
+									var cst := dekamachine_hangar.patstriker_cockpit.cockpit_strobes_on
+									dekamachine_hangar.alert_active = cst
+									world.set_alert_level(1.0 if cst else 0.0)
+									if sfx: sfx.play_sfx("spd_siren" if cst else "hq_console_beep", -4.0 if cst else -3.5, 0.0, 1.15 if cst else 0.92)
+									hud.show_voice_line("BUỒNG LÁI PATSTRIKER #01 [Z/B]", "Đèn Chớp & Còi Cảnh Sát Xe #01: %s!" % ("ĐÃ BẬT" if cst else "ĐÃ TẮT"), 2.6)
+								"siren":
+									var cst_s := dekamachine_hangar.toggle_patstriker_cockpit_strobe()
+									world.set_alert_level(1.0 if cst_s else 0.0)
+									hud.show_voice_line("BUỒNG LÁI PATSTRIKER #01 [Z/B]", "Đèn Chớp & Còi Cảnh Sát Xe #01: %s!" % ("ĐÃ BẬT" if cst_s else "ĐÃ TẮT"), 2.6)
+								"cannon", "kick", "flash", "ultimate":
+									dekamachine_hangar.trigger_patstriker_nose_blaster()
+								"cam":
+									dekamachine_hangar.toggle_patstriker_cockpit_subcam()
+							return
+					if in_dekaranger_robo and dekaranger_robo != null and dekaranger_robo.is_first_person and dekaranger_robo.cockpit != null:
+						var hit_sw := dekaranger_robo.cockpit.try_click_cockpit_switch(mb.position)
+						if hit_sw != "":
+							match hit_sw:
+								"strobe":
+									var st_on := dekaranger_robo.cockpit.cockpit_strobes_on
+									dekaranger_robo.alert_active = st_on
+									world.set_alert_level(1.0 if st_on else 0.0)
+									if sfx: sfx.play_sfx("spd_siren" if st_on else "hq_console_beep", -4.5 if st_on else -3.5, 0.0, 1.15 if st_on else 0.92)
+									hud.show_voice_line("ĐÈN ĐỎ BUỒNG LÁI 45M [B / Z]", "Công tắc Đèn Đỏ PatStriker: %s!" % ("ĐÃ BẬT" if st_on else "ĐÃ TẮT"), 2.8)
+								"cannon": dekaranger_robo.trigger_signal_cannon()
+								"kick": dekaranger_robo.trigger_spin_kick()
+								"flash": dekaranger_robo.trigger_patarmor_flash()
+								"ultimate": dekaranger_robo.trigger_justice_flash()
+								"siren":
+									var dr_s := dekaranger_robo.toggle_cockpit_red_light()
+									world.set_alert_level(1.0 if dr_s else 0.0)
+								"cam": dekaranger_robo.toggle_cockpit_subcam()
+							return
+					if mecha != null and mecha.bridge != null and ((in_mecha and mecha.is_first_person) or in_bridge_walk or mecha.bridge.is_player_inside_bridge(player.global_position)):
+						var sw_cam := mecha.get_active_camera() if in_mecha else player.get_active_camera()
+						if sw_cam != null and mecha.bridge.try_click_red_light_switch(mb.position, sw_cam):
+							var db_r := mecha.toggle_cockpit_red_light()
+							world.set_alert_level(1.0 if db_r else 0.0)
+							return
+					_set_mouse_capture(true)
+				elif mecha != null and mecha.is_film_transform_active():
+					return
+				elif in_patgyror_flight and dekamachine_hangar != null: dekamachine_hangar.trigger_patgyror_vulcan()
+				elif in_5squad_drive and dekamachine_hangar != null: dekamachine_hangar.trigger_patstriker_nose_blaster()
 				elif in_dekaranger_robo: dekaranger_robo.trigger_primary_attack()
 				elif in_mecha: mecha.trigger_primary_fire()
 				else: player.trigger_primary_attack()
 			elif mb.button_index == MOUSE_BUTTON_RIGHT:
-				if in_dekaranger_robo:
-					pass # Held Guard / Perfect Parry polled continuously in DekarangerRoboController
+				if in_patgyror_flight and dekamachine_hangar != null:
+					dekamachine_hangar.set_patgyror_shield_held(true)
+				elif in_dekaranger_robo or in_5squad_drive:
+					pass # Held Guard polled in DekarangerRoboController; prevent leaking on-foot sword guard while driving 5-Squad!
+				elif in_mecha and mecha != null:
+					# Dedicated Mecha RMB Combat Skill (Form 3 Robo: Hold Anubicium Shield / Tap Shield Bash; Crawler: Turbo Ram; HQ: Aegis/Repair) — NEVER switches camera! ([C] switches cockpit camera!)
+					mecha.set_rmb_held(true)
 				elif not in_mecha:
 					if player.weapon_drawn: player.set_guard_held(true)
 					else: player.trigger_secondary_flourish()
-				else: mecha.toggle_cockpit_subcam()
 			elif mb.button_index == MOUSE_BUTTON_MIDDLE:
-				if not in_mecha and not in_dekaranger_robo: player.toggle_lock_on()
+				if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight: player.toggle_lock_on()
 		else:
-			if mb.button_index == MOUSE_BUTTON_RIGHT and not in_mecha and not in_dekaranger_robo:
-				player.set_guard_held(false)
+			if mb.button_index == MOUSE_BUTTON_RIGHT:
+				if in_patgyror_flight and dekamachine_hangar != null:
+					dekamachine_hangar.set_patgyror_shield_held(false)
+				elif in_mecha and mecha != null:
+					mecha.set_rmb_held(false)
+				elif not in_mecha and not in_dekaranger_robo and not in_5squad_drive:
+					player.set_guard_held(false)
 
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
@@ -2436,14 +4323,28 @@ func _unhandled_input(event: InputEvent) -> void:
 				mecha.handle_film_transform_orbit(mm.relative)
 			return
 		if mouse_captured:
-			if in_5squad_drive and dekamachine_hangar != null: dekamachine_hangar.handle_mouse_look(mm.relative)
-			elif in_dekaranger_robo: dekaranger_robo.handle_mouse_look(mm.relative)
-			elif in_mecha: mecha.handle_mouse_motion(mm.relative)
-			else: player.handle_mouse_motion(mm.relative)
+			var look_rel := mm.relative * (settings_mgr.mouse_sensitivity if settings_mgr != null else 1.0)
+			if settings_mgr != null and settings_mgr.invert_y:
+				look_rel.y = -look_rel.y
+			if (in_5squad_drive or in_patgyror_flight) and dekamachine_hangar != null: dekamachine_hangar.handle_mouse_look(look_rel)
+			elif in_dekaranger_robo: dekaranger_robo.handle_mouse_look(look_rel)
+			elif in_mecha: mecha.handle_mouse_motion(look_rel)
+			else: player.handle_mouse_motion(look_rel)
 
 	elif event is InputEventKey and event.pressed and not event.echo:
 		var k := (event as InputEventKey).keycode
-		# Responsive Film Transformation Director Controls (`[Space]` Skip, `[C]` Cinema/1P/360°, `[V]` 0.5x/1x/2x, `[P]` Pause!)
+		# Responsive Film Transformation & 5-Vehicle Launch/Recall Cinema Controls (`[Space]` Skip, `[H]` Clean 2.35:1!)
+		if dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning():
+			if k == KEY_SPACE:
+				dekamachine_hangar.skip_active_cinema()
+				return
+			elif k == KEY_H:
+				var cln_h := hud.toggle_cinema_clean_hud()
+				if cln_h:
+					hud.clear_voice_line()
+				return
+			elif k != KEY_ESCAPE and k != KEY_TAB and k != KEY_F1:
+				return
 		if mecha != null and mecha.is_film_transform_active():
 			if k == KEY_SPACE:
 				mecha.skip_film_transform()
@@ -2490,87 +4391,170 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif k == KEY_S and mecha.is_film_transform_orbit_mode():
 				mecha.handle_film_transform_pan_y(-4.5)
 				return
+			elif k != KEY_ESCAPE and k != KEY_TAB and k != KEY_F1:
+				return
 		match k:
 			KEY_F5:
 				_start_full_cinema_showcase()
 				return
-			KEY_ESCAPE, KEY_TAB:
-				if k == KEY_ESCAPE and hud != null and hud.is_episode_clear_open():
+			KEY_ESCAPE:
+				if hud != null and hud.is_episode_clear_open():
 					hud.hide_episode_clear()
 					_on_qa_action("mode_sandbox")
+				elif hud != null and hud._panel_qa != null and hud._panel_qa.visible:
+					hud.toggle_qa_panel()
+				else:
+					_on_qa_action("toggle_settings")
+			KEY_TAB:
+				if hud != null and hud.is_episode_clear_open():
+					_set_mouse_capture(false)
 				else:
 					_set_mouse_capture(not mouse_captured)
+			KEY_QUOTELEFT:
+				if hud != null:
+					var ops_on := hud.toggle_ops_drawer_public()
+					if ops_on: _set_mouse_capture(false)
 			KEY_F1:
 				hud.toggle_qa_panel()
 				if hud._panel_qa.visible: _set_mouse_capture(false)
 			KEY_F4:
 				_on_qa_action("toggle_controls_help")
 			KEY_V:
-				if in_5squad_drive and dekamachine_hangar != null: dekamachine_hangar.toggle_camera_view()
-				elif in_dekaranger_robo: dekaranger_robo.toggle_camera_view()
-				elif in_mecha: mecha.set_first_person(not mecha.is_first_person)
+				if Input.is_key_pressed(KEY_SHIFT) and (in_mecha or in_dekaranger_robo or (in_5squad_drive and dekamachine_hangar != null and dekamachine_hangar.is_in_patstriker_cockpit_1p())):
+					_on_qa_action("cycle_bridge_shake")
+				elif (in_5squad_drive or in_patgyror_flight) and dekamachine_hangar != null:
+					dekamachine_hangar.toggle_camera_view()
+				elif in_dekaranger_robo:
+					dekaranger_robo.toggle_camera_view()
+				elif in_mecha:
+					mecha.set_first_person(not mecha.is_first_person)
 				else: player.set_first_person(not player.is_first_person)
 			KEY_C:
-				if in_5squad_drive or in_dekaranger_robo:
+				if in_dekaranger_robo and dekaranger_robo != null:
+					if Input.is_key_pressed(KEY_SHIFT):
+						_toggle_gattai_split()
+					elif not dekaranger_robo.is_first_person:
+						dekaranger_robo.set_first_person(true)
+					else:
+						dekaranger_robo.toggle_cockpit_subcam()
+				elif in_5squad_drive and dekamachine_hangar != null:
+					if dekamachine_hangar.is_in_patstriker_cockpit_1p() and not Input.is_key_pressed(KEY_SHIFT):
+						dekamachine_hangar.toggle_patstriker_cockpit_subcam()
+					else:
+						_toggle_gattai_split()
+				elif in_patgyror_flight:
 					_toggle_gattai_split()
 				elif in_mecha:
-					mecha.set_first_person(true); mecha.toggle_cockpit_subcam()
+					if Input.is_key_pressed(KEY_SHIFT) and not mecha.is_first_person:
+						_on_qa_action("toggle_telephoto_lens")
+					elif not mecha.is_first_person:
+						mecha.set_first_person(true)
+					else:
+						mecha.toggle_cockpit_subcam()
+				elif dekaranger_robo != null and dekaranger_robo.combined_active and (dekaranger_robo.is_player_at_boarding_ring(player.global_position) or player.global_position.distance_to(dekaranger_robo.global_position) < 55.0):
+					_toggle_gattai_split()
+				elif mecha != null and mecha.hq_interior != null and mecha.hq_interior.is_player_in_b1_vault(player.global_position):
+					_toggle_gattai_split()
 				elif dekamachine_hangar != null and (dekamachine_hangar.is_player_near_control_console(player.global_position) or dekamachine_hangar.is_player_near_deployed_vehicle(player.global_position)):
 					_toggle_gattai_split()
 				else:
 					player.trigger_tactical_dodge()
 			KEY_U:
-				if in_dekaranger_robo: pass
+				if in_dekaranger_robo and dekaranger_robo != null:
+					dekaranger_robo.trigger_stop_barrier_blast()
 				elif in_mecha:
 					if Input.is_key_pressed(KEY_SHIFT): mecha.trigger_robo_battle_ready_intro()
 					else: mecha.trigger_robo_shoulder_cannon()
-				else: player.trigger_iaido_blink_slash()
+				elif not in_5squad_drive and not in_patgyror_flight:
+					player.trigger_iaido_blink_slash()
 			KEY_R:
-				if in_dekaranger_robo: dekaranger_robo.trigger_justice_flash()
+				if in_patgyror_flight and dekamachine_hangar != null: dekamachine_hangar.trigger_patgyror_gyro_storm()
+				elif in_5squad_drive and dekamachine_hangar != null: dekamachine_hangar.trigger_ground_ultimate_r()
+				elif in_dekaranger_robo:
+					if Input.is_key_pressed(KEY_SHIFT): _trigger_dual_mecha_sync()
+					else: dekaranger_robo.trigger_justice_flash()
 				elif in_mecha:
-					if Input.is_key_pressed(KEY_SHIFT): mecha.trigger_robo_full_burst_allout()
+					if Input.is_key_pressed(KEY_SHIFT):
+						if dekaranger_robo != null and dekaranger_robo.combined_active:
+							_trigger_dual_mecha_sync()
+						else:
+							mecha.trigger_robo_full_burst_allout()
 					else: mecha.trigger_form_ultimate_r()
-				elif not in_5squad_drive:
+				else:
 					player.trigger_rising_vega_fang() # Pass 9: auto-draws sword cleanly; [F10] respawns dummies!
 			KEY_B:
 				if in_5squad_drive and dekamachine_hangar != null:
+					if dekamachine_hangar.is_in_patstriker_cockpit_1p():
+						dekamachine_hangar.patstriker_cockpit.press_skill_button(4)
+					var car_b := dekamachine_hangar.toggle_patstriker_cockpit_strobe()
+					world.set_alert_level(1.0 if car_b else 0.0)
+					hud.show_voice_line("PATSTRIKER #01 · ĐÈN CHỚP & CÒI [Z/B]", "Đèn cảnh sát & còi S.P.D. Xe #01: %s!" % ("ĐÃ BẬT" if car_b else "ĐÃ TẮT"), 2.6)
+				elif in_patgyror_flight and dekamachine_hangar != null:
 					dekamachine_hangar.alert_active = not dekamachine_hangar.alert_active
 					world.set_alert_level(1.0 if dekamachine_hangar.alert_active else 0.0)
-					if sfx and dekamachine_hangar.alert_active: sfx.play_sfx("spd_siren", -2.0, 0.0)
-				elif in_dekaranger_robo:
-					dekaranger_robo.alert_active = not dekaranger_robo.alert_active
-					world.set_alert_level(1.0 if dekaranger_robo.alert_active else 0.0)
-					if sfx and dekaranger_robo.alert_active: sfx.play_sfx("spd_siren", -2.0, 0.0)
-				elif in_mecha: mecha.toggle_alert(); world.set_alert_level(1.0 if mecha.alert_active else 0.0)
+					if sfx: sfx.play_sfx("spd_siren" if dekamachine_hangar.alert_active else "hq_console_beep", -2.5, 0.0)
+				elif in_dekaranger_robo and dekaranger_robo != null:
+					if dekaranger_robo.is_first_person and dekaranger_robo.cockpit != null:
+						dekaranger_robo.cockpit.press_skill_button(4)
+					var dr_b := dekaranger_robo.toggle_cockpit_red_light()
+					world.set_alert_level(1.0 if dr_b else 0.0)
+				elif in_mecha or in_bridge_walk or (mecha != null and mecha.bridge != null and mecha.bridge.is_player_inside_bridge(player.global_position)):
+					var db_b := mecha.toggle_cockpit_red_light()
+					world.set_alert_level(1.0 if db_b else 0.0)
 				else: player.trigger_spinning_back_slash()
 			KEY_L:
-				_toggle_day_night()
+				if Input.is_key_pressed(KEY_SHIFT):
+					_on_qa_action("cycle_weather")
+				else:
+					_toggle_day_night()
+			KEY_I:
+				police_lights_overdrive = not police_lights_overdrive
+				if sfx:
+					sfx.play_sfx("spd_siren" if police_lights_overdrive else "hq_console_beep", -2.5, 0.0)
+				if world != null:
+					world.set_alert_level(1.0 if police_lights_overdrive else (1.0 if (mecha != null and mecha.alert_active) else 0.0))
+				if hud != null:
+					hud.show_voice_line("ĐÈN CẢNH SÁT S.P.D. [I]", "Chế Độ Đèn Còi Cảnh Sát Toàn Đội Hình (DekaMaster · DekaBase · 5 Xe Deka · Dekaranger Robo): %s!" % ("TRUY ĐUỔI CỰC ĐẠI (OVERDRIVE)!" if police_lights_overdrive else "TUẦN TRA TIÊU CHUẨN"), 3.6)
 			KEY_N:
 				if Input.is_key_pressed(KEY_SHIFT):
 					var auto_on := world.toggle_auto_24h()
 					hud.show_voice_line("CHU KỲ 24H MEGALO CITY", "Chu kỳ Mặt Trời Ngày-Hoàng Hôn-Đêm Tự Động: %s!" % ("ĐANG CHẠY" if auto_on else "ĐÃ TẮT"), 3.4)
-				elif (not in_mecha) and (not in_dekaranger_robo) and (not in_5squad_drive):
+				elif (not in_mecha) and (not in_dekaranger_robo) and (not in_5squad_drive) and (not in_patgyror_flight):
 					player.trigger_cross_x_execution() # Pass 9: auto-draws sword cleanly; [L] toggles Day/Night!
 				else:
 					_toggle_day_night()
 			KEY_SPACE:
-				if not in_mecha and not in_dekaranger_robo and not in_5squad_drive: player.trigger_jump()
+				if in_patgyror_flight:
+					pass # Held VTOL Climb polled continuously in DekaMachineHangarSystem._step_patgyror_flight
+				elif in_mecha and mecha != null:
+					mecha.trigger_mecha_space_action()
+				elif in_dekaranger_robo and dekaranger_robo != null:
+					dekaranger_robo.trigger_booster_jump()
+				elif not in_5squad_drive:
+					player.trigger_jump()
 			KEY_P:
-				if in_5squad_drive: _exit_5squad_drive()
+				if in_patgyror_flight: _exit_patgyror_flight()
+				elif in_5squad_drive: _exit_5squad_drive()
 				elif in_dekaranger_robo: _exit_dekaranger_robo()
 				elif in_mecha: _stand_up_from_chair()
 				else: _sit_down_in_chair(false)
 			KEY_Q:
-				if in_5squad_drive: pass
+				if in_patgyror_flight and dekamachine_hangar != null: dekamachine_hangar.trigger_patgyror_missiles()
+				elif in_5squad_drive and dekamachine_hangar != null: dekamachine_hangar.trigger_active_vehicle_special_q()
 				elif in_dekaranger_robo: dekaranger_robo.trigger_signal_cannon()
 				elif in_mecha:
 					if Input.is_key_pressed(KEY_SHIFT): mecha.trigger_robo_catch_rope()
 					else: mecha.trigger_form_special_q()
 				else: player.trigger_toggle_sword()
 			KEY_O:
-				if in_mecha: mecha.trigger_robo_low_sweep_kick()
-				else: _toggle_5bay_hangar()
+				if in_mecha and mecha.form == DekaBaseMechaController.Form.ROBO:
+					mecha.trigger_robo_low_sweep_kick()
+				elif not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight:
+					_toggle_5bay_hangar()
 			KEY_E:
+				if in_patgyror_flight:
+					_exit_patgyror_flight()
+					return
 				if in_5squad_drive:
 					_exit_5squad_drive()
 					return
@@ -2584,12 +4568,17 @@ func _unhandled_input(event: InputEvent) -> void:
 				if dekaranger_robo != null and dekaranger_robo.is_player_at_boarding_ring(player.global_position):
 					_enter_dekaranger_robo()
 					return
+				if dekamachine_hangar != null and dekamachine_hangar.is_player_near_patstriker_01(player.global_position):
+					_enter_patstriker_01_drive(true)
+					return
 				if dekamachine_hangar != null and dekamachine_hangar.is_player_near_control_console(player.global_position):
 					_toggle_5bay_hangar()
 					return
-				if dekamachine_hangar != null and dekamachine_hangar.is_player_near_deployed_vehicle(player.global_position):
-					_enter_dekaranger_robo()
-					return
+				if dekamachine_hangar != null:
+					var near_vi := dekamachine_hangar.get_nearest_deployed_vehicle_idx(player.global_position)
+					if near_vi >= 0:
+						_enter_vehicle_by_index(near_vi, near_vi == 0)
+						return
 				# 1. Bridge stations (Captain Chair, #1 Red, #2 Blue, #3 Green, Rolling Door / Air-Drop!)
 				if mecha.bridge != null and mecha.bridge.is_player_inside_bridge(player.global_position):
 					var bres := mecha.bridge.try_interact(player.global_position)
@@ -2606,10 +4595,14 @@ func _unhandled_input(event: InputEvent) -> void:
 						_transitioning = false
 					)
 					return
-				# 3. 5-Floor HQ Interior (Elevator, F2 Reactor Boost, F3 DekaRoom Raid!)
+				# 3. 6-Floor HQ Interior (B1 5-Vehicle Bays, Elevator, F2 Reactor Boost, F3 DekaRoom Raid!)
 				if mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null and mecha.hq_interior.is_player_inside_hq(player.global_position):
+					if mecha.hq_interior.is_player_in_b1_vault(player.global_position) and not mecha.hq_interior.is_player_in_elevator(player.global_position) and _handle_b1_bay_interact():
+						return
 					var int_res := mecha.hq_interior.try_interact(player.global_position)
-					if int_res == "F2_REACTOR_BOOST":
+					if int_res == "B1_HANGAR_LAUNCH":
+						_toggle_5bay_hangar()
+					elif int_res == "F2_REACTOR_BOOST":
 						mecha.volcanic_charge = 100.0; mecha._q_cd = 0.0
 						if sfx: sfx.play_sfx("hq_cockpit_chime", -2.0, 0.0)
 						hud.show_voice_line("LÒ PHẢN ỨNG F2", "Đã nạp đầy 100% Năng lượng Tuyệt Chiêu & hồi ngay Khiên Aegis!", 4.0)
@@ -2619,6 +4612,12 @@ func _unhandled_input(event: InputEvent) -> void:
 						set_giant_boss_enabled(want_raid, want_raid, false)
 						if sfx: sfx.play_sfx("spd_siren" if want_raid else "hq_console_beep", -2.5, 0.0)
 						hud.show_voice_line("PHÒNG HỌP DEKAROOM F3", "ĐỢT ĐÁNH CHẶN ALIENIZER & BOSS 75M: %s! ([F7] Quái · [F8] Robot Khổng Lồ)" % ("ĐÃ PHÁT ĐỘNG!" if want_raid else "ĐÃ TẮT HÒA BÌNH"), 4.6)
+					elif int_res == "BOARD_COCKPIT":
+						_sit_down_in_chair(false)
+					elif int_res == "TOGGLE_BRIDGE_SHUTTER":
+						if mecha.bridge != null:
+							mecha.bridge.manual_shutter_open = not mecha.bridge.manual_shutter_open
+							hud.show_voice_line("CỬA CUỐN BUỒNG LÁI F5", "Cửa cuốn bạc: %s" % ("ĐANG MỞ" if mecha.bridge.manual_shutter_open else "TỰ ĐỘNG"), 2.4)
 					elif int_res != "":
 						hud.show_voice_line("CĂN CỨ DEKABASE HQ", int_res, 3.2)
 					else:
@@ -2635,11 +4634,23 @@ func _unhandled_input(event: InputEvent) -> void:
 				else:
 					hud.show_voice_line("S.P.D. HUB", "Đi vào Cửa Nhỏ HQ, đứng lên Cổng Khởi Hành [E], hoặc bấm [P] để vào nhanh Buồng Lái!", 3.0)
 			KEY_H:
-				if in_5squad_drive or in_dekaranger_robo:
+				if Input.is_key_pressed(KEY_SHIFT) and not (in_mecha and mecha != null and mecha.form == DekaBaseMechaController.Form.ROBO):
+					_shutdown_5squad_and_45m()
+				elif in_5squad_drive and dekamachine_hangar != null and dekamachine_hangar.state == DekaMachineHangarSystem.State.PATSTRIKER_01_SOLO:
+					var lp_h := dekamachine_hangar.get_lead_vehicle_pos()
+					_apply_mode(false, false, true)
+					player.global_position = SpdHubWorld.PLAYER_SPAWN_POS if lp_h.distance_to(SpdHubWorld.MECHA_PARK_POS) < 85.0 else Vector3(lp_h.x - 6.0, 0.05, lp_h.z)
+					dekamachine_hangar.request_recall_to_hangar()
+				elif in_5squad_drive or in_patgyror_flight:
+					_toggle_5bay_hangar()
+				elif in_dekaranger_robo:
 					_toggle_5bay_hangar()
 				elif in_mecha:
-					if Input.is_key_pressed(KEY_SHIFT): mecha.trigger_robo_shield_bash()
-					else: mecha.trigger_robo_double_hammer()
+					if mecha.form == DekaBaseMechaController.Form.ROBO:
+						if Input.is_key_pressed(KEY_SHIFT): mecha.trigger_robo_shield_bash()
+						else: mecha.trigger_robo_double_hammer()
+				elif dekamachine_hangar != null and dekamachine_hangar.state != DekaMachineHangarSystem.State.DOCKED_IN_HANGAR and (mecha == null or (mecha.form == DekaBaseMechaController.Form.HQ and mecha.global_position.distance_to(SpdHubWorld.MECHA_PARK_POS) < 28.0)):
+					_toggle_5bay_hangar()
 				else: _recall_mecha_to_hq_hub()
 			KEY_Y:
 				if in_dekaranger_robo: dekaranger_robo.trigger_rollcall()
@@ -2647,44 +4658,84 @@ func _unhandled_input(event: InputEvent) -> void:
 					if Input.is_key_pressed(KEY_SHIFT): mecha.trigger_robo_emergency_rollcall()
 					else: mecha.trigger_robo_hero_salute()
 			KEY_F:
-				if in_dekaranger_robo: dekaranger_robo.trigger_spin_kick()
+				if in_patgyror_flight and dekamachine_hangar != null: dekamachine_hangar.trigger_patgyror_wapper()
+				elif in_5squad_drive and dekamachine_hangar != null: dekamachine_hangar.trigger_ground_skill_f()
+				elif in_dekaranger_robo: dekaranger_robo.trigger_spin_kick()
 				elif in_mecha:
 					if Input.is_key_pressed(KEY_SHIFT): mecha.trigger_robo_heavy_stomp_quake()
 					else: mecha.trigger_robo_knee_laser()
 				else: player.trigger_whirlwind()
 			KEY_J:
 				if in_dekaranger_robo:
-					if Input.is_key_pressed(KEY_ALT):
+					if Input.is_key_pressed(KEY_CTRL) and Input.is_key_pressed(KEY_ALT):
 						dekaranger_robo.trigger_hit_stagger(dekaranger_robo.global_position - dekaranger_robo.global_transform.basis.z * 60.0)
+					elif _judge_active:
+						return
 					elif world != null and world.giant_boss != null and world.giant_boss.entity_enabled and not world.giant_boss.is_ko:
 						if sfx: sfx.play_voice("vo_judgement", 0.5, true)
 						_on_judgement_started(world.giant_boss)
 						hud.show_voice_line("DEKARANGER ROBO (45M)", "JUDGEMENT TIME!! Kết nối Tòa Án Vũ Trụ xét xử Đại Thần Long 82m!", 3.8)
+					else:
+						hud.show_voice_line("DEKARANGER ROBO (45M)", "Chưa có Boss Khổng Lồ đang hoạt động — bấm [F8] để triệu hồi Boss 82m!", 3.0)
 				elif in_mecha:
-					if Input.is_key_pressed(KEY_ALT):
+					if Input.is_key_pressed(KEY_CTRL) and Input.is_key_pressed(KEY_ALT):
 						mecha.trigger_robo_hit_stagger(mecha.global_position - mecha.global_transform.basis.z * 85.0, Input.is_key_pressed(KEY_SHIFT))
+					elif _judge_active:
+						return
 					elif world != null and world.giant_boss != null and world.giant_boss.entity_enabled and not world.giant_boss.is_ko:
 						if sfx: sfx.play_voice("vo_judgement", 0.5, true)
 						_on_judgement_started(world.giant_boss)
 						hud.show_voice_line("CẦU CHỈ HUY S.P.D.", "JUDGEMENT TIME!! Xét xử Đại Thần Long Daijinryuu 82m! (X = 2× DMG + 100% VOLCANIC!)", 4.2)
 					else:
 						hud.show_voice_line("CẦU CHỈ HUY S.P.D.", "Chưa có Boss Khổng Lồ đang hoạt động — bấm [F8] để triệu hồi Boss 82m!", 3.0)
+				elif in_5squad_drive or in_patgyror_flight:
+					if not _judge_active and world != null and world.giant_boss != null and world.giant_boss.entity_enabled and not world.giant_boss.is_ko:
+						if sfx: sfx.play_voice("vo_judgement", 0.5, true)
+						_on_judgement_started(world.giant_boss)
+						hud.show_voice_line("ĐỘI XE DEKAMACHINE", "JUDGEMENT TIME!! Kết nối Tòa Án Vũ Trụ xét xử Đại Thần Long 82m!", 3.8)
 				else: player.trigger_judgement_time()
 			KEY_X:
-				if in_dekaranger_robo: dekaranger_robo.trigger_justice_flash()
+				if in_patgyror_flight and dekamachine_hangar != null:
+					if Input.is_key_pressed(KEY_SHIFT):
+						dekamachine_hangar.toggle_formation_detached()
+					else:
+						dekamachine_hangar.trigger_patgyror_barrel_roll()
+				elif in_5squad_drive and dekamachine_hangar != null: dekamachine_hangar.toggle_formation_detached()
+				elif in_dekaranger_robo: dekaranger_robo.trigger_justice_flash()
 				elif in_mecha: mecha.trigger_robo_lookup_lean()
 				else: player.trigger_vega_impulse()
 			KEY_K:
-				if in_dekaranger_robo: dekaranger_robo.trigger_knockdown(dekaranger_robo.global_position - dekaranger_robo.global_transform.basis.z * 60.0)
-				elif in_mecha: mecha.trigger_robo_knockdown(mecha.global_position - mecha.global_transform.basis.z * 85.0, Input.is_key_pressed(KEY_SHIFT))
-				else: player.trigger_emergency_henshin()
-			KEY_ALT, KEY_CTRL:
-				if not in_mecha and not in_dekaranger_robo: player.trigger_phantom_dash()
-			KEY_Z:
-				if in_dekaranger_robo: pass
+				if in_dekaranger_robo:
+					if Input.is_key_pressed(KEY_CTRL) and Input.is_key_pressed(KEY_ALT):
+						dekaranger_robo.trigger_knockdown(dekaranger_robo.global_position - dekaranger_robo.global_transform.basis.z * 60.0)
 				elif in_mecha:
-					if Input.is_key_pressed(KEY_SHIFT): mecha.trigger_robo_knee_drop_brace()
-					else: mecha.trigger_robo_crouch_toggle()
+					if Input.is_key_pressed(KEY_CTRL) and Input.is_key_pressed(KEY_ALT):
+						mecha.trigger_robo_knockdown(mecha.global_position - mecha.global_transform.basis.z * 85.0, Input.is_key_pressed(KEY_SHIFT))
+				elif not in_5squad_drive and not in_patgyror_flight: player.trigger_emergency_henshin()
+			KEY_ALT:
+				pass # Dedicated Hold-[Alt] 360° Free-Look Camera across on-foot, HQ/B1, DekaBase, Dekaranger 45M, 5-Squad & PatGyror!
+			KEY_CTRL:
+				if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight: player.trigger_phantom_dash()
+			KEY_Z:
+				if in_5squad_drive and dekamachine_hangar != null:
+					var car_z := dekamachine_hangar.toggle_patstriker_cockpit_strobe()
+					world.set_alert_level(1.0 if car_z else 0.0)
+					hud.show_voice_line("BUỒNG LÁI PATSTRIKER #01 [Z/B]", "Đèn Chớp Cảnh Sát Xe #01: %s!" % ("ĐÃ BẬT" if car_z else "ĐÃ TẮT"), 2.6)
+				elif in_patgyror_flight and dekamachine_hangar != null:
+					dekamachine_hangar.alert_active = not dekamachine_hangar.alert_active
+					world.set_alert_level(1.0 if dekamachine_hangar.alert_active else 0.0)
+					if sfx: sfx.play_sfx("spd_siren" if dekamachine_hangar.alert_active else "hq_console_beep", -2.5, 0.0)
+					hud.show_voice_line("PAT GYROR #02 · ĐÈN CHỚP & CÒI [Z/B]", "Đèn cảnh sát & còi S.P.D. Máy Bay #02: %s!" % ("ĐÃ BẬT" if dekamachine_hangar.alert_active else "ĐÃ TẮT"), 2.6)
+				elif in_mecha and Input.is_key_pressed(KEY_SHIFT):
+					mecha.trigger_robo_knee_drop_brace()
+				elif in_dekaranger_robo and dekaranger_robo != null:
+					var dr_z := dekaranger_robo.toggle_cockpit_red_light()
+					world.set_alert_level(1.0 if dr_z else 0.0)
+				elif (in_mecha and mecha.is_first_person) or in_bridge_walk or (mecha != null and mecha.bridge != null and mecha.bridge.is_player_inside_bridge(player.global_position)):
+					var db_z := mecha.toggle_cockpit_red_light()
+					world.set_alert_level(1.0 if db_z else 0.0)
+				elif in_mecha:
+					mecha.trigger_robo_crouch_toggle()
 				else: player.toggle_lock_on()
 			KEY_F2:
 				_on_qa_action("mode_episode")
@@ -2703,68 +4754,138 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F10:
 				world.respawn_all_targets()
 				hud.show_voice_line("S.P.D. HUB", "Đã đặt lại toàn bộ các mục tiêu tập luyện! [F10]", 2.8)
+			KEY_F11:
+				_on_qa_action("toggle_city_map")
+			KEY_F12:
+				if Input.is_key_pressed(KEY_SHIFT):
+					_on_qa_action("toggle_settings")
+				elif hud != null:
+					var mp_on := hud.toggle_move_pad()
+					if sfx: sfx.play_sfx("hq_console_beep", -4.0, 0.0, 1.12 if mp_on else 0.90)
+					hud.show_voice_line("CỤM NÚT DI CHUYỂN [F12]", "Cụm Nút Di Chuyển Bấm Chuột (W/A/S/D · Shift · Space · Ctrl · Q · E): %s!" % ("ĐÃ HIỆN" if mp_on else "ĐÃ ẨN"), 2.6)
+			KEY_BACKSPACE:
+				_toggle_gattai_split()
 			KEY_T:
-				if in_dekaranger_robo: dekaranger_robo.trigger_patarmor_flash()
+				if in_patgyror_flight and dekamachine_hangar != null: dekamachine_hangar.trigger_patgyror_searchlight_mark()
+				elif in_5squad_drive and dekamachine_hangar != null: dekamachine_hangar.trigger_ground_skill_t()
+				elif in_dekaranger_robo: dekaranger_robo.trigger_patarmor_flash()
 				elif in_mecha:
 					if Input.is_key_pressed(KEY_SHIFT): mecha.trigger_robo_head_butt_ram()
 					else: mecha.trigger_robo_eye_laser()
 				else: player.trigger_talk_command()
 			KEY_G:
-				if in_dekaranger_robo: dekaranger_robo.trigger_rollcall()
+				if in_dekaranger_robo and dekaranger_robo != null: dekaranger_robo.trigger_gyro_wapper()
 				elif in_mecha:
 					if Input.is_key_pressed(KEY_SHIFT): mecha.trigger_robo_power_roar()
 					else: mecha.trigger_robo_look_sweep()
-				else: player.trigger_rollcall()
+				elif not in_5squad_drive and not in_patgyror_flight:
+					player.trigger_rollcall()
+			KEY_0:
+				if Input.is_key_pressed(KEY_SHIFT):
+					_on_qa_action("teleport_b1")
+				elif in_5squad_drive or in_patgyror_flight:
+					_enter_vehicle_by_index(4, false)
+				elif not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight and mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null:
+					if mecha.hq_interior.is_player_in_elevator(player.global_position) or mecha.hq_interior.is_player_at_open_elevator_door(player.global_position):
+						if not mecha.hq_interior.b1_connected:
+							mecha.hq_interior.command_elevator_to(0)
+							hud.show_voice_line("THANG MÁY KÍNH", "Hầm B1 chỉ kết nối tại Bãi Đáp S.P.D.! Bấm [Shift+0] dịch chuyển nhanh xuống Hầm 5 Xe hoặc [H] đưa HQ về bãi đáp.", 4.2)
+						else:
+							mecha.hq_interior.command_elevator_to(HqWalkableInterior.FLOOR_IDX_B1)
+							hud.show_voice_line("THANG MÁY KÍNH", "Đang hạ xuống Tầng Hầm B1 · Kho Vòm 5 Xe DekaMachine (-11m)!", 3.0)
+					elif mecha.hq_interior.is_player_inside_hq(player.global_position):
+						var nf0: int = int(mecha.hq_interior.get_floor_hud_info(player.global_position).get("floor_idx", 0))
+						if not mecha.hq_interior.elev_moving and mecha.hq_interior.current_floor_idx == nf0:
+							hud.show_voice_line("KHO HẦM B1 (-11m)", "Thang máy đang mở tại %s! Bước vào thang bấm [E / 0], đi Cầu Thang Bộ rẽ phải, hoặc bấm [Shift+0] xuống thẳng Hầm B1!" % HqWalkableInterior.FLOOR_CODES[nf0], 4.2)
+						else:
+							mecha.hq_interior.command_elevator_to(nf0)
+							hud.show_voice_line("KHO HẦM B1 (-11m)", "Đã gọi Thang Máy về tầng này! Bước vào bấm [E / 0], đi Cầu Thang Bộ rẽ phải, hoặc bấm [Shift+0] để xuống thẳng Hầm B1!", 4.2)
+					else:
+						_enter_vehicle_by_index(4, false)
+				else:
+					_enter_vehicle_by_index(4, false)
 			KEY_1:
-				if not in_mecha and not in_dekaranger_robo and mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null and mecha.hq_interior.is_player_in_elevator(player.global_position):
+				if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight and mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null and mecha.hq_interior.is_player_in_elevator(player.global_position):
 					mecha.hq_interior.command_elevator_to(0); hud.show_voice_line("THANG MÁY KÍNH", "Đang di chuyển đến F1 · Sảnh An Ninh (0m)", 2.5)
 				else:
 					_request_form_switch(DekaBaseMechaController.Form.HQ)
 			KEY_2:
-				if not in_mecha and not in_dekaranger_robo and mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null and mecha.hq_interior.is_player_in_elevator(player.global_position):
+				if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight and mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null and mecha.hq_interior.is_player_in_elevator(player.global_position):
 					mecha.hq_interior.command_elevator_to(1); hud.show_voice_line("THANG MÁY KÍNH", "Đang di chuyển đến F2 · Kho Kỹ Thuật (12m)", 2.5)
 				else:
 					_request_form_switch(DekaBaseMechaController.Form.CRAWLER)
 			KEY_3:
-				if not in_mecha and not in_dekaranger_robo and mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null and mecha.hq_interior.is_player_in_elevator(player.global_position):
+				if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight and mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null and mecha.hq_interior.is_player_in_elevator(player.global_position):
 					mecha.hq_interior.command_elevator_to(2); hud.show_voice_line("THANG MÁY KÍNH", "Đang di chuyển đến F3 · Phòng Họp DekaRoom (28m)", 2.5)
 				else:
 					_request_form_switch(DekaBaseMechaController.Form.ROBO)
 			KEY_4:
-				if not in_mecha and not in_dekaranger_robo and mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null and mecha.hq_interior.is_player_in_elevator(player.global_position):
+				if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight and mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null and mecha.hq_interior.is_player_in_elevator(player.global_position):
 					mecha.hq_interior.command_elevator_to(3); hud.show_voice_line("THANG MÁY KÍNH", "Đang di chuyển đến F4 · Sảnh Kính Xanh Atrium (40m)", 2.5)
 				elif Input.is_key_pressed(KEY_SHIFT):
 					_toggle_dekaranger_wingman()
 				else:
 					_enter_dekaranger_robo()
 			KEY_5:
-				if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null and mecha.hq_interior.is_player_in_elevator(player.global_position):
+				if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight and mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null and mecha.hq_interior.is_player_in_elevator(player.global_position):
 					mecha.hq_interior.command_elevator_to(4); hud.show_voice_line("THANG MÁY KÍNH", "Đang di chuyển lên F5 · Buồng Lái Chỉ Huy (48m)!", 3.0)
+				elif Input.is_key_pressed(KEY_SHIFT):
+					_toggle_5squad_autodrive()
 				else:
 					_toggle_5bay_hangar()
+			KEY_6:
+				if in_5squad_drive and dekamachine_hangar != null and Input.is_key_pressed(KEY_SHIFT):
+					dekamachine_hangar.cycle_ground_vehicle()
+				else:
+					_enter_vehicle_by_index(0, true)
+			KEY_7:
+				if Input.is_key_pressed(KEY_SHIFT):
+					_toggle_unmanned_ai_master()
+				else:
+					_enter_patgyror_flight()
+			KEY_8:
+				_enter_vehicle_by_index(2, false)
+			KEY_9:
+				_enter_vehicle_by_index(3, false)
 			KEY_M:
 				_toggle_tactical_map()
+			KEY_BRACKETLEFT:
+				if mecha != null and mecha.bridge != null and (in_mecha or in_bridge_walk or mecha.bridge.is_player_inside_bridge(player.global_position)):
+					var lbl_st: String = str(mecha.bridge.toggle_team_stations_mode())
+					hud.show_voice_line("CHẾ ĐỘ SÀN BUỒNG LÁI [ [ ]", "Đã chuyển bố trí Buồng Lái: %s!" % lbl_st, 3.8)
+			KEY_BRACKETRIGHT:
+				if in_dekaranger_robo or in_5squad_drive or in_mecha or in_bridge_walk or (mecha != null and mecha.bridge != null and mecha.bridge.is_player_inside_bridge(player.global_position)):
+					_on_qa_action("toggle_volcanic_dark")
+			KEY_BACKSLASH:
+				if mecha != null and mecha.bridge != null and (in_mecha or in_bridge_walk or mecha.bridge.is_player_inside_bridge(player.global_position)):
+					var lbl_fm: String = str(mecha.bridge.cycle_cockpit_form_override())
+					hud.show_voice_line("2 DẠNG BUỒNG LÁI [ \\ ]", lbl_fm, 3.8)
 
 
 func _physics_process(delta: float) -> void:
 	if _role_hub_active:
 		return
 	if not in_mecha and mecha != null:
-		if mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null and mecha.hq_interior.visible:
+		if in_bridge_walk and player != null and mecha.bridge != null and (mecha._is_transforming or mecha.is_film_transform_active()):
+			player.global_position = mecha.bridge.get_chair_stand_world_pos()
+			player.velocity = Vector3.ZERO
+		if mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null and mecha.hq_interior.enabled_walkable:
+			if not mecha.hq_interior.visible and (not in_bridge_walk or (mecha.bridge != null and (mecha.bridge.cockpit_door_open > 0.005 or not mecha.bridge.is_player_inside_bridge(player.global_position)))):
+				var hq_lp_p := mecha.hq_interior.to_local(player.global_position)
+				if hq_lp_p.length_squared() < 7744.0 or mecha.hq_interior.is_player_inside_hq(player.global_position):
+					mecha.hq_interior.visible = true
 			mecha.hq_interior.step_with_player(delta, player)
 		if mecha.bridge != null and mecha.bridge.visible:
 			mecha.bridge.step_bridge(delta, player.global_position, true, mecha.alert_active)
+			if in_bridge_walk and player != null:
+				var br_mag := mecha.bridge.get_bridge_rumble_magnitude()
+				if br_mag > 0.04:
+					player.shake_strength = maxf(player.shake_strength, br_mag * 0.42)
 
 
 func _process(delta: float) -> void:
 	if _role_hub_active:
 		_update_role_hub_camera(delta)
-		if world != null:
-			world.set_cinema_backdrop_clean(true)
-			for d in world.dummies_foot:
-				if is_instance_valid(d): d.set_hp_label_visible(false)
-			if is_instance_valid(world.giant_boss):
-				world.giant_boss.set_hp_label_visible(false)
 		if _cli_shot_path != "":
 			_frame_count += 1
 			if _frame_count >= _cli_frames:
@@ -2775,8 +4896,18 @@ func _process(delta: float) -> void:
 		return
 
 	if mecha != null and mecha.is_film_transform_active():
+		if mouse_captured:
+			_set_mouse_capture(false)
 		var lbs := mecha.get_film_transform_labels()
 		hud.set_cinema_mode(true, lbs[0], lbs[1], mecha.is_film_transform_paused(), mecha.get_film_transform_progress(), mecha.get_film_transform_slate())
+	elif dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning() and _cli_shot_path == "":
+		if mouse_captured:
+			_set_mouse_capture(false)
+		var hci := dekamachine_hangar.get_cinema_hud_info()
+		if bool(hci.get("active", false)):
+			hud.set_hangar_cinema_mode(true, str(hci["title"]), str(hci["sub"]), float(hci["prog"]), str(hci["slate"]), hci["accent"] as Color)
+		else:
+			hud.set_cinema_mode(false)
 	elif hud != null and not _cli_preset.begins_with("v5_cinema_") and not _cli_preset.begins_with("v6_p6_") and not _cli_preset.begins_with("v7_p1") and not _cli_preset.begins_with("v7_p2") and not _cli_preset.begins_with("v7_p3") and not _cli_preset.begins_with("v7_p4") and _cli_preset != "qa_cinema_f5_toei_pro":
 		hud.set_cinema_mode(false)
 		hud.set_transform_director_bar(false)
@@ -2805,12 +4936,26 @@ func _process(delta: float) -> void:
 					if is_instance_valid(_judge_target) and _judge_target.has_method("set_judged_guilty"):
 						_judge_target.set_judged_guilty(true)
 					var judged_giant := (world != null and _judge_target == world.giant_boss)
-					if judged_giant or in_mecha or in_dekaranger_robo:
+					if in_patgyror_flight or in_5squad_drive:
+						if dekamachine_hangar != null:
+							dekamachine_hangar.pg_gauge = 100.0
+							dekamachine_hangar.sq_gauge = 100.0
+						if in_patgyror_flight:
+							hud.update_judgement_overlay(true, false, true, "X  DELETION APPROVED!!  (2× DMG · 100%% GYRO GAUGE · BẤM [R] GYRO STORM!!)")
+							hud.show_voice_line("DEKABLUE #02 · PAT GYROR", "PHÊ CHUẨN XÓA SỔ! 100%% Năng Lượng — khai hỏa [R] GYRO STORM!!", 4.4)
+						else:
+							hud.update_judgement_overlay(true, false, true, "X  DELETION APPROVED!!  (2× DMG · 100%% SQUAD GAUGE · BẤM [R] ĐỘI HÌNH TỔNG LỰC!!)")
+							hud.show_voice_line("ĐỘI HÌNH 5 XE DEKAMACHINE", "PHÊ CHUẨN XÓA SỔ! 100%% Năng Lượng — bấm ngay [R] kích hoạt Tuyệt Chiêu 5 Xe!!", 4.4)
+					elif judged_giant or in_mecha or in_dekaranger_robo:
 						mecha.volcanic_charge = 100.0
 						if dekaranger_robo != null:
 							dekaranger_robo.justice_charge = 100.0
-						hud.update_judgement_overlay(true, false, true, "X  DELETION APPROVED!!  (BOSS 2× DMG · 100%% CHARGE · [R] VOLCANIC / [Shift+R] FULL BURST!)")
-						hud.show_voice_line("CẦU CHỈ HUY S.P.D.", "PHÊ CHUẨN XÓA SỔ ĐẠI THẦN LONG! Toàn pháo 100%% — khai hỏa [R] VOLCANIC BUSTER hoặc [Shift+R] FULL BURST!!", 4.6)
+						if in_dekaranger_robo:
+							hud.update_judgement_overlay(true, false, true, "X  DELETION APPROVED!!  (BOSS 2× DMG · 100%% JUSTICE · [R / X] JUSTICE FLASH!!)")
+							hud.show_voice_line("DEKARED #01 · DEKARANGER ROBO (45M)", "PHÊ CHUẨN XÓA SỔ ĐẠI THẦN LONG! 100%% JUSTICE — bấm ngay [R] hoặc [X] trảm JUSTICE FLASH!!", 4.6)
+						else:
+							hud.update_judgement_overlay(true, false, true, "X  DELETION APPROVED!!  (BOSS 2× DMG · 100%% CHARGE · [R] VOLCANIC / [Shift+R] FULL BURST!)")
+							hud.show_voice_line("CẦU CHỈ HUY S.P.D.", "PHÊ CHUẨN XÓA SỔ ĐẠI THẦN LONG! Toàn pháo 100%% — khai hỏa [R] VOLCANIC BUSTER hoặc [Shift+R] FULL BURST!!", 4.6)
 					else:
 						var j_spk := "DEKARED #01" if active_hero_role == "dekared" else "DEKAMASTER #100"
 						var j_ult := "HYBRID MAGNUM" if active_hero_role == "dekared" else "VEGA IMPULSE"
@@ -2828,55 +4973,71 @@ func _process(delta: float) -> void:
 				_judge_active = false
 				hud.update_judgement_overlay(false, false, true, "")
 
-	_radar_blips.clear()
-	_radar_blips.append(_blip_boarding)
-	_radar_blips.append(_blip_terminal)
-	_radar_blips.append(_blip_hangar)
-	var dyn_idx := 0
-	if dekamachine_hangar != null and dekamachine_hangar.state == DekaMachineHangarSystem.State.SQUAD_5_VEHICLES:
-		for vp in dekamachine_hangar.get_vehicle_world_positions():
-			if dyn_idx >= _blip_dyn_pool.size():
-				_blip_dyn_pool.append({"pos": vp, "color": Color(0.28, 0.94, 1.0), "radius": 3.4})
-			var bd: Dictionary = _blip_dyn_pool[dyn_idx]
-			bd["pos"] = vp; bd["color"] = Color(0.28, 0.94, 1.0); bd["radius"] = 3.4
-			_radar_blips.append(bd)
-			dyn_idx += 1
-	if dekaranger_robo != null and dekaranger_robo.combined_active and not in_dekaranger_robo:
-		_blip_dkr_robo["pos"] = dekaranger_robo.global_position
-		_radar_blips.append(_blip_dkr_robo)
-	if ai_director != null and ai_director.mode != AlienizerAiDirector.GameMode.SANDBOX:
-		_radar_blips.append_array(ai_director.get_radar_blips())
-	if mecha.recall_beacon_active:
-		_blip_recall["pos"] = mecha.get_airdrop_ground_world_pos()
-		_radar_blips.append(_blip_recall)
-	var any_mecha := in_mecha or in_dekaranger_robo or in_5squad_drive
+	var any_mecha := in_mecha or in_dekaranger_robo or in_5squad_drive or in_patgyror_flight
+	var hng_cinema_hide_player := (dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning() and dekamachine_hangar.launch_mode != DekaMachineHangarSystem.LaunchMode.ROBO_AUX_FLANK)
+	var tf_bridge_hide_player := (in_bridge_walk and mecha != null and mecha.is_film_transform_active())
+	if player != null and not any_mecha and not _role_hub_active and _cli_shot_path == "":
+		var want_p_vis := (not hng_cinema_hide_player) and (not tf_bridge_hide_player)
+		if player.visible != want_p_vis:
+			player.visible = want_p_vis
 	if dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning() and _cli_shot_path == "":
-		var c_cam := dekamachine_hangar.get_active_camera()
-		if c_cam != null and not c_cam.current:
-			c_cam.make_current()
-	var near_trooper := false
-	var engage_r2 := 1936.0 if (active_hero_role == "dekared" and player.weapon_drawn) else 11.56
-	for d in world.dummies_foot:
-		if is_instance_valid(d) and d.entity_enabled and not d.is_ko:
-			if dyn_idx >= _blip_dyn_pool.size():
-				_blip_dyn_pool.append({"pos": d.global_position, "color": Color(1.0, 0.52, 0.18), "radius": 3.5})
-			var td: Dictionary = _blip_dyn_pool[dyn_idx]
-			td["pos"] = d.global_position; td["color"] = Color(1.0, 0.52, 0.18); td["radius"] = 3.5
-			_radar_blips.append(td)
-			dyn_idx += 1
-			if not any_mecha and player.global_position.distance_squared_to(d.global_position) < engage_r2:
-				near_trooper = true
-	if not any_mecha and not near_trooper and ai_director != null:
-		for u in ai_director._active_units:
-			if is_instance_valid(u) and not u.is_ko and player.global_position.distance_squared_to(u.global_position) < engage_r2:
-				near_trooper = true
-				break
-	var boss_dist := -1.0
-	if is_instance_valid(world.giant_boss) and world.giant_boss.entity_enabled and not world.giant_boss.is_ko:
-		_blip_boss["pos"] = world.giant_boss.global_position
-		_radar_blips.append(_blip_boss)
-		var ref_p := dekaranger_robo.global_position if in_dekaranger_robo else (mecha.global_position if (in_mecha or in_bridge_walk) else player.global_position)
-		boss_dist = ref_p.distance_to(world.giant_boss.global_position)
+		var keep_robo_cam := in_mecha and dekamachine_hangar.launch_mode == DekaMachineHangarSystem.LaunchMode.ROBO_AUX_FLANK
+		if not keep_robo_cam:
+			var c_cam := dekamachine_hangar.get_active_camera()
+			if c_cam != null and not c_cam.current:
+				c_cam.make_current()
+	# Match _radar 12 Hz redraw cadence (0.083s) instead of rebuilding blip lists at 167+ Hz!
+	_radar_blip_accum += delta
+	if _radar_blip_accum >= 0.083 or _cli_shot_path != "":
+		_radar_blip_accum = 0.0
+		_radar_blips.clear()
+		_radar_blips.append(_blip_boarding)
+		_radar_blips.append(_blip_terminal)
+		_radar_blips.append(_blip_hangar)
+		var dyn_idx := 0
+		if dekamachine_hangar != null and dekamachine_hangar.state == DekaMachineHangarSystem.State.SQUAD_5_VEHICLES:
+			for vp in dekamachine_hangar.get_vehicle_world_positions():
+				if dyn_idx >= _blip_dyn_pool.size():
+					_blip_dyn_pool.append({"pos": vp, "color": Color(0.28, 0.94, 1.0), "radius": 3.4})
+				var bd: Dictionary = _blip_dyn_pool[dyn_idx]
+				bd["pos"] = vp; bd["color"] = Color(0.28, 0.94, 1.0); bd["radius"] = 3.4
+				_radar_blips.append(bd)
+				dyn_idx += 1
+		if dekaranger_robo != null and dekaranger_robo.combined_active and not in_dekaranger_robo:
+			_blip_dkr_robo["pos"] = dekaranger_robo.global_position
+			_radar_blips.append(_blip_dkr_robo)
+		if ai_director != null and ai_director.mode != AlienizerAiDirector.GameMode.SANDBOX:
+			_radar_blips.append_array(ai_director.get_radar_blips())
+		if mecha.recall_beacon_active:
+			_blip_recall["pos"] = mecha.get_airdrop_ground_world_pos()
+			_radar_blips.append(_blip_recall)
+		var near_t := false
+		var engage_r2 := 1936.0 if (active_hero_role == "dekared" and player.weapon_drawn) else 11.56
+		for d in world.dummies_foot:
+			if is_instance_valid(d) and d.entity_enabled and not d.is_ko:
+				if dyn_idx >= _blip_dyn_pool.size():
+					_blip_dyn_pool.append({"pos": d.global_position, "color": Color(1.0, 0.52, 0.18), "radius": 3.5})
+				var td: Dictionary = _blip_dyn_pool[dyn_idx]
+				td["pos"] = d.global_position; td["color"] = Color(1.0, 0.52, 0.18); td["radius"] = 3.5
+				_radar_blips.append(td)
+				dyn_idx += 1
+				if not any_mecha and player.global_position.distance_squared_to(d.global_position) < engage_r2:
+					near_t = true
+		if not any_mecha and not near_t and ai_director != null:
+			for u in ai_director._active_units:
+				if is_instance_valid(u) and not u.is_ko and player.global_position.distance_squared_to(u.global_position) < engage_r2:
+					near_t = true
+					break
+		_near_trooper_cached = near_t
+		var b_dist := -1.0
+		if is_instance_valid(world.giant_boss) and world.giant_boss.entity_enabled and not world.giant_boss.is_ko:
+			_blip_boss["pos"] = world.giant_boss.global_position
+			_radar_blips.append(_blip_boss)
+			var ref_p := dekaranger_robo.global_position if in_dekaranger_robo else (mecha.global_position if (in_mecha or in_bridge_walk) else player.global_position)
+			b_dist = ref_p.distance_to(world.giant_boss.global_position)
+		_boss_dist_cached = b_dist
+	var near_trooper := _near_trooper_cached
+	var boss_dist := _boss_dist_cached
 	var blips := _radar_blips
 
 	var hq_info := {}
@@ -2886,7 +5047,27 @@ func _process(delta: float) -> void:
 	var upper_cutaway := false
 	if not any_mecha and mecha != null:
 		if mecha.bridge != null:
+			if in_bridge_walk and absf(mecha.bridge.to_local(player.global_position).y) > 4.5:
+				var in_hq_walk_ok: bool = (mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null and mecha.hq_interior.is_player_inside_hq(player.global_position))
+				if in_hq_walk_ok:
+					in_bridge_walk = false
+					mecha.set_bridge_walk_mode(false)
+					mecha.hq_interior.visible = true
+					mecha.hq_interior.force_refresh_culling(player.global_position)
+				else:
+					player.global_position = mecha.bridge.get_chair_stand_world_pos()
+					player.velocity = Vector3.ZERO
 			inside_bridge_now = mecha.bridge.is_player_inside_bridge(player.global_position)
+			if mecha.form == DekaBaseMechaController.Form.HQ and not _transitioning and not mecha._is_transforming and not mecha.is_film_transform_active():
+				if in_bridge_walk and not inside_bridge_now:
+					in_bridge_walk = false
+					mecha.set_bridge_walk_mode(false)
+					if mecha.hq_interior != null:
+						mecha.hq_interior.visible = true
+						mecha.hq_interior.force_refresh_culling(player.global_position)
+				elif not in_bridge_walk and inside_bridge_now and mecha.bridge.visible:
+					in_bridge_walk = true
+					mecha.set_bridge_walk_mode(true)
 			if in_bridge_walk or (mecha.form == DekaBaseMechaController.Form.HQ and inside_bridge_now):
 				bridge_info = mecha.bridge.get_bridge_hud_info(mecha.auto_turret_enabled)
 				bridge_info["in_bridge"] = inside_bridge_now or in_bridge_walk
@@ -2894,9 +5075,11 @@ func _process(delta: float) -> void:
 			hq_info = mecha.hq_interior.get_floor_hud_info(player.global_position)
 			inside_hq_now = bool(hq_info.get("inside_hq", false))
 			var fl_idx: int = int(hq_info.get("floor_idx", 0))
-			upper_cutaway = inside_hq_now and fl_idx >= 3
+			upper_cutaway = inside_hq_now and (fl_idx == 3 or fl_idx == 4)
 			if bool(hq_info.get("in_elevator", false)):
 				player.set_camera_context(2)
+			elif inside_hq_now and fl_idx == HqWalkableInterior.FLOOR_IDX_B1 and not mecha.hq_interior.is_player_on_stairwell(player.global_position):
+				player.set_camera_context(3)
 			elif inside_hq_now or inside_bridge_now:
 				player.set_camera_context(1)
 			else:
@@ -2905,45 +5088,141 @@ func _process(delta: float) -> void:
 			player.set_camera_context(1)
 		else:
 			player.set_camera_context(0)
-		mecha.set_hq_upper_cutaway(upper_cutaway)
 
-	world.set_indoor_ssr(inside_hq_now or inside_bridge_now or in_bridge_walk)
-	# Pass 7/8 Zero-Quality-Loss Enclosed-Room (F1 Closed-Doors Lobby & F3 DekaRoom), Tight-Indoor-Sun & Far-Bridge Culling (preserves F2 10m panoramic window!):
+	var obs_cam_cur := get_viewport().get_camera_3d()
+	var obs_world_p := obs_cam_cur.global_position if obs_cam_cur != null else player.global_position
+	var cam_inside_hq := false
+	var cam_inside_bridge := false
+	var b1_cinema_on: bool = (mecha != null and mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null and mecha.hq_interior._b1_cinema_force_visible)
+	var hng_cinema_outdoors: bool = (dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning() and not b1_cinema_on)
+	# Sync HQ Interior visibility BEFORE evaluating upper_cutaway so MidNose/DogHead can NEVER be cut away while hq_interior is hidden!
+	if mecha != null and mecha.hq_interior != null and mecha.form == DekaBaseMechaController.Form.HQ:
+		var f5_door_open := (mecha.bridge != null and mecha.bridge.cockpit_door_open > 0.005)
+		if mecha.bridge != null:
+			mecha.hq_interior.cockpit_door_open = mecha.bridge.cockpit_door_open
+		var near_f5_exit := (mecha.bridge != null and inside_bridge_now and mecha.bridge.to_local(player.global_position).x > 1.8)
+		var hq_lp := mecha.hq_interior.to_local(player.global_position)
+		var cam_hq_lp := mecha.hq_interior.to_local(obs_world_p)
+		var near_hq_ext := (hq_lp.x * hq_lp.x + hq_lp.z * hq_lp.z < 7744.0) or (cam_hq_lp.x * cam_hq_lp.x + cam_hq_lp.z * cam_hq_lp.z < 7744.0)
+		var near_f1_entry := (not any_mecha) and (not inside_bridge_now) and (not mecha.hq_interior.are_all_f1_doors_closed() or near_hq_ext)
+		var show_in_hq := inside_hq_now and ((not inside_bridge_now) or f5_door_open or near_f5_exit)
+		var want_hq_int := b1_cinema_on or ((not hng_cinema_outdoors) and (show_in_hq or near_f1_entry))
+		if mecha.hq_interior.visible != want_hq_int:
+			mecha.hq_interior.visible = want_hq_int
+			if want_hq_int:
+				mecha.hq_interior.force_refresh_culling(player.global_position)
+	if mecha != null:
+		if mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null:
+			cam_inside_hq = mecha.hq_interior.is_camera_inside_hq(obs_world_p) if upper_cutaway else mecha.hq_interior.is_player_inside_hq(obs_world_p)
+		if mecha.bridge != null and mecha.bridge.visible:
+			cam_inside_bridge = mecha.bridge.is_player_inside_bridge(obs_world_p)
+		# Never cut away HQ upper nose/DogHead when camera is outdoors OR when hq_interior is hidden outside F5 Bridge!
+		var hq_int_vis_ok: bool = (mecha.hq_interior != null and mecha.hq_interior.visible) or inside_bridge_now
+		mecha.set_hq_upper_cutaway(upper_cutaway and hq_int_vis_ok and (cam_inside_hq or inside_bridge_now))
+		if mecha.has_method("set_hq_hull_occluder_indoor_suppress"):
+			mecha.set_hq_hull_occluder_indoor_suppress(inside_hq_now or cam_inside_hq or inside_bridge_now or cam_inside_bridge)
+		mecha.camera_indoors = cam_inside_hq or cam_inside_bridge or (in_mecha and mecha.is_first_person) or in_bridge_walk
+
+	if world != null and world._showcase_rim_light != null and world._showcase_rim_light.visible:
+		world._showcase_rim_light.visible = false
+	var in_patstriker_1p: bool = (in_dekaranger_robo and dekaranger_robo != null and dekaranger_robo.is_first_person and dekaranger_robo.cockpit != null and dekaranger_robo.cockpit.cockpit_active) or (in_5squad_drive and dekamachine_hangar != null and dekamachine_hangar.is_in_patstriker_cockpit_1p())
+	world.set_indoor_ssr(cam_inside_hq or cam_inside_bridge or in_bridge_walk or in_patstriker_1p)
+	var nf_cur: float = maxf(world._night_blend, world._sunset_blend * 0.68) if world != null else 0.0
+	var any_alert: bool = police_lights_overdrive or (mecha != null and mecha.alert_active) or (dekamachine_hangar != null and dekamachine_hangar.alert_active) or (dekaranger_robo != null and dekaranger_robo.alert_active)
+	if player != null:
+		player.env_night_factor = nf_cur
+		player.police_alert_boost = 1.0 if any_alert else 0.0
+		player.is_indoors = inside_hq_now or inside_bridge_now or in_bridge_walk
+	if mecha != null:
+		mecha.env_night_factor = nf_cur
+		mecha.police_overdrive = police_lights_overdrive
+	if dekamachine_hangar != null:
+		dekamachine_hangar.env_night_factor = nf_cur
+		dekamachine_hangar.police_overdrive = police_lights_overdrive
+	if dekaranger_robo != null:
+		dekaranger_robo.env_night_factor = nf_cur
+		dekaranger_robo.police_overdrive = police_lights_overdrive
+	# Pass 7/8 Zero-Quality-Loss Enclosed-Room (B1 Vault, F1 Closed-Doors Lobby & F3 DekaRoom), Tight-Indoor-Sun & Far-Bridge Culling:
+	# CRITICAL CONTINUITY: When Launch/Recall cinema camera is filming HQ/Crawler outdoors (even if player pressed [E] inside B1!),
+	# NEVER cull the outer HQ shell or Megalo City skyline! Conversely, during B1 Beat-1 cinema, cleanly apply B1 enclosed culling!
+	if hng_cinema_outdoors:
+		hq_info = {}
+		bridge_info = {}
 	var py_cur := player.global_position.y
-	var enclosed_f1 := inside_hq_now and py_cur < 9.5 and mecha != null and mecha.hq_interior != null and mecha.hq_interior.are_all_f1_doors_closed()
-	var enclosed_f3 := inside_hq_now and py_cur > 24.5 and py_cur < 37.5
-	var enclosed_outdoor_cull := enclosed_f1 or enclosed_f3
-	var tight_sun := inside_hq_now and (py_cur < 38.0 or py_cur >= 47.0)
-	world.set_enclosed_f3_mode(enclosed_f3, tight_sun, enclosed_f1, any_mecha)
+	var hq_lp_cur := mecha.hq_interior.to_local(player.global_position) if (mecha != null and mecha.hq_interior != null) else Vector3(0.0, 0.0, 999.0)
+	var f1_near_glass_door := (hq_lp_cur.z < -10.2) or (hq_lp_cur.z > 6.4) or (absf(hq_lp_cur.x) < 5.5 and hq_lp_cur.z < -5.8)
+	var in_hq_vert_shaft := inside_hq_now and mecha != null and mecha.hq_interior != null and (mecha.hq_interior.is_player_on_stairwell(player.global_position) or mecha.hq_interior.is_player_in_elevator(player.global_position))
+	var enclosed_b1 := b1_cinema_on or ((not hng_cinema_outdoors) and inside_hq_now and py_cur < -2.40)
+	var enclosed_f1 := (not hng_cinema_outdoors) and (not b1_cinema_on) and inside_hq_now and (not f1_near_glass_door) and py_cur >= -2.40 and py_cur < 9.5 and mecha != null and mecha.hq_interior != null and mecha.hq_interior.are_all_f1_doors_closed()
+	# Windowless F3 DekaRoom ONLY inside the F3 room hall (NEVER while in glass Stairwell or glass Turbolift -> 0 outdoor void leak!)
+	var enclosed_f3 := (not hng_cinema_outdoors) and (not b1_cinema_on) and inside_hq_now and (not in_hq_vert_shaft) and hq_lp_cur.z < 3.6 and py_cur >= 27.2 and py_cur <= 35.8
+	var enclosed_outdoor_cull := enclosed_f1 or enclosed_f3 or enclosed_b1
+	var tight_sun := (not hng_cinema_outdoors) and (b1_cinema_on or in_bridge_walk or (in_mecha and mecha != null and mecha.is_first_person) or (inside_hq_now and (py_cur < 38.0 or py_cur >= 47.0)))
+	if world != null and mecha != null:
+		var crwl_excl := (mecha.form == DekaBaseMechaController.Form.CRAWLER) and mecha.is_bay_movement_locked()
+		var sq_excl := (dekamachine_hangar != null and dekamachine_hangar.state != DekaMachineHangarSystem.State.DOCKED_IN_HANGAR and dekamachine_hangar.state != DekaMachineHangarSystem.State.COMBINED_ROBO_45M)
+		if crwl_excl:
+			world.set_active_city_traffic_exclusion(true, mecha.global_position, 92.0)
+		elif sq_excl:
+			var sq_ctr := dekamachine_hangar.get_lead_vehicle_pos()
+			world.set_active_city_traffic_exclusion(true, sq_ctr, 64.0)
+		else:
+			world.set_active_city_traffic_exclusion(false, mecha.global_position, 92.0)
+		var hq_at_home_pad := (mecha.form == DekaBaseMechaController.Form.HQ) and (mecha.global_position.distance_squared_to(SpdHubWorld.MECHA_PARK_POS) < 144.0)
+		world.set_active_city_shaft_hatches_closed(not hq_at_home_pad)
+		if mecha.hq_interior != null:
+			mecha.hq_interior.b1_connected = hq_at_home_pad
+	world.set_enclosed_f3_mode(enclosed_f3 or enclosed_b1, tight_sun, enclosed_f1, any_mecha, enclosed_b1)
+	var hq_fl_amb := -1
+	if b1_cinema_on or enclosed_b1:
+		hq_fl_amb = HqWalkableInterior.FLOOR_IDX_B1
+	elif inside_hq_now and not hng_cinema_outdoors:
+		hq_fl_amb = int(hq_info.get("floor_idx", -1))
+	world.set_hq_floor_studio_ambient(hq_fl_amb)
+	var in_bridge_1p: bool = (mecha != null and mecha.bridge != null and (in_bridge_walk or cam_inside_bridge or (in_mecha and mecha.is_first_person)))
+	if in_bridge_1p:
+		world.set_cockpit_studio_ambient(true, mecha.bridge.studio_amb_col, mecha.bridge.studio_amb_energy, 0.62, mecha.bridge.studio_kill_sky_refl)
+	elif in_patstriker_1p:
+		var ps_ck := dekamachine_hangar.patstriker_cockpit if (in_5squad_drive and dekamachine_hangar != null and dekamachine_hangar.patstriker_cockpit != null) else dekaranger_robo.cockpit
+		world.set_cockpit_studio_ambient(true, ps_ck.studio_amb_col, ps_ck.studio_amb_energy, 0.38, false)
+	else:
+		world.set_cockpit_studio_ambient(false)
+	if world != null:
+		var in_dark_or_b1 := enclosed_b1 or (nf_cur > 0.35)
+		var cam_indoor_now := cam_inside_hq or cam_inside_bridge or in_bridge_walk or in_patstriker_1p or enclosed_b1 or enclosed_f1 or enclosed_f3
+		world.update_hero_rim_and_optics(obs_cam_cur, cam_indoor_now, in_dark_or_b1, in_patstriker_1p or in_bridge_1p, delta)
+		var iris_z := 1 if enclosed_b1 else (2 if (inside_hq_now or inside_bridge_now) else 0)
+		world.update_iris_adaptation_zone(iris_z)
 	if mecha != null and mecha.has_method("set_hq_enclosed_f3_cull"):
-		mecha.set_hq_enclosed_f3_cull(enclosed_f3)
-	# Hide outdoor floating enemy HP labels & Hub kiosks while walking indoors OR during cinematic transformation/cut-in OR clean cinema QA shots!
+		# Never hide outer HQ building shell on F1 (visible through Front/Canyon/Rear glass doors!); only cull on windowless F3 & subterranean B1!
+		mecha.set_hq_enclosed_f3_cull(enclosed_f3 or enclosed_b1)
+	# Hide outdoor floating enemy HP labels & Hub kiosks while walking indoors OR during cinematic transformation/cut-in OR Crawler/Robo deploy!
 	var in_tf_cutin: bool = (mecha != null and mecha.transform_director != null and (bool(mecha.transform_director.active) or bool(mecha.transform_director._qa_freeze_beat0)))
 	var clean_cinema_scene: bool = in_tf_cutin or _cli_preset.begins_with("v5_cinema_") or _cli_preset.begins_with("v6_p6_") or _cli_preset.begins_with("v7_p1") or _cli_preset.begins_with("v7_p2") or _cli_preset.begins_with("v7_p3") or _cli_preset.begins_with("v7_p4") or _cli_preset == "v7_p6_megalo_crwl33"
+	var hide_hub_kiosks: bool = clean_cinema_scene or enclosed_b1 or enclosed_f3 or (mecha != null and mecha.form != DekaBaseMechaController.Form.HQ)
 	world.set_cinema_backdrop_clean(clean_cinema_scene)
+	if world._hub_stations_root != null:
+		world._hub_stations_root.visible = not hide_hub_kiosks
 	if dekaranger_robo != null:
 		var want_dkr := dekaranger_robo.combined_active and not (enclosed_outdoor_cull or clean_cinema_scene)
 		if dekaranger_robo.visible != want_dkr:
 			dekaranger_robo.visible = want_dkr
 		if dekaranger_robo._anim != null and dekaranger_robo._anim.active != want_dkr:
 			dekaranger_robo._anim.active = want_dkr
-	var obs_cam_cur := get_viewport().get_camera_3d()
-	var obs_world_p := obs_cam_cur.global_position if obs_cam_cur != null else player.global_position
+	if mecha != null:
+		_blip_hangar["pos"] = mecha.global_position
 	if dekamachine_hangar != null:
-		var want_hng := not (enclosed_outdoor_cull or clean_cinema_scene)
+		var want_hng := enclosed_b1 or b1_cinema_on or hng_cinema_outdoors or (inside_hq_now and mecha != null and mecha.hq_interior != null and mecha.hq_interior.is_player_approaching_b1(player.global_position)) or not (enclosed_outdoor_cull or clean_cinema_scene)
 		if dekamachine_hangar.visible != want_hng:
 			dekamachine_hangar.visible = want_hng
-		dekamachine_hangar.set_observer_world_pos(obs_world_p)
-	# Pass 17 Smart HQ Interior Culling: hide 35 indoor HQ lights & 125 indoor surfaces when outdoors far from HQ (>75m) or piloting Crawler/Robo/5-Squad/45m Robo!
-	if mecha != null and mecha.hq_interior != null and mecha.form == DekaBaseMechaController.Form.HQ:
-		var want_hq_int := inside_hq_now or ((not in_dekaranger_robo) and (not in_5squad_drive) and obs_world_p.distance_squared_to(SpdHubWorld.MECHA_PARK_POS) < 5776.0)
-		if mecha.hq_interior.visible != want_hq_int:
-			mecha.hq_interior.visible = want_hq_int
+		dekamachine_hangar.set_observer_world_pos(obs_world_p, player.global_position)
 	if mecha != null and mecha.bridge != null and mecha.form == DekaBaseMechaController.Form.HQ and not in_tf_cutin:
 		var on_f4_vert := inside_hq_now and py_cur >= 40.5 and mecha.hq_interior != null and (mecha.hq_interior.is_player_on_stairwell(player.global_position) or mecha.hq_interior.is_player_in_elevator(player.global_position))
 		var near_f5_bridge := in_mecha or in_bridge_walk or (inside_hq_now and (py_cur >= 45.5 or on_f4_vert))
 		if mecha.bridge.visible != near_f5_bridge:
 			mecha.bridge.visible = near_f5_bridge
+		if not near_f5_bridge and mecha.bridge.has_method("set_subviewport_active"):
+			mecha.bridge.set_subviewport_active(false)
 	var show_enemy_labels := hud.visible and not (inside_hq_now or in_bridge_walk or in_tf_cutin)
 	var dummy_lbl_v := 1 if (show_enemy_labels and (ai_director == null or ai_director.mode == AlienizerAiDirector.GameMode.SANDBOX)) else 0
 	if dummy_lbl_v != _last_dummy_lbl_vis:
@@ -2969,22 +5248,54 @@ func _process(delta: float) -> void:
 		_last_beacon_pos = player.global_position
 		world.update_beacon_proximity(player.global_position, beacon_hide)
 
-	if inside_hq_now and not _was_inside_hq and _cli_preset == "" and not in_bridge_walk:
-		hud.show_voice_line("CĂN CỨ DEKABASE HQ", "Đã vào Nội thất 5 Tầng! Trái: Cầu thang 12 nhịp · Phải: Thang máy kính · F2: Nạp Lò · F3: Phát động Đợt Quái · F5: Buồng Lái!", 3.8)
+	var hng_busy: bool = (dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning())
+	if inside_hq_now and not _was_inside_hq and _cli_preset == "" and not in_bridge_walk and not hng_busy:
+		hud.show_voice_line("CĂN CỨ DEKABASE HQ", "Đã vào Nội thất 6 Tầng (B1–F5)! Trái: Cầu thang 12 nhịp · Phải: Thang máy kính ([0] xuống B1 Kho 5 Xe) · F2: Nạp Lò · F3: Đợt Quái · F5: Buồng Lái!", 3.8)
 	_was_inside_hq = inside_hq_now
 
 	var prompt := ""
-	if not any_mecha:
+	var prompt_btn_lbl := ""
+	var prompt_action := ""
+	if not any_mecha and not hng_busy:
 		var br_prompt := mecha.bridge.get_context_prompt(player.global_position, mecha.auto_turret_enabled) if (mecha.bridge != null and (inside_bridge_now or in_bridge_walk)) else ""
 		var hq_prompt := mecha.hq_interior.get_context_prompt(player.global_position) if (mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null) else ""
+		var b1_bay_info := dekamachine_hangar.get_b1_nearest_bay_info(player.global_position) if (dekamachine_hangar != null and inside_hq_now and mecha.hq_interior != null and mecha.hq_interior.is_player_in_b1_vault(player.global_position) and not mecha.hq_interior.is_player_in_elevator(player.global_position)) else {}
 		if br_prompt != "":
 			prompt = br_prompt
+		elif not b1_bay_info.is_empty():
+			var b_idx := int(b1_bay_info["bay_idx"])
+			if b_idx == 0 and not bool(b1_bay_info["parked_in_b1"]):
+				prompt = "[E] TRIỆU HỒI #01 PATSTRIKER TỪ QUẢNG TRƯỜNG VỀ KHOANG 01 (ĐỦ 5 XE B1!) · [5] PHÓNG 5 XE"
+				prompt_btn_lbl = "ĐƯA #01 VỀ B1 [E]"
+				prompt_action = "b1_bay_interact"
+			elif b_idx == 0:
+				prompt = "[E] LÊN & LÁI #01 PATSTRIKER (DEKARED) · [5] MỞ VỎ HÔNG PHÓNG 5 XE · [C] HỢP THỂ 45M · [Giữ Alt] Cam 360°"
+				prompt_btn_lbl = "LÁI #01 [E]"
+				prompt_action = "b1_bay_interact"
+			elif b_idx == 1:
+				prompt = "[E / 6] CẤT CÁNH TRỰC TIẾP #02 PAT GYROR (VTOL!) · [5] PHÓNG 5 XE · [C] HỢP THỂ 45M · [Giữ Alt] Cam 360°"
+				prompt_btn_lbl = "BAY #02 [E]"
+				prompt_action = "b1_bay_interact"
+			else:
+				prompt = "[E] XUẤT KÍCH & LÁI TRỰC TIẾP %s (%s) · [Shift+E] Kiểm Tra Đèn · [5] Phóng 5 Xe · [C] Hợp Thể 45M" % [str(b1_bay_info["unit"]), str(b1_bay_info["pilot"])]
+				prompt_btn_lbl = "LÁI %s [E]" % str(b1_bay_info["unit"]).substr(0, 3)
+				prompt_action = "b1_bay_interact"
 		elif dekaranger_robo != null and dekaranger_robo.is_player_at_boarding_ring(player.global_position):
-			prompt = "[E] LÁI DEKARANGER ROBO (45M) · [C] TÁCH 5 XE · [Shift+4] BẬT AI ĐỒNG MINH"
+			prompt = "[E] LÁI DEKARANGER ROBO (45M) · [C / Backspace] TÁCH 5 XE · [5] THU HỒI KHO · [Shift+4] AI ĐỒNG MINH"
+			prompt_btn_lbl = "TÁCH 5 XE [C]"
+			prompt_action = "toggle_gattai_split"
+		elif dekamachine_hangar != null and dekamachine_hangar.is_player_near_patstriker_01(player.global_position):
+			prompt = "[E] LÊN XE SỐ 1 — PATSTRIKER #01 (NGỒI BUỒNG LÁI & CHẠY NGAY!)"
+			prompt_btn_lbl = "LÊN XE #01 [E]"
+			prompt_action = "board_patstriker_01"
 		elif dekamachine_hangar != null and dekamachine_hangar.is_player_near_control_console(player.global_position):
-			prompt = "[E / 5] %s · [C] HỢP THỂ 45M (GATTAI!)" % ("MỞ 5 CỬA KHO BAY 01–05 & PHÓNG 5 XE" if dekamachine_hangar.state == DekaMachineHangarSystem.State.DOCKED_IN_HANGAR else "THU HỒI 5 XE VỀ KHO & ĐÓNG CỬA")
+			prompt = "[E / 5] %s · [C] HỢP THỂ 45M (GATTAI!)" % ("MỞ VỎ HÔNG DEKABASE & PHÓNG 5 XE TỪ HẦM B1" if dekamachine_hangar.state == DekaMachineHangarSystem.State.DOCKED_IN_HANGAR else "THU HỒI 5 XE VÀO HẦM B1 & ĐÓNG VỎ HÔNG")
 		elif dekamachine_hangar != null and dekamachine_hangar.is_player_near_deployed_vehicle(player.global_position):
-			prompt = "[E / 4] LÁI ĐỘI 5 XE DEKAMACHINE (PATSTRIKER #01) · [C] HỢP THỂ 45M · [5] THU HỒI KHO"
+			var nvi := dekamachine_hangar.get_nearest_deployed_vehicle_idx(player.global_position)
+			var nsp: Dictionary = DekaMachineHangarSystem.VEHICLE_SPECS[clampi(nvi, 0, 4)]
+			prompt = "[E] LÊN LÁI %s (%s) · [6/7/8/9/0] ĐỔI 5 XE · [C] HỢP THỂ 45M · [5] THU HỒI KHO" % [str(nsp["short"]), str(nsp["pilot"])]
+			prompt_btn_lbl = "LÁI #%s [E]" % str(nsp["code"])
+			prompt_action = "select_vehicle_%d" % clampi(nvi, 0, 4)
 		elif mecha.is_player_at_recall_beacon(player.global_position):
 			prompt = "[E] QUAY LẠI CẦU CHỈ HUY %s · [H] THU HỒI VỀ HQ HUB" % DekaBaseMechaController.FORM_SPECS[mecha.form]["short"]
 		elif hq_prompt != "":
@@ -2996,9 +5307,9 @@ func _process(delta: float) -> void:
 		elif player.global_position.distance_to(SpdHubWorld.ARENA_CENTER) < 8.0:
 			prompt = "[Q] RÚT SONG SÚNG D-MAGNUM · [LMB] XẠ KÍCH · [F] GUN-KATA 360°" if active_hero_role == "dekared" else "[Q] RÚT D-SWORD VEGA · [LMB] ĐÁNH/CHÉM COMBO · [RMB] MÚA KIẾM THỦ"
 
-	var p_pos := dekamachine_hangar.get_lead_vehicle_pos() if in_5squad_drive else (dekaranger_robo.global_position if in_dekaranger_robo else (mecha.global_position if in_mecha else player.global_position))
-	var p_yaw := dekamachine_hangar.get_lead_vehicle_yaw() if in_5squad_drive else (dekaranger_robo.rotation.y if in_dekaranger_robo else (mecha.rotation.y if in_mecha else (player.cam_yaw if player.is_first_person else player.rotation.y)))
-	var status := dekamachine_hangar.get_hud_status() if in_5squad_drive else (dekaranger_robo.get_hud_status() if in_dekaranger_robo else (mecha.get_hud_status() if in_mecha else player.get_hud_status()))
+	var p_pos := dekamachine_hangar.get_patgyror_pos() if in_patgyror_flight else (dekamachine_hangar.get_lead_vehicle_pos() if in_5squad_drive else (dekaranger_robo.global_position if in_dekaranger_robo else (mecha.global_position if in_mecha else player.global_position)))
+	var p_yaw := dekamachine_hangar.get_patgyror_yaw() if in_patgyror_flight else (dekamachine_hangar.get_lead_vehicle_yaw() if in_5squad_drive else (dekaranger_robo.rotation.y if in_dekaranger_robo else (mecha.rotation.y if in_mecha else (player.cam_yaw if player.is_first_person else player.rotation.y))))
+	var status := dekamachine_hangar.get_hud_status() if (in_5squad_drive or in_patgyror_flight) else (dekaranger_robo.get_hud_status() if in_dekaranger_robo else (mecha.get_hud_status() if in_mecha else player.get_hud_status()))
 	var boss_info: Dictionary = _boss_info_dict
 	if is_instance_valid(world.giant_boss) and world.giant_boss.entity_enabled:
 		boss_info["alive"] = not world.giant_boss.is_ko
@@ -3010,6 +5321,7 @@ func _process(delta: float) -> void:
 	else:
 		if not boss_info.is_empty():
 			boss_info.clear()
+	hud.set_prompt_action(prompt_btn_lbl, prompt_action)
 	hud.update_hud(any_mecha, status, prompt, p_pos, p_yaw, blips, near_trooper, boss_dist, hq_info, bridge_info, _boss_warning_text, boss_info, mouse_captured)
 	# Project 3P Mecha FCS Target-Lock Reticle onto 82m Boss chest, OR On-Foot Target-Lock pip onto locked Alienizer!
 	var lock_sp := Vector2(-1.0, -1.0)
@@ -3033,21 +5345,60 @@ func _process(delta: float) -> void:
 	var bgm_now: bool = (sfx != null and sfx.bgm_enabled)
 	var l_raw := world.get_light_mode_label()
 	var l_short := "ĐÊM" if l_raw.find("ĐÊM") >= 0 else ("HOÀNG HÔN" if l_raw.find("HOÀNG") >= 0 else ("24H" if l_raw.find("24H") >= 0 else "NGÀY"))
-	var active_fm := 4 if in_5squad_drive else (3 if in_dekaranger_robo else mecha.form)
-	var alert_any := (dekamachine_hangar != null and dekamachine_hangar.alert_active) if in_5squad_drive else ((dekaranger_robo != null and dekaranger_robo.alert_active) if in_dekaranger_robo else mecha.alert_active)
+	var active_fm := 5 if in_patgyror_flight else (4 if in_5squad_drive else (3 if in_dekaranger_robo else mecha.form))
+	var alert_any := (dekamachine_hangar != null and dekamachine_hangar.alert_active) if (in_5squad_drive or in_patgyror_flight) else ((dekaranger_robo != null and dekaranger_robo.alert_active) if in_dekaranger_robo else mecha.alert_active)
+	var cockpit_red_now := (dekamachine_hangar != null and (dekamachine_hangar.alert_active or (dekamachine_hangar.is_in_patstriker_cockpit_1p() and dekamachine_hangar.patstriker_cockpit.cockpit_strobes_on))) if in_5squad_drive else ((dekaranger_robo != null and dekaranger_robo.is_cockpit_red_light_on()) if in_dekaranger_robo else (mecha != null and mecha.is_cockpit_red_light_on()))
 	var dkr_ai_now := (dekaranger_robo != null and dekaranger_robo.ai_wingman_enabled)
+	var dkr_unmanned_now := (dekaranger_robo != null and dekaranger_robo.unmanned_ai_enabled)
 	var hng_st := dekamachine_hangar.state if dekamachine_hangar != null else 0
-	hud.update_dock_and_mission(active_fm, ai_director.mode if ai_director != null else 0, ai_director.get_mission_hud_info() if ai_director != null else {}, any_mecha, bgm_now, l_short, alert_any, monsters_enabled, giant_boss_enabled, active_hero_role, dkr_ai_now, hng_st)
+	var squad_ai_now := (dekamachine_hangar != null and dekamachine_hangar.is_unmanned_ai_active())
+	var squad_unmanned_now := (dekamachine_hangar != null and dekamachine_hangar.unmanned_ai_enabled)
+	var unmanned_any_now := unmanned_ai_master_enabled or dkr_unmanned_now or squad_unmanned_now
+	var cockpit_dark_now: bool = bool(dekaranger_robo != null and dekaranger_robo.cockpit != null and dekaranger_robo.cockpit.manual_battle_dark) if in_dekaranger_robo else (bool(dekamachine_hangar != null and dekamachine_hangar.patstriker_cockpit != null and dekamachine_hangar.patstriker_cockpit.manual_battle_dark) if in_5squad_drive else bool(mecha != null and mecha.bridge != null and mecha.bridge.manual_volcanic_dark))
+	var bridge_form2: bool = (mecha != null and mecha.bridge != null and mecha.bridge.is_using_battle_form2())
+	var bridge_6st: bool = (mecha != null and mecha.bridge != null and mecha.bridge.team_stations_deployed)
+	var is_fp_now: bool = bool(dekamachine_hangar != null and dekamachine_hangar.is_first_person) if (in_5squad_drive or in_patgyror_flight) else (bool(dekaranger_robo != null and dekaranger_robo.is_first_person) if in_dekaranger_robo else (bool(mecha.is_first_person) if in_mecha else bool(player.is_first_person)))
+	var cockpit_ui := {
+		"cockpit_dark": cockpit_dark_now,
+		"bridge_form2": bridge_form2,
+		"team_6": bridge_6st,
+		"police_od": police_lights_overdrive,
+		"is_fp": is_fp_now,
+		"inside_hq": inside_hq_now,
+		"auto_24h": (l_raw.find("24H") >= 0),
+		"film_grade": (world != null and bool(world.get("film_grade_enabled"))),
+		"auto_turret": (mecha != null and bool(mecha.get("auto_turret_enabled"))),
+		"active_veh_idx": (1 if in_patgyror_flight else (dekamachine_hangar.active_vehicle_idx if (in_5squad_drive and dekamachine_hangar != null) else -1)),
+		"squad_detached": (dekamachine_hangar != null and dekamachine_hangar.formation_detached),
+		"unmanned_ai": unmanned_any_now,
+		"dkr_unmanned_ai": dkr_unmanned_now,
+		"squad_unmanned_ai": squad_unmanned_now,
+		"weather_short": ("MƯA" if (world != null and world.weather_mode == 2) else ("ƯỚT" if (world != null and world.weather_mode == 1) else "NẮNG")),
+		"telephoto_lens": (mecha != null and mecha.telephoto_lens),
+	}
+	hud.update_dock_and_mission(active_fm, ai_director.mode if ai_director != null else 0, ai_director.get_mission_hud_info() if ai_director != null else {}, any_mecha, bgm_now, l_short, alert_any, monsters_enabled, giant_boss_enabled, active_hero_role, dkr_ai_now, hng_st, squad_ai_now, cockpit_red_now, in_bridge_walk or inside_bridge_now, world != null and world.is_neo_city_active(), cockpit_ui)
 
 	if hud.tactical_map != null and hud.tactical_map.visible:
-		var t_list: Array[Vector3] = []
-		for d in world.dummies_foot:
-			if is_instance_valid(d) and d.entity_enabled and not d.is_ko:
-				t_list.append(d.global_position)
-		var b_alive := is_instance_valid(world.giant_boss) and world.giant_boss.entity_enabled and not world.giant_boss.is_ko
-		var b_pos := world.giant_boss.global_position if b_alive else SpdHubWorld.GIANT_BOSS_POS
-		var parcels: Array[Dictionary] = world.megalo_city.building_parcels if world.megalo_city != null else []
-		hud.tactical_map.update_map_data(p_pos, p_yaw, mecha.global_position, mecha.form, b_pos, b_alive, t_list, parcels, mecha.alert_active or _boss_warning_text != "", world.is_night_mode, world.get_light_mode_label(), active_hero_role)
+		var m_acc := float(get_meta("_tmap_acc", 0.1)) + delta
+		if m_acc >= 0.083:
+			set_meta("_tmap_acc", 0.0)
+			var t_list: Array[Vector3] = []
+			for d in world.dummies_foot:
+				if is_instance_valid(d) and d.entity_enabled and not d.is_ko:
+					t_list.append(d.global_position)
+			var b_alive := is_instance_valid(world.giant_boss) and world.giant_boss.entity_enabled and not world.giant_boss.is_ko
+			var b_pos := world.giant_boss.global_position if b_alive else SpdHubWorld.GIANT_BOSS_POS
+			var parcels: Array[Dictionary] = []
+			if world.megalo_city != null and not world.is_neo_city_active():
+				parcels = world.megalo_city.building_parcels
+			var dkr_act := (dekaranger_robo != null and dekaranger_robo.combined_active)
+			var dkr_p := dekaranger_robo.global_position if dkr_act else Vector3.ZERO
+			var sq_pos: Array[Vector3] = []
+			if dekamachine_hangar != null and (dekamachine_hangar.state == DekaMachineHangarSystem.State.SQUAD_5_VEHICLES or dekamachine_hangar.state == DekaMachineHangarSystem.State.PATSTRIKER_01_SOLO):
+				sq_pos = dekamachine_hangar.get_vehicle_world_positions()
+			hud.tactical_map.update_map_data(p_pos, p_yaw, mecha.global_position, mecha.form, b_pos, b_alive, t_list, parcels, mecha.alert_active or _boss_warning_text != "", world.is_night_mode, world.get_light_mode_label(), active_hero_role, world != null and world.is_neo_city_active(), dkr_p, dkr_act, sq_pos)
+		else:
+			set_meta("_tmap_acc", m_acc)
 
 	if sfx != null and mecha != null:
 		var indoor_now := inside_hq_now or inside_bridge_now or in_bridge_walk
@@ -3066,22 +5417,52 @@ func _process(delta: float) -> void:
 			else:
 				player.floor_surface = "asphalt"
 		var r_prox := mecha.hq_interior.get_reactor_proximity(player.global_position) if (inside_hq_now and mecha.hq_interior != null) else 0.0
+		var pg_spd_audio := dekamachine_hangar.speed_kmh if (in_patgyror_flight and dekamachine_hangar != null) else -1.0
 		sfx.update_mecha_physics(
 			delta,
 			mecha.form,
 			in_mecha,
 			mecha.speed_kmh,
-			mecha._turbo_active,
+			(dekamachine_hangar.pg_mach_active if in_patgyror_flight and dekamachine_hangar != null else mecha._turbo_active),
 			indoor_now,
-			r_prox
+			r_prox,
+			pg_spd_audio
 		)
 		var boss_active := is_instance_valid(world.giant_boss) and world.giant_boss.entity_enabled and not world.giant_boss.is_ko and world.giant_boss.combat_ai_enabled
 		var want_bgm := "patrol_hq"
-		if in_dekaranger_robo or (in_mecha and mecha.form != DekaBaseMechaController.Form.HQ) or boss_active or (ai_director != null and ai_director.episode_phase == 2):
+		if in_dekaranger_robo or in_patgyror_flight or (in_mecha and mecha.form != DekaBaseMechaController.Form.HQ) or boss_active or (ai_director != null and ai_director.episode_phase == 2):
 			want_bgm = "mecha_boss"
 		elif (ai_director != null and ai_director.mode != AlienizerAiDirector.GameMode.SANDBOX) or (monsters_enabled and not any_mecha and not inside_hq_now and not in_bridge_walk and player.weapon_drawn):
 			want_bgm = "foot_battle"
 		sfx.set_bgm_state(want_bgm)
+
+	# v1.5 Analytical Capsule Contact Shadows (`spd_capsule_hero`/`spd_capsule_sec`) & Aerodynamic Downwash Exponential Decay
+	if world != null:
+		var cap_hero := Vector4(0.0, -999.0, 0.0, 0.0)
+		var cap_sec := Vector4(0.0, -999.0, 0.0, 0.0)
+		if (in_patgyror_flight or in_5squad_drive) and dekamachine_hangar != null:
+			var hp_v: Vector3 = dekamachine_hangar.get_patgyror_pos() if in_patgyror_flight else dekamachine_hangar.get_lead_vehicle_pos()
+			cap_hero = Vector4(hp_v.x, hp_v.y, hp_v.z, 2.8 if in_patgyror_flight else 2.4)
+		elif in_dekaranger_robo and dekaranger_robo != null:
+			cap_hero = Vector4(dekaranger_robo.global_position.x, dekaranger_robo.global_position.y, dekaranger_robo.global_position.z, 11.5)
+		elif in_mecha and mecha != null and mecha.form != DekaBaseMechaController.Form.HQ:
+			cap_hero = Vector4(mecha.global_position.x, mecha.global_position.y, mecha.global_position.z, 26.0 if mecha.form == DekaBaseMechaController.Form.CRAWLER else 18.0)
+		elif player != null and not inside_hq_now and not inside_bridge_now and not in_bridge_walk:
+			cap_hero = Vector4(player.global_position.x, player.global_position.y, player.global_position.z, 0.72)
+		if is_instance_valid(world.giant_boss) and world.giant_boss.entity_enabled and not world.giant_boss.is_ko and world.giant_boss.visible:
+			cap_sec = Vector4(world.giant_boss.global_position.x, world.giant_boss.global_position.y, world.giant_boss.global_position.z, 14.0)
+		elif dekaranger_robo != null and dekaranger_robo.combined_active and dekaranger_robo.visible and not in_dekaranger_robo:
+			cap_sec = Vector4(dekaranger_robo.global_position.x, dekaranger_robo.global_position.y, dekaranger_robo.global_position.z, 11.5)
+		elif mecha != null and mecha.visible and mecha.form != DekaBaseMechaController.Form.HQ and not in_mecha:
+			cap_sec = Vector4(mecha.global_position.x, mecha.global_position.y, mecha.global_position.z, 26.0 if mecha.form == DekaBaseMechaController.Form.CRAWLER else 18.0)
+		RenderingServer.global_shader_parameter_set(&"spd_capsule_hero", cap_hero)
+		RenderingServer.global_shader_parameter_set(&"spd_capsule_sec", cap_sec)
+	if SpdHubWorld.current_downwash.w > 0.004:
+		var dw_v: Vector4 = SpdHubWorld.current_downwash
+		dw_v.w *= exp(-delta * 2.8)
+		if dw_v.w <= 0.004:
+			dw_v.w = 0.0
+		SpdHubWorld.emit_downwash(dw_v)
 
 	if _cli_shot_path != "":
 		_frame_count += 1

@@ -19,6 +19,9 @@ uniform float seed_offset = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_nrm;
+varying vec3 v_flow1;
+varying vec3 v_flow2;
+varying float v_inst_alpha;
 
 // Hardware-bilinear 1-tap 3D smooth value noise via RG8 LUT (G(x,y) == R(x+17, y+37); -80% ALU across layered pyro clouds!)
 float noise3d(vec3 x) {
@@ -32,40 +35,38 @@ float noise3d(vec3 x) {
 
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	float t = TIME * billow_speed + seed_offset;
+	float t = TIME * billow_speed + seed_offset + INSTANCE_CUSTOM.g;
 	float disp = noise3d(wp * noise_scale + vec3(0.0, -t * 0.65, t * 0.25)) - 0.5;
 	VERTEX += NORMAL * (disp * 0.48);
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_nrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	v_flow1 = vec3(0.0, -t * 0.72, t * 0.26);
+	v_flow2 = vec3(t * 0.30, t * 0.48, 0.0);
+	v_inst_alpha = (INSTANCE_CUSTOM.r > 0.001 || INSTANCE_CUSTOM.g > 0.001) ? INSTANCE_CUSTOM.r : 1.0;
 }
 
 void fragment() {
-	float ndv = clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
-	float t = TIME * billow_speed + seed_offset;
-	float n1 = noise3d(v_world_pos * (noise_scale * 0.95) + vec3(0.0, -t * 0.72, t * 0.26));
-	float n2 = noise3d(v_world_pos * (noise_scale * 1.85) - vec3(t * 0.30, t * 0.48, 0.0));
-	float cloud = clamp(n1 * 0.76 + n2 * 0.24, 0.0, 1.0);
+	mediump float ndv = clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
+	mediump float n1 = noise3d(v_world_pos * (noise_scale * 0.95) + v_flow1);
+	mediump float n2 = noise3d(v_world_pos * (noise_scale * 1.85) - v_flow2);
+	mediump float cloud = clamp(n1 * 0.76 + n2 * 0.24, 0.0, 1.0);
 
-	// GPU Depth-Buffer Soft Proximity Fade (exact 2-FMA scalar linear depth decode instead of full mat4 * vec4!)
-	float scene_d = texture(depth_tex, SCREEN_UV).r;
-	float scene_z = -(INV_PROJECTION_MATRIX[2][2] * scene_d + INV_PROJECTION_MATRIX[3][2]) / max(0.0001, INV_PROJECTION_MATRIX[2][3] * scene_d + INV_PROJECTION_MATRIX[3][3]);
-	float frag_z = -VERTEX.z;
-	float depth_fade = clamp((scene_z - frag_z) / max(0.25, soft_depth_m), 0.0, 1.0);
+	// GPU Depth-Buffer Soft Proximity Fade (exact highp linear depth decode + Turing FP16 color shading!)
+	highp float scene_d = texture(depth_tex, SCREEN_UV).r;
+	highp float scene_z = -(INV_PROJECTION_MATRIX[2][2] * scene_d + INV_PROJECTION_MATRIX[3][2]) / max(0.0001, INV_PROJECTION_MATRIX[2][3] * scene_d + INV_PROJECTION_MATRIX[3][3]);
+	highp float frag_z = -VERTEX.z;
+	mediump float depth_fade = clamp((scene_z - frag_z) / max(0.25, soft_depth_m), 0.0, 1.0);
 
-	// Soft wispy rolling concrete-limestone billowing edges (ZERO polka-dot holes, ZERO cartoon spheres!)
-	float soft_edge = pow(ndv, 1.45) * smoothstep(0.08, 0.80, cloud * 0.65 + ndv * 0.56);
+	mediump float soft_edge = pow(ndv, 1.45) * smoothstep(0.08, 0.80, cloud * 0.65 + ndv * 0.56);
+	mediump float sun_lit = clamp(dot(normalize(v_world_nrm), vec3(0.32049, 0.88135, 0.35054)) * 0.5 + 0.5, 0.0, 1.0);
+	mediump float rim = pow(1.0 - ndv, 2.2) * sun_lit * 0.22;
+	mediump vec3 col = mix(shadow_color.rgb, top_color.rgb, clamp(sun_lit * 0.78 + cloud * 0.22, 0.0, 1.0)) + top_color.rgb * rim;
 
-	// Directional Tokusatsu studio sunlight (pre-normalized constant sun vector, warm top vs cool-grey shadow underside!)
-	float sun_lit = clamp(dot(normalize(v_world_nrm), vec3(0.32049, 0.88135, 0.35054)) * 0.5 + 0.5, 0.0, 1.0);
-	float rim = pow(1.0 - ndv, 2.2) * sun_lit * 0.22;
-	vec3 col = mix(shadow_color.rgb, top_color.rgb, clamp(sun_lit * 0.78 + cloud * 0.22, 0.0, 1.0)) + top_color.rgb * rim;
-
-	// Optional Tokusatsu practical napalm pyro core (fiery orange-gold glow inside dark smoke cloud!)
 	if (ember_strength > 0.01) {
-		float core_hot = pow(ndv, 2.0) * smoothstep(0.28, 0.84, cloud) * ember_strength;
+		mediump float core_hot = pow(ndv, 2.0) * smoothstep(0.28, 0.84, cloud) * ember_strength;
 		col += ember_color.rgb * core_hot * 3.2;
 	}
 
 	ALBEDO = col;
-	ALPHA = clamp(top_color.a * soft_edge * depth_fade * fade_alpha, 0.0, 1.0);
+	ALPHA = clamp(top_color.a * soft_edge * depth_fade * fade_alpha * v_inst_alpha, 0.0, 1.0);
 }

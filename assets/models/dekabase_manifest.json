@@ -52,7 +52,6 @@
       "AN_DekaBase_Knockdown_Side"
     ],
     "weapon_markers": [
-      "Muzzle_VolcanicBuster",
       "Muzzle_CatchRope",
       "Bridge_Eye_Anchor",
       "Bridge_Eye_Command",
@@ -67,40 +66,41 @@
       "Muzzle_Finger_L3",
       "Muzzle_Finger_L4",
       "Muzzle_Finger_L5",
+      "Muzzle_KneeBeam_L",
       "Muzzle_KneeBeam_R",
-      "Muzzle_KneeBeam_L"
+      "Muzzle_VolcanicBuster"
     ]
   },
   "bounds_meters_rest": {
     "x": [
-      -32.358,
-      32.357
+      -32.362,
+      32.358
     ],
     "y": [
-      -21.37,
+      -22.366,
       25.278
     ],
     "z": [
       -0.0,
       89.6633
     ],
-    "width_total_m": 64.715,
-    "depth_total_m": 46.649,
+    "width_total_m": 64.72,
+    "depth_total_m": 47.644,
     "height_total_m": 89.663
   },
   "optimization_summary": {
     "legacy_meshes": 1113,
-    "source_blend_meshes": 1347,
+    "source_blend_meshes": 888,
     "optimized_meshes": 24,
-    "optimized_draw_call_primitives": 146,
-    "optimized_unique_materials": 35,
+    "optimized_draw_call_primitives": 133,
+    "optimized_unique_materials": 33,
     "draw_call_reduction_factor": 46.4,
     "legacy_tris": 231410,
-    "optimized_lod0_tris": 118598,
-    "optimized_lod1_tris": 30822,
+    "optimized_lod0_tris": 97384,
+    "optimized_lod1_tris": 25302,
     "legacy_size_mb": 10.25,
-    "optimized_lod0_mb": 10.63,
-    "optimized_lod1_mb": 4.72
+    "optimized_lod0_mb": 8.31,
+    "optimized_lod1_mb": 3.82
   },
   "exports": {
     "lod0": {
@@ -131,13 +131,13 @@
         "SM_Robo_Robo_Head_LOD0",
         "SM_Robo_Chest_MidGold_LOD0"
       ],
-      "tris": 118598,
-      "size_mb": 10.63
+      "tris": 97384,
+      "size_mb": 8.31
     },
     "lod1": {
       "path": "assets/models/dekabase_lod1.glb",
-      "tris": 30822,
-      "size_mb": 4.72
+      "tris": 25302,
+      "size_mb": 3.82
     }
   }
 }

@@ -133,7 +133,9 @@ func is_on_upper_observation_floor() -> bool:
 func get_hud_status_text() -> String:
 	var fl := _detect_player_floor_label()
 	var mode_s := "NGỒI BUỒNG LÁI" if seated_in_cockpit else ("GÓC NHÌN 1P" if first_person else "GÓC NHÌN 3P")
-	var elev_s := "CHẠY -> F%d" % (hq_interior.target_floor_idx + 1) if hq_interior.elev_moving else ("ĐỖ TẠI F%d" % (hq_interior.current_floor_idx + 1))
+	var tgt_code: String = HqWalkableInterior.FLOOR_CODES[clampi(hq_interior.target_floor_idx, 0, HqWalkableInterior.FLOOR_CODES.size() - 1)]
+	var cur_code: String = HqWalkableInterior.FLOOR_CODES[clampi(hq_interior.current_floor_idx, 0, HqWalkableInterior.FLOOR_CODES.size() - 1)]
+	var elev_s := "CHẠY -> %s" % tgt_code if hq_interior.elev_moving else ("ĐỖ TẠI %s" % cur_code)
 	return "DEKAMASTER (1,80m) · %s · Cao độ: %.1fm · %s · Thang máy: %s" % [fl, _player.global_position.y, mode_s, elev_s]
 
 
@@ -144,6 +146,7 @@ func get_context_hint() -> String:
 func _detect_player_floor_label() -> String:
 	var py := _player.global_position.y
 	var pz := _player.global_position.z
+	if py < -4.0: return "B1 · HẦM XE NGẦM 5 DEKAMACHINE"
 	if py < 2.0 and (pz < -22.2 or pz > 13.4): return "QUẢNG TRƯỜNG NGOÀI TRỜI"
 	if py >= 47.0:
 		if absf(_player.global_position.x) < 3.6 and absf(pz) < 3.2: return "F5 · BUỒNG LÁI CHỈ HUY (COCKPIT)"
@@ -280,6 +283,7 @@ func handle_input(e: InputEvent) -> bool:
 		if hq_interior.is_player_in_elevator(_player.global_position):
 			var idx := -1
 			match kc:
+				KEY_0: idx = HqWalkableInterior.FLOOR_IDX_B1
 				KEY_1: idx = 0
 				KEY_2: idx = 1
 				KEY_3: idx = 2
@@ -366,11 +370,15 @@ func _physics_process(dt: float) -> void:
 	else:
 		_prev_move_anim_pos = -1.0
 		_prev_move_anim_name = ""
-	if _player.global_position.y < -0.5:
+	var in_hq_fp := hq_interior.is_player_inside_hq(_player.global_position)
+	if in_hq_fp:
+		if _player.global_position.y < -13.0:
+			_player.global_position.y = -11.15; _player.velocity.y = 0.0
+	elif _player.global_position.y < -0.5:
 		_player.global_position.y = 0.05; _player.velocity.y = 0.0
 
 	var ctx := hq_interior.get_context_prompt(_player.global_position)
-	_context_hint = ctx if ctx != "" else "WASD: Đi · Shift: Chạy · Space: Nhảy · Chuột: Xoay/Zoom · [E]: Tương tác · [1-5]: Tầng Thang Máy · [T]: 1P/3P · [P]: Thoát"
+	_context_hint = ctx if ctx != "" else "WASD: Đi · Shift: Chạy · Space: Nhảy · Chuột: Xoay/Zoom · [E]: Tương tác · [0/1-5]: Tầng B1/F1-F5 · [T]: 1P/3P · [P]: Thoát"
 	_update_camera_transform()
 
 

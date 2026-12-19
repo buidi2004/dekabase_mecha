@@ -1,161 +1,91 @@
 {
-  "Mat_Cockpit_WallSteel": {
-    "opt_mat": "Mat_Opt_PBR",
-    "mode": "swatch",
-    "uv": [
-      0.019531,
-      0.789062,
-      0.105469,
-      0.960938
-    ]
-  },
-  "Mat_Cockpit_WallLight": {
-    "opt_mat": "Mat_Opt_PBR",
-    "mode": "swatch",
-    "uv": [
-      0.144531,
-      0.789062,
-      0.230469,
-      0.960938
-    ]
-  },
-  "Mat_Cockpit_WallDark": {
-    "opt_mat": "Mat_Opt_PBR",
-    "mode": "swatch",
-    "uv": [
-      0.269531,
-      0.789062,
-      0.355469,
-      0.960938
-    ]
-  },
-  "Mat_Cockpit_WallSage": {
-    "opt_mat": "Mat_Opt_PBR",
-    "mode": "swatch",
-    "uv": [
-      0.394531,
-      0.789062,
-      0.480469,
-      0.960938
-    ]
-  },
-  "Mat_Cockpit_ConsoleBody": {
-    "opt_mat": "Mat_Opt_PBR",
-    "mode": "swatch",
-    "uv": [
-      0.519531,
-      0.789062,
-      0.605469,
-      0.960938
-    ]
-  },
-  "Mat_Cockpit_ConsoleDeck": {
-    "opt_mat": "Mat_Opt_PBR",
-    "mode": "swatch",
-    "uv": [
-      0.644531,
-      0.789062,
-      0.730469,
-      0.960938
-    ]
-  },
-  "Mat_Cockpit_FloorDeck": {
-    "opt_mat": "Mat_Opt_PBR",
-    "mode": "swatch",
-    "uv": [
-      0.769531,
-      0.789062,
-      0.855469,
-      0.960938
-    ]
-  },
-  "Mat_Cockpit_PlaqueWhite": {
-    "opt_mat": "Mat_Opt_PBR",
-    "mode": "swatch",
-    "uv": [
-      0.894531,
-      0.789062,
-      0.980469,
-      0.960938
-    ]
-  },
-  "Mat_Cockpit_Chrome": {
-    "opt_mat": "Mat_Opt_PBR",
-    "mode": "swatch",
-    "uv": [
-      0.019531,
-      0.539062,
-      0.105469,
-      0.710938
-    ]
-  },
   "Mat_Cockpit_BlackMatte": {
     "opt_mat": "Mat_Opt_PBR",
     "mode": "swatch",
     "uv": [
-      0.144531,
-      0.539062,
-      0.230469,
-      0.710938
+      0.019531,
+      0.789062,
+      0.105469,
+      0.960938
     ]
   },
-  "Mat_Cockpit_ChairLeather": {
+  "Mat_Cockpit_RubberBoot": {
     "opt_mat": "Mat_Opt_PBR",
     "mode": "swatch",
     "uv": [
-      0.269531,
-      0.539062,
-      0.355469,
-      0.710938
+      0.144531,
+      0.789062,
+      0.230469,
+      0.960938
     ]
   },
   "Mat_Cockpit_DoorRed": {
     "opt_mat": "Mat_Opt_PBR",
     "mode": "swatch",
     "uv": [
-      0.394531,
-      0.539062,
-      0.480469,
-      0.710938
+      0.269531,
+      0.789062,
+      0.355469,
+      0.960938
     ]
   },
   "Mat_Cockpit_GreebleCopper": {
     "opt_mat": "Mat_Opt_PBR",
     "mode": "swatch",
     "uv": [
-      0.519531,
-      0.539062,
-      0.605469,
-      0.710938
+      0.394531,
+      0.789062,
+      0.480469,
+      0.960938
+    ]
+  },
+  "Mat_Cockpit_RubyBall": {
+    "opt_mat": "Mat_Opt_RubyAcrylic",
+    "mode": "passthrough",
+    "uv": [
+      0.0,
+      0.0,
+      1.0,
+      1.0
+    ]
+  },
+  "Mat_Cockpit_AmberWindow": {
+    "opt_mat": "Mat_Opt_AmberGlass",
+    "mode": "passthrough",
+    "uv": [
+      0.0,
+      0.0,
+      1.0,
+      1.0
     ]
   },
   "Mat_Toggle_GlossRed": {
     "opt_mat": "Mat_Opt_PBR",
     "mode": "swatch",
     "uv": [
-      0.644531,
-      0.539062,
-      0.730469,
-      0.710938
+      0.769531,
+      0.789062,
+      0.855469,
+      0.960938
     ]
   },
   "Mat_Toggle_GlossWhite": {
     "opt_mat": "Mat_Opt_PBR",
     "mode": "swatch",
     "uv": [
-      0.769531,
-      0.539062,
-      0.855469,
-      0.710938
+      0.894531,
+      0.789062,
+      0.980469,
+      0.960938
     ]
   },
   "Mat_Yellow_Caution": {
     "opt_mat": "Mat_Opt_PBR",
     "mode": "swatch",
     "uv": [
-      0.894531,
+      0.019531,
       0.539062,
-      0.980469,
+      0.105469,
       0.710938
     ]
   },
@@ -163,54 +93,204 @@
     "opt_mat": "Mat_Opt_PBR",
     "mode": "swatch",
     "uv": [
-      0.019531,
-      0.289062,
-      0.105469,
-      0.460938
+      0.144531,
+      0.539062,
+      0.230469,
+      0.710938
     ]
   },
   "Mat_Trim_2_Blue": {
     "opt_mat": "Mat_Opt_PBR",
     "mode": "swatch",
     "uv": [
-      0.144531,
-      0.289062,
-      0.230469,
-      0.460938
+      0.269531,
+      0.539062,
+      0.355469,
+      0.710938
     ]
   },
   "Mat_Trim_3_Green": {
     "opt_mat": "Mat_Opt_PBR",
     "mode": "swatch",
     "uv": [
-      0.269531,
-      0.289062,
-      0.355469,
-      0.460938
+      0.394531,
+      0.539062,
+      0.480469,
+      0.710938
     ]
   },
   "Mat_Trim_4_Yellow": {
     "opt_mat": "Mat_Opt_PBR",
     "mode": "swatch",
     "uv": [
-      0.394531,
-      0.289062,
-      0.480469,
-      0.460938
+      0.519531,
+      0.539062,
+      0.605469,
+      0.710938
     ]
   },
   "Mat_Trim_5_Pink": {
     "opt_mat": "Mat_Opt_PBR",
     "mode": "swatch",
     "uv": [
-      0.519531,
-      0.289062,
-      0.605469,
-      0.460938
+      0.644531,
+      0.539062,
+      0.730469,
+      0.710938
+    ]
+  },
+  "Mat_Cockpit_WallSteel": {
+    "opt_mat": "Mat_Opt_WallSteel",
+    "mode": "tile",
+    "uv_scale": 0.85,
+    "uv": [
+      0.0,
+      0.0,
+      1.0,
+      1.0
+    ]
+  },
+  "Mat_Cockpit_WallSage": {
+    "opt_mat": "Mat_Opt_WallSage",
+    "mode": "tile",
+    "uv_scale": 0.85,
+    "uv": [
+      0.0,
+      0.0,
+      1.0,
+      1.0
+    ]
+  },
+  "Mat_Cockpit_WallLight": {
+    "opt_mat": "Mat_Opt_AnodizedSilver",
+    "mode": "tile",
+    "uv_scale": 1.1,
+    "uv": [
+      0.0,
+      0.0,
+      1.0,
+      1.0
+    ]
+  },
+  "Mat_Cockpit_PlaqueWhite": {
+    "opt_mat": "Mat_Opt_AnodizedSilver",
+    "mode": "tile",
+    "uv_scale": 1.1,
+    "uv": [
+      0.0,
+      0.0,
+      1.0,
+      1.0
+    ]
+  },
+  "Mat_Cockpit_ConsoleDeck": {
+    "opt_mat": "Mat_Opt_AnodizedSilver",
+    "mode": "tile",
+    "uv_scale": 1.25,
+    "uv": [
+      0.0,
+      0.0,
+      1.0,
+      1.0
+    ]
+  },
+  "Mat_Cockpit_WallDark": {
+    "opt_mat": "Mat_Opt_ConsoleGunmetal",
+    "mode": "tile",
+    "uv_scale": 1.5,
+    "uv": [
+      0.0,
+      0.0,
+      1.0,
+      1.0
+    ]
+  },
+  "Mat_Cockpit_ConsoleBody": {
+    "opt_mat": "Mat_Opt_ConsoleGunmetal",
+    "mode": "tile",
+    "uv_scale": 1.35,
+    "uv": [
+      0.0,
+      0.0,
+      1.0,
+      1.0
+    ]
+  },
+  "Mat_Cockpit_FloorDeck": {
+    "opt_mat": "Mat_Opt_FloorDeck",
+    "mode": "tile",
+    "uv_scale": 1.25,
+    "uv": [
+      0.0,
+      0.0,
+      1.0,
+      1.0
+    ]
+  },
+  "Mat_Cockpit_ChairLeather": {
+    "opt_mat": "Mat_Opt_CaptainLeather",
+    "mode": "tile",
+    "uv_scale": 2.6,
+    "uv": [
+      0.0,
+      0.0,
+      1.0,
+      1.0
+    ]
+  },
+  "Mat_Cockpit_Chrome": {
+    "opt_mat": "Mat_Opt_MachinedChrome",
+    "mode": "tile",
+    "uv_scale": 2.2,
+    "uv": [
+      0.0,
+      0.0,
+      1.0,
+      1.0
+    ]
+  },
+  "Mat_Cockpit_EmeraldGlass": {
+    "opt_mat": "Mat_Opt_EmeraldGlass",
+    "mode": "passthrough",
+    "uv": [
+      0.0,
+      0.0,
+      1.0,
+      1.0
+    ]
+  },
+  "Mat_Tex_SWP34Deck": {
+    "opt_mat": "Mat_Opt_Deck_SWP34",
+    "mode": "passthrough",
+    "uv": [
+      0.0,
+      0.0,
+      1.0,
+      1.0
+    ]
+  },
+  "Mat_Tex_TN02Deck": {
+    "opt_mat": "Mat_Opt_Deck_TN02",
+    "mode": "passthrough",
+    "uv": [
+      0.0,
+      0.0,
+      1.0,
+      1.0
+    ]
+  },
+  "Mat_Tex_PoliceCrest": {
+    "opt_mat": "Mat_Opt_PoliceCrest",
+    "mode": "passthrough",
+    "uv": [
+      0.0,
+      0.0,
+      1.0,
+      1.0
     ]
   },
   "Mat_LED_Ceiling_H": {
-    "opt_mat": "Mat_Opt_LED",
+    "opt_mat": "Mat_Opt_LED_Ceiling",
     "mode": "swatch",
     "uv": [
       0.019531,
@@ -220,7 +300,7 @@
     ]
   },
   "Mat_LED_WaffleCorner": {
-    "opt_mat": "Mat_Opt_LED",
+    "opt_mat": "Mat_Opt_LED_Ceiling",
     "mode": "swatch",
     "uv": [
       0.144531,
@@ -230,7 +310,7 @@
     ]
   },
   "Mat_LED_Ceiling_Strip": {
-    "opt_mat": "Mat_Opt_LED",
+    "opt_mat": "Mat_Opt_LED_Ceiling",
     "mode": "swatch",
     "uv": [
       0.269531,
@@ -240,7 +320,7 @@
     ]
   },
   "Mat_LED_Crest_Halo": {
-    "opt_mat": "Mat_Opt_LED",
+    "opt_mat": "Mat_Opt_LED_Ceiling",
     "mode": "swatch",
     "uv": [
       0.394531,
@@ -250,7 +330,7 @@
     ]
   },
   "Mat_LED_ButtonRed": {
-    "opt_mat": "Mat_Opt_LED",
+    "opt_mat": "Mat_Opt_LED_Console",
     "mode": "swatch",
     "uv": [
       0.519531,
@@ -260,7 +340,7 @@
     ]
   },
   "Mat_LED_ButtonOrange": {
-    "opt_mat": "Mat_Opt_LED",
+    "opt_mat": "Mat_Opt_LED_Console",
     "mode": "swatch",
     "uv": [
       0.644531,
@@ -270,7 +350,7 @@
     ]
   },
   "Mat_LED_ButtonGreen": {
-    "opt_mat": "Mat_Opt_LED",
+    "opt_mat": "Mat_Opt_LED_Console",
     "mode": "swatch",
     "uv": [
       0.769531,
@@ -280,7 +360,7 @@
     ]
   },
   "Mat_LED_ButtonWhite": {
-    "opt_mat": "Mat_Opt_LED",
+    "opt_mat": "Mat_Opt_LED_Console",
     "mode": "swatch",
     "uv": [
       0.894531,
@@ -290,23 +370,13 @@
     ]
   },
   "Mat_LED_AmberLouver": {
-    "opt_mat": "Mat_Opt_LED",
+    "opt_mat": "Mat_Opt_LED_Console",
     "mode": "swatch",
     "uv": [
       0.019531,
       0.078125,
       0.105469,
       0.421875
-    ]
-  },
-  "Mat_Tex_SWP34Deck": {
-    "opt_mat": "Mat_Opt_Deck_SWP34",
-    "mode": "rect",
-    "uv": [
-      0.000488,
-      0.454102,
-      0.663574,
-      0.999023
     ]
   },
   "Mat_Tex_RightStatus": {
@@ -320,23 +390,23 @@
     ]
   },
   "Mat_Tex_OverheadMonA": {
-    "opt_mat": "Mat_Opt_Screens_Room",
+    "opt_mat": "Mat_Opt_OverheadCRTs",
+    "mode": "rect",
+    "uv": [
+      0.000488,
+      0.59082,
+      0.655762,
+      0.999023
+    ]
+  },
+  "Mat_Tex_OverheadMonB": {
+    "opt_mat": "Mat_Opt_OverheadCRTs",
     "mode": "rect",
     "uv": [
       0.000488,
       0.204102,
-      0.374512,
-      0.436523
-    ]
-  },
-  "Mat_Tex_OverheadMonB": {
-    "opt_mat": "Mat_Opt_Screens_Room",
-    "mode": "rect",
-    "uv": [
-      0.383301,
-      0.227539,
-      0.663574,
-      0.436523
+      0.655762,
+      0.569336
     ]
   },
   "Mat_Tex_Num1_Red": {
@@ -429,22 +499,12 @@
       0.466797
     ]
   },
-  "Mat_Tex_PoliceCrest": {
-    "opt_mat": "Mat_Opt_SilverDecals",
-    "mode": "rect",
-    "uv": [
-      0.000977,
-      0.001953,
-      0.499023,
-      0.998047
-    ]
-  },
   "Mat_Tex_PedestalSPD": {
     "opt_mat": "Mat_Opt_SilverDecals",
     "mode": "rect",
     "uv": [
-      0.516602,
-      0.349609,
+      0.016602,
+      0.251953,
       0.983398,
       0.748047
     ]

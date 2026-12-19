@@ -57,6 +57,7 @@ enum ActionState {
 	RISING_FANG, SPIN_BACK_SLASH, CROSS_X_EXEC,
 	TACTICAL_DODGE, UNARMED_ROUNDHOUSE, SWORD_THRUST, PARRY_RIPOSTE
 }
+static var _ACTION_STATE_NAMES: PackedStringArray = PackedStringArray(ActionState.keys())
 
 var is_active := true
 var showcase_mode := false
@@ -72,13 +73,19 @@ var walk_speed := 4.2
 var run_speed := 8.2
 var jump_speed := 7.8
 var gravity := 22.0
-var camera_env_mode := 0 # 0=OUTDOOR, 1=INDOOR_HQ, 2=ELEVATOR
+var camera_env_mode := 0 # 0=OUTDOOR, 1=INDOOR_HQ, 2=ELEVATOR, 3=B1_HANGAR_VAULT
 var on_hq_metal_floor := false
 var _prev_move_anim_pos := -1.0
 var _prev_move_anim_name := ""
 var _prev_horiz_spd := 0.0
 var _was_on_floor := true
 var _last_air_vy := 0.0
+var _air_time := 0.0
+var _elev_ride_active := false
+var _elev_ride_floor_y := 0.0
+var _elev_ride_vel_y := 0.0
+var _cam_arm_cur_len := 3.7
+var _cam_3p_near_hidden := false
 var floor_surface := "asphalt"
 var _cam_land_dip := 0.0
 var _impact_flash_light: OmniLight3D = null
@@ -89,6 +96,16 @@ var cam_yaw := 0.0
 var cam_pitch := -0.14
 var cam_dist := 3.7
 var cam_dist_target := 3.7
+var _cam_yaw_vis := 0.0
+var _cam_pitch_vis := -0.14
+var _cam_strafe_lead := 0.0
+var _cam_mouse_idle_t := 0.0
+var freelook_active := false
+var _freelook_override := false
+var _freelook_yaw_off := 0.0
+var _freelook_pitch_off := 0.0
+var _coyote_timer := 0.0
+var _jump_buffer_timer := 0.0
 var shake_strength := 0.0
 
 # Combat 2.0 Cooldowns, Buffs & Counters
@@ -120,6 +137,8 @@ var _model_root: Node3D
 var _3p_meshes: Array[MeshInstance3D] = []
 var _3p_shadow_proxy: MeshInstance3D = null
 var _vfx_mesh_tracer_cyl: CylinderMesh = null
+var _tracer_pool: Array[Dictionary] = []
+var _tracer_pool_cursor := 0
 var _anim: AnimationPlayer
 var _skel: Skeleton3D
 var _head_bone_idx := -1
@@ -130,8 +149,8 @@ var _current_clip := ""
 # Pre-cached shared VFX meshes & shaders (0 runtime Shader.new / Mesh allocations mid-fight!)
 var _vfx_mesh_crescent: ArrayMesh
 var _vfx_mesh_whirl_arc: ArrayMesh
-var _vfx_mesh_pressure_disc: PlaneMesh
-var _vfx_mesh_scuff_plane: PlaneMesh
+var _vfx_mesh_pressure_disc: Mesh
+var _vfx_mesh_scuff_plane: Mesh
 var _vfx_mesh_pyro_sph: SphereMesh
 var _vfx_mesh_spark_ray: BoxMesh
 var _vfx_mesh_spark_flare: PlaneMesh
@@ -157,6 +176,15 @@ var _hand_l_attach: BoneAttachment3D
 var _foot_r_attach: BoneAttachment3D
 var _license_attach: BoneAttachment3D
 var _license_aura: Node3D = null
+var police_alert_boost := 0.0
+var env_night_factor := 0.0
+var is_indoors := false
+var _police_rig: SpdPoliceLightKit.PoliceLightRig = null
+var _police_nodes: Array[Node3D] = []
+var _sword_aura_root: Node3D = null
+var _sword_aura_mat: ShaderMaterial = null
+var _sword_light: OmniLight3D = null
+var _commander_rim_light: OmniLight3D = null
 
 var _slash_vfx: MeshInstance3D
 var _slash_mat: ShaderMaterial
@@ -342,8 +370,13 @@ func _ready() -> void:
 	collision_layer = 2
 	collision_mask = 1 | 4 | 16
 	floor_max_angle = deg_to_rad(48.0)
-	floor_snap_length = 0.45
+	floor_snap_length = 0.56
 	floor_stop_on_slope = true
+	floor_constant_speed = true
+	floor_block_on_wall = true
+	wall_min_slide_angle = deg_to_rad(4.0)
+	max_slides = 8
+	safe_margin = 0.016
 
 	var col := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
@@ -407,6 +440,15 @@ func set_hero_role(role: String) -> void:
 	_foot_r_attach = null
 	_license_attach = null
 	_license_aura = null
+	_police_rig = null
+	for pn in _police_nodes:
+		if is_instance_valid(pn):
+			pn.queue_free()
+	_police_nodes.clear()
+	_sword_aura_root = null
+	_sword_aura_mat = null
+	_sword_light = null
+	_commander_rim_light = null
 	if _fp_viewmodel != null and is_instance_valid(_fp_viewmodel):
 		_fp_viewmodel.queue_free()
 	_fp_viewmodel = null
@@ -524,13 +566,20 @@ func _load_character_glb() -> void:
 			"pilot_fire": ["AN_DekaMaster_Pilot_Fire_Volcanic", true],
 			"pilot_brace": ["AN_DekaMaster_Pilot_Brace_Impact", false],
 		}
+	var loop_by_anim: Dictionary = {}
 	for k in map_defs.keys():
 		var info: Array = map_defs[k]
 		var resolved := GlbLoaderUtil.resolve_anim_name(_anim, info[0])
 		_clips[k] = resolved
-		GlbLoaderUtil.set_anim_loop(_anim, resolved, info[1])
+		if resolved != &"":
+			loop_by_anim[resolved] = bool(loop_by_anim.get(resolved, false)) or bool(info[1])
+	for resolved_an in loop_by_anim.keys():
+		GlbLoaderUtil.set_anim_loop(_anim, resolved_an, bool(loop_by_anim[resolved_an]))
 
 	_3p_meshes = GlbLoaderUtil.find_all_meshes(_model_root)
+	for mi_h in _3p_meshes:
+		if is_instance_valid(mi_h):
+			mi_h.layers |= 2
 	_3p_shadow_proxy = GlbLoaderUtil.build_merged_shadow_proxy(_model_root)
 
 	if _skel != null:
@@ -544,6 +593,7 @@ func _load_character_glb() -> void:
 			_license_attach = _mk_bone_attach("weapon_license")
 			_build_license_holo_aura()
 		_setup_weapon_bone_lock()
+		_build_commander_police_lights()
 
 	print("%s_CONTROLLER_OK: clips=%d head_bone=%d meshes=%d" % ["DEKARED" if is_dekared() else "DEKAMASTER", _clips.size(), _head_bone_idx, _3p_meshes.size()])
 
@@ -615,17 +665,25 @@ func _setup_cameras() -> void:
 
 	_spring_arm = SpringArm3D.new()
 	_spring_arm.spring_length = cam_dist
-	_spring_arm.collision_mask = 1
-	_spring_arm.margin = 0.25
+	_spring_arm.collision_mask = 1 | 16
+	var arm_sph := SphereShape3D.new()
+	arm_sph.radius = 0.18
+	_spring_arm.shape = arm_sph
+	_spring_arm.margin = 0.05
 	_spring_arm.position = Vector3(0.32, 0.0, 0.0)
 	_spring_pivot.add_child(_spring_arm)
+	var arm_probe := Node3D.new()
+	arm_probe.name = "SpringArmProbe"
+	_spring_arm.add_child(arm_probe)
 
 	_cam_3p = Camera3D.new()
 	_cam_3p.name = "Cam_DekaMaster_3P"
 	_cam_3p.fov = 62.0
 	_cam_3p.near = 0.08
 	_cam_3p.far = 1600.0
-	_spring_arm.add_child(_cam_3p)
+	_cam_3p.position = Vector3(0.32, 0.0, cam_dist)
+	_spring_pivot.add_child(_cam_3p)
+	_cam_arm_cur_len = cam_dist
 
 	_cam_1p = Camera3D.new()
 	_cam_1p.name = "Cam_DekaMaster_1P"
@@ -816,9 +874,126 @@ func _build_license_holo_aura() -> void:
 	streak.material_override = m_red; streak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_license_aura.add_child(streak)
 	var lgt := OmniLight3D.new()
-	lgt.light_color = Color(0.32, 0.92, 1.0); lgt.light_energy = 0.45; lgt.omni_range = 1.25; lgt.shadow_enabled = false
+	lgt.light_color = Color(0.32, 0.92, 1.0); lgt.light_energy = 1.45; lgt.omni_range = 2.6; lgt.shadow_enabled = false
 	lgt.position = Vector3(0.0, 0.05, 0.06)
 	_license_aura.add_child(lgt)
+	# S.P.D. Master License O/X Court Projection Cone & Dual Police Strobe Glints!
+	SpdPoliceLightKit._ensure_meshes()
+	var cone_mi := SpdPoliceLightKit._prep_vfx_mi(MeshInstance3D.new(), 120.0)
+	cone_mi.mesh = SpdPoliceLightKit._cone_mesh
+	cone_mi.material_override = SpdPoliceLightKit._mk_strobe_mat(1, SpdPoliceLightKit.COL_SPD_CYAN, 0.55, 2.0, 2.0)
+	cone_mi.position = Vector3(0.0, 0.05, 0.04)
+	cone_mi.scale = Vector3(0.34, 0.34, 1.45)
+	cone_mi.rotation_degrees = Vector3(0.0, 180.0, 0.0)
+	_license_aura.add_child(cone_mi)
+
+
+func _build_commander_police_lights() -> void:
+	## Deep Tokusatsu S.P.D. Police Lights & Optical Energy Rig for Commander DekaMaster #100 (and DekaRed #01)!
+	## 100% bone-aligned via SpdPoliceLightKit.attach_bone_aligned -> zero bone-roll mismatch, zero FPS drag!
+	if _skel == null:
+		return
+	_police_rig = SpdPoliceLightKit.PoliceLightRig.new()
+	var is_red := is_dekared()
+	var col_primary := SpdPoliceLightKit.COL_POLICE_RED if is_red else SpdPoliceLightKit.COL_SPD_CYAN
+	var col_gold := SpdPoliceLightKit.COL_GOLD_REACTOR
+
+	# 1. Helmet Visor & Dual Ear-Pod S.P.D. Police Micro-Strobes (attached to `head`, human-scale precision!)
+	var hd_anc := SpdPoliceLightKit.attach_bone_aligned(self, _skel, "head", Vector3(0.0, 1.66, 0.0))
+	_police_nodes.append(hd_anc)
+	_police_rig.add_strobe_glint(hd_anc, Vector3(-0.105, 0.02, -0.01), SpdPoliceLightKit.COL_POLICE_RED,  Vector2(0.088, 0.046), 2.1, 8.2, 0.0, 0, 160.0)
+	_police_rig.add_strobe_glint(hd_anc, Vector3( 0.105, 0.02, -0.01), SpdPoliceLightKit.COL_POLICE_BLUE, Vector2(0.088, 0.046), 2.1, 8.2, 0.5, 0, 160.0)
+	_police_rig.add_strobe_glint(hd_anc, Vector3(0.0, 0.01, -0.135), col_primary, Vector2(0.115, 0.045), 1.65, 3.2, 0.2, 1, 140.0)
+	_police_rig.add_strobe_glint(hd_anc, Vector3(0.0, 0.072, -0.055), col_gold,   Vector2(0.082, 0.042), 1.55, 2.8, 0.6, 1, 140.0)
+
+	# 2. Chest #100 / #01 S.P.D. Badge Emblem Reactor Pulse + Dual Collar Strobe Micro-LEDs (attached to `chest`)
+	var ch_anc := SpdPoliceLightKit.attach_bone_aligned(self, _skel, "chest", Vector3(0.0, 1.38, 0.0))
+	_police_nodes.append(ch_anc)
+	_police_rig.add_strobe_glint(ch_anc, Vector3(0.0, 0.02, -0.162), col_gold, Vector2(0.115, 0.058), 1.9, 3.6, 0.0, 1, 180.0, col_primary)
+	_police_rig.add_strobe_glint(ch_anc, Vector3(-0.105, 0.085, -0.125), SpdPoliceLightKit.COL_POLICE_RED,  Vector2(0.082, 0.044), 2.1, 8.2, 0.0, 0, 180.0)
+	_police_rig.add_strobe_glint(ch_anc, Vector3( 0.105, 0.085, -0.125), SpdPoliceLightKit.COL_POLICE_BLUE, Vector2(0.082, 0.044), 2.1, 8.2, 0.5, 0, 180.0)
+
+	# 3. Dual Shoulder Pauldron S.P.D. Optical Micro-Patolamp Glints (no protruding cylinder nubs on human suit!)
+	var sh_l_anc := SpdPoliceLightKit.attach_bone_aligned(self, _skel, "L_clavicle", Vector3(-0.185, 1.485, 0.0))
+	var sh_r_anc := SpdPoliceLightKit.attach_bone_aligned(self, _skel, "R_clavicle", Vector3( 0.185, 1.485, 0.0))
+	_police_nodes.append(sh_l_anc); _police_nodes.append(sh_r_anc)
+	_police_rig.add_rotating_beacon(sh_l_anc, Vector3(0.0, 0.015, 0.0), SpdPoliceLightKit.COL_POLICE_RED,  0.0, 0.34, 0.075,  6.8, 0.0, false, 160.0, -4.0, 0.14, 0.095, true)
+	_police_rig.add_rotating_beacon(sh_r_anc, Vector3(0.0, 0.015, 0.0), SpdPoliceLightKit.COL_POLICE_BLUE, 0.0, 0.34, 0.075, -6.8, 1.5, false, 160.0, -4.0, 0.14, 0.095, true)
+
+	# 4. Belt / Back S.P.D. Commander Rear Patrol Micro-Strobes (readable cleanly in 3P gameplay!)
+	var pel_anc := SpdPoliceLightKit.attach_bone_aligned(self, _skel, "pelvis", Vector3(0.0, 0.98, 0.0))
+	_police_nodes.append(pel_anc)
+	_police_rig.add_strobe_glint(pel_anc, Vector3(0.0, 0.04, -0.152), col_gold, Vector2(0.092, 0.048), 1.8, 4.2, 0.3, 1, 160.0)
+	_police_rig.add_strobe_glint(pel_anc, Vector3(-0.095, 0.38, 0.142), SpdPoliceLightKit.COL_POLICE_RED,  Vector2(0.095, 0.048), 2.1, 8.2, 0.0, 0, 180.0)
+	_police_rig.add_strobe_glint(pel_anc, Vector3( 0.095, 0.38, 0.142), SpdPoliceLightKit.COL_POLICE_BLUE, Vector2(0.095, 0.048), 2.1, 8.2, 0.5, 0, 180.0)
+
+	# 5. D-Sword Vega / D-Magnum Optical Energy Aura & Dynamic Blade Rim Light (attached to _sword_attach!)
+	if _sword_attach != null:
+		_sword_aura_root = Node3D.new()
+		_sword_aura_root.name = "CommanderWeaponOpticalAura"
+		_sword_attach.add_child(_sword_aura_root)
+		SpdPoliceLightKit._ensure_meshes()
+		_sword_aura_mat = SpdPoliceLightKit._mk_strobe_mat(0, col_primary, 1.4, 2.8, 2.0)
+		var g_pos := Vector3(0.0, 0.04, -0.14) if is_red else Vector3(0.0, 0.56, 0.0)
+		var g_sz := Vector2(0.24, 0.12) if is_red else Vector2(0.16, 0.84)
+		for ry in [0.0, 90.0]:
+			var sfl := SpdPoliceLightKit._prep_vfx_mi(MeshInstance3D.new(), 140.0)
+			sfl.mesh = SpdPoliceLightKit._flare_mesh
+			sfl.material_override = _sword_aura_mat
+			sfl.position = g_pos
+			sfl.scale = Vector3(g_sz.x, g_sz.y, 1.0)
+			sfl.rotation_degrees = Vector3(0.0, ry, 0.0)
+			_sword_aura_root.add_child(sfl)
+		# Anubian Dog-Guard Ruby-Gold Sparkle Glint centered neatly on crossguard emblem!
+		if not is_red:
+			_police_rig.add_strobe_glint(_sword_aura_root, Vector3(0.0, 0.195, 0.0), SpdPoliceLightKit.COL_POLICE_RED, Vector2(0.105, 0.056), 1.85, 5.2, 0.4, 1, 140.0, col_gold)
+		_sword_light = OmniLight3D.new()
+		_sword_light.position = g_pos
+		_sword_light.light_color = col_primary
+		_sword_light.light_energy = 1.15
+		_sword_light.omni_range = 3.8
+		_sword_light.shadow_enabled = false
+		_sword_light.visible = false
+		_sword_aura_root.add_child(_sword_light)
+
+	# 6. Ground Alternating Red/Blue Police Bounce Pool + 1 Single Lightweight Dynamic Commander Police Rim OmniLight!
+	var g_root := Node3D.new()
+	g_root.name = "CommanderPoliceGroundFX"
+	if _model_root != null and is_instance_valid(_model_root):
+		_model_root.add_child(g_root)
+	else:
+		add_child(g_root)
+	_police_nodes.append(g_root)
+	_police_rig.add_ground_pool(g_root, Vector3(0.0, 0.07, 0.0), SpdPoliceLightKit.COL_POLICE_RED, 2.0, 0.20, 8.2, 0.0, SpdPoliceLightKit.COL_POLICE_BLUE, 140.0)
+	_commander_rim_light = _police_rig.add_dynamic_omni(g_root, Vector3(0.0, 1.55, 0.22), SpdPoliceLightKit.COL_POLICE_RED, 1.25, 5.6, 8.2, 0.0, SpdPoliceLightKit.COL_POLICE_BLUE)
+
+
+func _step_commander_police_lights(delta: float) -> void:
+	if _police_rig == null:
+		return
+	var vis_3p := (not is_first_person) and visible and (is_active or showcase_mode)
+	var ext_fx_on := vis_3p and (not is_indoors)
+	var boost := clampf(police_alert_boost + (0.55 if _speed_buff_timer > 0.0 else 0.0) + (0.45 if state == ActionState.VEGA_IMPULSE or state == ActionState.JUDGEMENT_TIME or state == ActionState.EMERGENCY_HENSHIN else 0.0), 0.0, 1.2)
+	for pn in _police_nodes:
+		if is_instance_valid(pn):
+			pn.visible = ext_fx_on
+	_police_rig.step(delta, _time, boost, env_night_factor, ext_fx_on)
+	if _sword_aura_root != null and is_instance_valid(_sword_aura_root):
+		var sw_on := vis_3p and (weapon_drawn or state == ActionState.VEGA_IMPULSE or state == ActionState.SWORD_SLASH)
+		_sword_aura_root.visible = sw_on
+		if sw_on and _sword_aura_mat != null:
+			var g01 := clampf(vega_gauge / 100.0, 0.0, 1.0)
+			var day_scale := lerpf(0.18, 1.0, clampf(env_night_factor * 1.4 + police_alert_boost * 0.55 + (1.0 if state == ActionState.VEGA_IMPULSE else 0.0), 0.0, 1.0))
+			var base_col := SpdPoliceLightKit.COL_POLICE_RED if is_dekared() else SpdPoliceLightKit.COL_SPD_CYAN.lerp(SpdPoliceLightKit.COL_GOLD_REACTOR, g01 * 0.28)
+			var surge := (0.95 + 1.25 * g01) * day_scale * (1.35 if _speed_buff_timer > 0.0 or state == ActionState.VEGA_IMPULSE else 1.0) * (0.85 + 0.15 * sin(_time * 14.0))
+			_sword_aura_mat.set_shader_parameter("light_color", base_col)
+			_sword_aura_mat.set_shader_parameter("intensity", surge)
+			if _sword_light != null:
+				_sword_light.visible = ext_fx_on and day_scale > 0.28
+				_sword_light.light_color = base_col
+				_sword_light.light_energy = (0.55 + 1.05 * g01) * day_scale * (1.0 + env_night_factor * 0.45)
+		elif _sword_light != null:
+			_sword_light.visible = false
 
 
 func _setup_vfx_cache() -> void:
@@ -918,8 +1093,8 @@ func _setup_vfx_cache() -> void:
 	st_p.generate_normals()
 	_vfx_mesh_plunge_blade = st_p.commit()
 
-	_vfx_mesh_pressure_disc = PlaneMesh.new(); _vfx_mesh_pressure_disc.size = Vector2(2.2, 2.2)
-	_vfx_mesh_scuff_plane = PlaneMesh.new(); _vfx_mesh_scuff_plane.size = Vector2(3.6, 3.6)
+	_vfx_mesh_pressure_disc = GlbLoaderUtil.get_tight_oct_plane_mesh(Vector2(2.2, 2.2), true)
+	_vfx_mesh_scuff_plane = GlbLoaderUtil.get_tight_oct_plane_mesh(Vector2(3.6, 3.6), true)
 	_vfx_mesh_pyro_sph = SphereMesh.new(); _vfx_mesh_pyro_sph.radius = 1.45; _vfx_mesh_pyro_sph.height = 2.9; _vfx_mesh_pyro_sph.radial_segments = 14; _vfx_mesh_pyro_sph.rings = 8
 	_vfx_mesh_spark_ray = BoxMesh.new(); _vfx_mesh_spark_ray.size = Vector3(0.016, 0.68, 0.016)
 	_vfx_mesh_spark_flare = PlaneMesh.new(); _vfx_mesh_spark_flare.size = Vector2(1.45, 0.14)
@@ -1045,6 +1220,8 @@ func _setup_lock_marker() -> void:
 
 func set_active_mode(active: bool) -> void:
 	showcase_mode = false
+	_elev_ride_active = false
+	_elev_ride_vel_y = 0.0
 	is_active = active
 	visible = active
 	set_physics_process(active)
@@ -1064,12 +1241,39 @@ func set_active_mode(active: bool) -> void:
 		if _slash_vfx_b != null and is_instance_valid(_slash_vfx_b): _slash_vfx_b.visible = false
 		if _license_aura != null and is_instance_valid(_license_aura): _license_aura.visible = false
 		if _lock_marker != null and is_instance_valid(_lock_marker): _lock_marker.visible = false
+		_clear_pooled_vfx()
+
+
+func _clear_pooled_vfx() -> void:
+	for entry in _tracer_pool:
+		entry["t"] = 0.0
+		if is_instance_valid(entry.get("mi")): (entry["mi"] as MeshInstance3D).visible = false
+	for sb in _spark_burst_pool:
+		sb["t"] = 0.0
+		if is_instance_valid(sb.get("root")): (sb["root"] as Node3D).visible = false
+	for rd in _ring_disc_pool:
+		rd["t"] = -1.0
+		if is_instance_valid(rd.get("mi")): (rd["mi"] as MeshInstance3D).visible = false
+	for sc in _ring_scuff_pool:
+		sc["t"] = -1.0
+		if is_instance_valid(sc.get("mi")): (sc["mi"] as MeshInstance3D).visible = false
+	for dp in _ring_dust_pool:
+		dp["t"] = -1.0
+		if is_instance_valid(dp.get("mi")): (dp["mi"] as MeshInstance3D).visible = false
+	for bs in _blade_sweep_pool:
+		bs["t"] = -1.0
+		if is_instance_valid(bs.get("root")): (bs["root"] as Node3D).visible = false
+	if _impact_flash_light != null and is_instance_valid(_impact_flash_light):
+		_impact_flash_light.visible = false
+		_impact_flash_t = 0.0
 
 
 func set_showcase_preview_mode(enabled: bool) -> void:
 	## Live Role-Selection Hub Turntable Mode: animations, rigid weapon-in-hand bone locks & preview actions run smoothly with 0 movement/combat collision!
 	showcase_mode = enabled
 	if enabled:
+		_elev_ride_active = false
+		_elev_ride_vel_y = 0.0
 		is_active = false
 		qa_pose_locked = false
 		visible = true
@@ -1164,6 +1368,7 @@ func _apply_camera_mode() -> void:
 		if _fp_viewmodel: _fp_viewmodel.visible = true
 	else:
 		_cam_3p.current = true
+		_cam_3p_near_hidden = false
 		_set_3p_meshes_shadow_only(false)
 		_set_head_hidden(false)
 		if _fp_viewmodel: _fp_viewmodel.visible = false
@@ -1187,6 +1392,12 @@ func _set_head_hidden(hidden: bool) -> void:
 	_skel.set_bone_pose_scale(_head_bone_idx, Vector3(0.001, 0.001, 0.001) if hidden else Vector3.ONE)
 
 
+func set_elevator_ride_state(active: bool, floor_world_y: float, vel_y: float) -> void:
+	_elev_ride_active = active
+	_elev_ride_floor_y = floor_world_y
+	_elev_ride_vel_y = vel_y
+
+
 func set_camera_context(env_mode: int) -> void:
 	camera_env_mode = env_mode
 
@@ -1194,8 +1405,11 @@ func set_camera_context(env_mode: int) -> void:
 func trigger_jump() -> void:
 	if not is_active or _is_busy_combat():
 		return
-	if is_on_floor():
+	_jump_buffer_timer = 0.14
+	if is_on_floor() or _coyote_timer > 0.0:
 		velocity.y = jump_speed
+		_coyote_timer = 0.0
+		_jump_buffer_timer = 0.0
 		if sfx: sfx.play_sfx("phantom_dash", -9.5, 0.05, 1.24)
 
 
@@ -1203,11 +1417,31 @@ func get_active_camera() -> Camera3D:
 	return _cam_1p if is_first_person else _cam_3p
 
 
+func is_freelook_active() -> bool:
+	return _freelook_override or Input.is_key_pressed(KEY_ALT)
+
+
+var user_fov_offset := 0.0
+var user_shake_scale := 1.0
+
+
 func handle_mouse_motion(rel: Vector2) -> void:
 	if not is_active:
 		return
-	cam_yaw -= rel.x * 0.0032
-	cam_pitch = clampf(cam_pitch - rel.y * 0.0028, -1.02 if is_first_person else -0.95, 0.92 if is_first_person else 0.72)
+	_cam_mouse_idle_t = 0.0
+	if is_freelook_active():
+		freelook_active = true
+		if is_first_person:
+			_freelook_yaw_off = clampf(_freelook_yaw_off - rel.x * 0.0032, deg_to_rad(-128.0), deg_to_rad(128.0))
+			var tgt_p1 := clampf(cam_pitch + _freelook_pitch_off - rel.y * 0.0028, -1.04, 1.04)
+			_freelook_pitch_off = tgt_p1 - cam_pitch
+		else:
+			_freelook_yaw_off = wrapf(_freelook_yaw_off - rel.x * 0.0034, -PI, PI)
+			var tgt_p3 := clampf(cam_pitch + _freelook_pitch_off - rel.y * 0.0028, -1.12, 1.02)
+			_freelook_pitch_off = tgt_p3 - cam_pitch
+		return
+	cam_yaw -= rel.x * 0.0030
+	cam_pitch = clampf(cam_pitch - rel.y * 0.0026, -1.02 if is_first_person else -0.95, 0.92 if is_first_person else 0.72)
 
 
 func handle_zoom(delta_dist: float) -> void:
@@ -1258,13 +1492,14 @@ func toggle_lock_on() -> void:
 		if _lock_marker: _lock_marker.visible = false
 		voice_line_triggered.emit("VISOR S.P.D.", "Đã hủy khóa mục tiêu.")
 		return
-	var best := find_nearest_enemy(44.0 if is_dekared() else 32.0)
+	var scan_r := 44.0 if is_dekared() else 32.0
+	var best := find_nearest_enemy(scan_r)
 	if best != null:
 		lock_target = best
 		if sfx: sfx.play_sfx("hq_console_beep", -6.0, 0.02, 1.32)
 		voice_line_triggered.emit("VISOR S.P.D.", "KHÓA MỤC TIÊU: %s!" % str(best.get("display_name") if best.get("display_name") != null else "ALIENIZER"))
 	else:
-		voice_line_triggered.emit("VISOR S.P.D.", "Không có kẻ địch trong tầm quét 32m.")
+		voice_line_triggered.emit("VISOR S.P.D.", "Không có kẻ địch trong tầm quét %dm." % int(scan_r))
 
 
 func trigger_toggle_sword() -> void:
@@ -1485,10 +1720,10 @@ func trigger_tactical_dodge() -> void:
 	_dodge_cd = 2.0
 	_iframe_timer = 0.48
 	var inp := Vector2.ZERO
-	if Input.is_key_pressed(KEY_W): inp.y -= 1.0
-	if Input.is_key_pressed(KEY_S): inp.y += 1.0
-	if Input.is_key_pressed(KEY_A): inp.x -= 1.0
-	if Input.is_key_pressed(KEY_D): inp.x += 1.0
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP): inp.y -= 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN): inp.y += 1.0
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): inp.x -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): inp.x += 1.0
 	if inp.length_squared() > 0.01:
 		var cb := Basis(Vector3.UP, cam_yaw)
 		_dash_dir = (cb * Vector3(inp.x, 0.0, inp.y)).normalized()
@@ -1555,10 +1790,10 @@ func trigger_phantom_dash() -> void:
 	_iframe_timer = 0.36
 	_dash_ghost_cd = 0.0
 	var inp := Vector2.ZERO
-	if Input.is_key_pressed(KEY_W): inp.y -= 1.0
-	if Input.is_key_pressed(KEY_S): inp.y += 1.0
-	if Input.is_key_pressed(KEY_A): inp.x -= 1.0
-	if Input.is_key_pressed(KEY_D): inp.x += 1.0
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP): inp.y -= 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN): inp.y += 1.0
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): inp.x -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): inp.x += 1.0
 	if inp.length_squared() > 0.01:
 		var cb := Basis(Vector3.UP, cam_yaw)
 		_dash_dir = (cb * Vector3(inp.x, 0.0, inp.y)).normalized()
@@ -1799,6 +2034,7 @@ func _play_clip(key: String, blend: float = 0.14, force_restart: bool = false) -
 func _physics_process(delta: float) -> void:
 	if showcase_mode:
 		_time += delta
+		_step_commander_police_lights(delta)
 		if _license_aura != null and is_instance_valid(_license_aura):
 			_license_aura.visible = (state == ActionState.JUDGEMENT_TIME or state == ActionState.EMERGENCY_HENSHIN)
 		if not qa_pose_locked and _is_busy_combat():
@@ -1811,8 +2047,13 @@ func _physics_process(delta: float) -> void:
 					_play_clip("idle", 0.18)
 		return
 	if not is_active:
+		if _police_rig != null:
+			_police_rig.set_real_lights_enabled(false)
+			if _sword_light != null: _sword_light.visible = false
 		return
 	_time += delta
+	_step_commander_police_lights(delta)
+	_step_magnum_tracer_pool(delta)
 	if qa_pose_locked:
 		if is_instance_valid(lock_target) and lock_target.get("is_ko") != true:
 			_lock_marker.visible = true
@@ -1853,7 +2094,8 @@ func _physics_process(delta: float) -> void:
 		_set_head_hidden(true)
 
 	# Update Lock-On diamond marker
-	if is_instance_valid(lock_target) and lock_target.get("is_ko") != true and lock_target.get("entity_enabled") != false and global_position.distance_to(lock_target.global_position) <= 36.0:
+	var lock_leash := 48.0 if is_dekared() else 36.0
+	if is_instance_valid(lock_target) and lock_target.get("is_ko") != true and lock_target.get("entity_enabled") != false and global_position.distance_to(lock_target.global_position) <= lock_leash:
 		_lock_marker.visible = true
 		_lock_marker.global_position = lock_target.global_position + Vector3(0.0, 2.35 + sin(_time * 6.0) * 0.10, 0.0)
 		_lock_marker.rotation.y += delta * 4.5
@@ -1862,11 +2104,11 @@ func _physics_process(delta: float) -> void:
 		if _lock_marker: _lock_marker.visible = false
 
 	var input_vec := Vector2.ZERO
-	if Input.is_key_pressed(KEY_W): input_vec.y -= 1.0
-	if Input.is_key_pressed(KEY_S): input_vec.y += 1.0
-	if Input.is_key_pressed(KEY_A): input_vec.x -= 1.0
-	if Input.is_key_pressed(KEY_D): input_vec.x += 1.0
-	var sprinting := Input.is_key_pressed(KEY_SHIFT) and not guard_held
+	if SpdHud.is_key_down(KEY_W) or Input.is_key_pressed(KEY_UP): input_vec.y -= 1.0
+	if SpdHud.is_key_down(KEY_S) or Input.is_key_pressed(KEY_DOWN): input_vec.y += 1.0
+	if SpdHud.is_key_down(KEY_A) or Input.is_key_pressed(KEY_LEFT): input_vec.x -= 1.0
+	if SpdHud.is_key_down(KEY_D) or Input.is_key_pressed(KEY_RIGHT): input_vec.x += 1.0
+	var sprinting := SpdHud.is_key_down(KEY_SHIFT) and not guard_held
 
 	if state == ActionState.TALK and input_vec.length() > 0.1:
 		state = ActionState.MOVE
@@ -1945,6 +2187,8 @@ func _physics_process(delta: float) -> void:
 				set_drawn_sword_guard_pose()
 			else:
 				_play_clip("idle", 0.16)
+	if guard_held and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		set_guard_held(false)
 	elif state == ActionState.GUARD_PARRY and guard_held:
 		velocity.x = lerpf(velocity.x, 0.0, clampf(delta * 12.0, 0.0, 1.0))
 		velocity.z = lerpf(velocity.z, 0.0, clampf(delta * 12.0, 0.0, 1.0))
@@ -1961,15 +2205,17 @@ func _physics_process(delta: float) -> void:
 
 		var mult := 1.22 if _speed_buff_timer > 0.0 else 1.0
 		var spd := (run_speed if sprinting else walk_speed) * mult
+		var on_fl_mv := is_on_floor()
 		if move_dir.length_squared() > 0.01:
 			state = ActionState.MOVE
-			velocity.x = lerpf(velocity.x, move_dir.x * spd, clampf(delta * 12.0, 0.0, 1.0))
-			velocity.z = lerpf(velocity.z, move_dir.z * spd, clampf(delta * 12.0, 0.0, 1.0))
+			var mv_accel := (14.5 if on_fl_mv else 5.2)
+			velocity.x = lerpf(velocity.x, move_dir.x * spd, clampf(delta * mv_accel, 0.0, 1.0))
+			velocity.z = lerpf(velocity.z, move_dir.z * spd, clampf(delta * mv_accel, 0.0, 1.0))
 			if is_first_person:
 				rotation.y = lerp_angle(rotation.y, cam_yaw, clampf(delta * 18.0, 0.0, 1.0))
 			else:
 				var tgt_yaw := atan2(-move_dir.x, -move_dir.z)
-				rotation.y = lerp_angle(rotation.y, tgt_yaw, clampf(delta * 12.0, 0.0, 1.0))
+				rotation.y = lerp_angle(rotation.y, tgt_yaw, clampf(delta * 13.5, 0.0, 1.0))
 			if weapon_drawn:
 				if sprinting and _clips.get("sword_sprint", &"") != &"":
 					_play_clip("sword_sprint", 0.12)
@@ -1980,8 +2226,9 @@ func _physics_process(delta: float) -> void:
 			else:
 				_play_clip("run" if sprinting else "walk", 0.12)
 		else:
-			velocity.x = lerpf(velocity.x, 0.0, clampf(delta * 12.0, 0.0, 1.0))
-			velocity.z = lerpf(velocity.z, 0.0, clampf(delta * 12.0, 0.0, 1.0))
+			var stop_rate := 17.0 if on_fl_mv else 2.2
+			velocity.x = lerpf(velocity.x, 0.0, clampf(delta * stop_rate, 0.0, 1.0))
+			velocity.z = lerpf(velocity.z, 0.0, clampf(delta * stop_rate, 0.0, 1.0))
 			if is_first_person:
 				rotation.y = lerp_angle(rotation.y, cam_yaw, clampf(delta * 18.0, 0.0, 1.0))
 			if state != ActionState.IDLE:
@@ -1991,21 +2238,42 @@ func _physics_process(delta: float) -> void:
 				else:
 					set_drawn_sword_guard_pose()
 
-	if not is_on_floor():
+	if _elev_ride_active:
+		velocity.y = 0.0
+		_coyote_timer = 0.12
+		_air_time = 0.0
+		_last_air_vy = 0.0
+	elif is_on_floor():
+		_coyote_timer = 0.12
+		if _jump_buffer_timer > 0.0 and not _is_busy_combat():
+			velocity.y = jump_speed
+			_coyote_timer = 0.0
+			_jump_buffer_timer = 0.0
+			if sfx: sfx.play_sfx("phantom_dash", -9.5, 0.05, 1.24)
+		elif velocity.y < 0.0:
+			velocity.y = -0.1
+	else:
+		_coyote_timer = maxf(0.0, _coyote_timer - delta)
+		_air_time += delta
 		velocity.y -= gravity * delta
 		_last_air_vy = minf(_last_air_vy, velocity.y)
-	elif velocity.y < 0.0:
-		velocity.y = -0.1
+	_jump_buffer_timer = maxf(0.0, _jump_buffer_timer - delta)
 
 	move_and_slide()
-	var on_fl_now := is_on_floor()
-	if on_fl_now and not _was_on_floor and _last_air_vy < -3.2:
-		var impact_01 := clampf((absf(_last_air_vy) - 3.2) / 9.0, 0.0, 1.0)
+	if _elev_ride_active:
+		global_position.y = _elev_ride_floor_y
+		velocity.y = 0.0
+	elif _was_on_floor and velocity.y <= 0.0 and not is_on_floor():
+		# Smooth high-speed stair crest & ramp descent stickiness (0 airborne micro-bounce sprinting down 25-30 deg stairs!)
+		apply_floor_snap()
+	var on_fl_now := true if _elev_ride_active else is_on_floor()
+	if on_fl_now and not _was_on_floor and _last_air_vy < -3.8 and _air_time > 0.16:
+		var impact_01 := clampf((absf(_last_air_vy) - 3.8) / 8.8, 0.0, 1.0)
 		_cam_land_dip = minf(_cam_land_dip, -lerpf(0.055, 0.165, impact_01))
 		_proc_land_cushion = maxf(_proc_land_cushion, lerpf(0.45, 1.0, impact_01))
 		shake_strength = maxf(shake_strength, lerpf(0.04, 0.14, impact_01))
 		var dust_col := Color(0.45, 0.86, 1.0) if (floor_surface != "asphalt") else Color(0.76, 0.72, 0.65)
-		_spawn_ring_vfx(global_position + Vector3(0.0, 0.08, 0.0), dust_col, lerpf(0.95, 1.85, impact_01), 0.28)
+		_spawn_ring_vfx(global_position + Vector3(0.0, 0.08, 0.0), dust_col, lerpf(0.95, 1.85, impact_01), 0.28, false, true)
 		if sfx:
 			var land_db := clampf(-12.0 + absf(_last_air_vy) * 0.55, -11.0, -3.5)
 			var land_p := 1.24 if floor_surface == "stair_grate" else (1.14 if floor_surface != "asphalt" else 0.94)
@@ -2014,8 +2282,10 @@ func _physics_process(delta: float) -> void:
 			else:
 				sfx.play_sfx("dm_land", land_db, 0.04, land_p)
 		_last_air_vy = 0.0
+		_air_time = 0.0
 	elif on_fl_now:
 		_last_air_vy = 0.0
+		_air_time = 0.0
 
 	# Update procedural secondary limb/body dynamics (turn bank, head look-lead, airborne tuck, landing cushion & velocity-matched gait!)
 	var horiz_spd_now := Vector2(velocity.x, velocity.z).length()
@@ -2115,11 +2385,13 @@ func _process_combat_hitboxes(_delta: float) -> void:
 				sfx.play_sfx("dr_license_flip" if is_dekared() else "judge_open", -1.5, 0.0)
 				sfx.play_sfx("judge_start", -3.0, 0.0)
 	elif state == ActionState.SWORD_FLOURISH:
-		if _act_cue_once("flourish_spin", 1.35):
+		var t_spin := 0.90 if is_dekared() else 1.35
+		var t_snap := 1.42 if is_dekared() else 2.05
+		if _act_cue_once("flourish_spin", t_spin):
 			if sfx:
 				if is_dekared(): sfx.play_sfx("dr_gun_spin", -3.0, 0.03, 1.05)
 				else: sfx.play_sfx("sword_slash", -4.0, 0.03, 1.12)
-		if _act_cue_once("flourish_guard_snap", 2.05):
+		if _act_cue_once("flourish_guard_snap", t_snap):
 			if sfx:
 				if is_dekared(): sfx.play_sfx("dr_slide_click", -4.0, 0.02, 1.02)
 				else: sfx.play_sfx("sword_sheath", -7.5, 0.02, 1.24)
@@ -2312,10 +2584,10 @@ func _fire_helm_breaker_slam(qa_hold: bool = false) -> void:
 		ptw.tween_method(func(v: float) -> void: pl_m.set_shader_parameter("alpha_mul", v), 1.0, 0.0, 0.34)
 		ptw.parallel().tween_method(func(v: float) -> void: pl_cm.set_shader_parameter("alpha_mul", v), 0.96, 0.0, 0.34)
 		ptw.tween_callback(pl.queue_free)
-	_spawn_ring_vfx(slam_p, Color(1.0, 0.78, 0.20), 4.6, 0.45, qa_hold)
+	_spawn_ring_vfx(slam_p, Color(1.0, 0.78, 0.20), 4.6, 0.45, qa_hold, true)
 	_spawn_spark_burst(slam_p + Vector3(0.0, 0.45, 0.0), Color(1.0, 0.86, 0.28), 1.30, qa_hold)
 	if not qa_hold:
-		_check_strike_360(4.6, 210.0, "AIR HELM BREAKER!!")
+		_check_strike_360(4.6, 210.0, "AIR DROP-SHOT SLAM!!" if is_dekared() else "AIR HELM BREAKER!!")
 
 
 func _fire_vega_impulse_wave(qa_freeze: bool = false) -> void:
@@ -2401,7 +2673,7 @@ func _fire_vega_impulse_wave(qa_freeze: bool = false) -> void:
 		if proj > -1.0 and proj <= 34.0:
 			var perp := Vector3(rel.x, 0.0, rel.z) - fwd * proj
 			if perp.length() <= 4.8:
-				var dmg := 1300.0 if t.get("judged_guilty") == true else 650.0
+				var dmg := 650.0 * _guilty_mult_for(t)
 				var hp_pos := t.global_position + Vector3(0.0, 1.25, 0.0)
 				if not qa_freeze and t.has_method("apply_hit"):
 					t.apply_hit(dmg, hp_pos, fwd, "VEGA IMPULSE — DELETION!!")
@@ -2423,35 +2695,183 @@ func _fire_vega_impulse_wave(qa_freeze: bool = false) -> void:
 	tw.tween_callback(wave.queue_free)
 
 
-func _spawn_magnum_tracer(from_pos: Vector3, to_pos: Vector3, col: Color, radius: float = 0.042, life: float = 0.14) -> void:
-	if get_parent() == null:
+func _ensure_magnum_tracer_pool() -> void:
+	if not _tracer_pool.is_empty() or get_parent() == null:
 		return
 	if _vfx_mesh_tracer_cyl == null:
 		_vfx_mesh_tracer_cyl = CylinderMesh.new()
 		_vfx_mesh_tracer_cyl.top_radius = 1.0; _vfx_mesh_tracer_cyl.bottom_radius = 1.15; _vfx_mesh_tracer_cyl.height = 1.0; _vfx_mesh_tracer_cyl.radial_segments = 8
+	for _i in 24:
+		var beam := MeshInstance3D.new()
+		beam.mesh = _vfx_mesh_tracer_cyl
+		var bm := StandardMaterial3D.new()
+		bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		bm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		bm.albedo_color = Color(0.22, 0.88, 1.0, 1.0)
+		bm.emission_enabled = true
+		bm.emission = Color(0.22, 0.88, 1.0, 1.0)
+		bm.emission_energy_multiplier = 5.0
+		beam.material_override = bm
+		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		beam.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		beam.visible = false
+		get_parent().add_child(beam)
+		_tracer_pool.append({"mi": beam, "mat": bm, "t": 0.0, "life": 0.14})
+
+
+var _spark_burst_pool: Array[Dictionary] = []
+var _spark_burst_cursor := 0
+var _ring_disc_pool: Array[Dictionary] = []
+var _ring_disc_cursor := 0
+var _ring_scuff_pool: Array[Dictionary] = []
+var _ring_scuff_cursor := 0
+var _ring_dust_pool: Array[Dictionary] = []
+var _ring_dust_cursor := 0
+var _blade_sweep_pool: Array[Dictionary] = []
+var _blade_sweep_cursor := 0
+
+
+func _step_magnum_tracer_pool(dt: float) -> void:
+	for entry in _tracer_pool:
+		var rem: float = float(entry["t"])
+		if rem <= 0.0:
+			continue
+		rem -= dt
+		if not is_instance_valid(entry.get("mi")):
+			entry["t"] = 0.0
+			continue
+		var mi := entry["mi"] as MeshInstance3D
+		if rem <= 0.0:
+			entry["t"] = 0.0
+			mi.visible = false
+		else:
+			entry["t"] = rem
+			var bm: StandardMaterial3D = entry["mat"]
+			bm.albedo_color.a = clampf(rem / maxf(0.01, float(entry["life"])), 0.0, 1.0)
+	for sb in _spark_burst_pool:
+		var st := float(sb["t"])
+		if st < 0.0:
+			continue
+		st += dt
+		if not is_instance_valid(sb.get("root")):
+			sb["t"] = -1.0
+			continue
+		var rt := sb["root"] as Node3D
+		if st >= 0.18:
+			sb["t"] = -1.0
+			rt.visible = false
+		else:
+			sb["t"] = st
+			var f := st / 0.18
+			var eo := 1.0 - (1.0 - f) * (1.0 - f)
+			rt.scale = Vector3.ONE * lerpf(float(sb["sc"]), 1.75 * float(sb["sc"]), eo)
+			(sb["m_ray"] as ShaderMaterial).set_shader_parameter("fade_alpha", 1.0 - f)
+			(sb["m_core"] as ShaderMaterial).set_shader_parameter("fade_alpha", 1.0 - f)
+	for rd in _ring_disc_pool:
+		var rt2 := float(rd["t"])
+		if rt2 < 0.0:
+			continue
+		rt2 += dt
+		if not is_instance_valid(rd.get("mi")):
+			rd["t"] = -1.0
+			continue
+		var dmi := rd["mi"] as MeshInstance3D
+		var dur := maxf(0.05, float(rd["dur"]))
+		if rt2 >= dur:
+			rd["t"] = -1.0
+			dmi.visible = false
+		else:
+			rd["t"] = rt2
+			var f := rt2 / dur
+			var sc_r := lerpf(0.25, float(rd["max_r"]) * 1.15, 1.0 - (1.0 - f) * (1.0 - f))
+			dmi.scale = Vector3(sc_r, 1.0, sc_r)
+			(rd["mat"] as ShaderMaterial).set_shader_parameter("alpha_mul", 0.92 * (1.0 - f))
+	for sc in _ring_scuff_pool:
+		var sct := float(sc["t"])
+		if sct < 0.0:
+			continue
+		sct += dt
+		if not is_instance_valid(sc.get("mi")):
+			sc["t"] = -1.0
+			continue
+		var smi := sc["mi"] as MeshInstance3D
+		if sct >= 6.3:
+			sc["t"] = -1.0
+			smi.visible = false
+		else:
+			sc["t"] = sct
+			if sct > 1.8:
+				(sc["mat"] as ShaderMaterial).set_shader_parameter("fade_alpha", 0.96 * (1.0 - clampf((sct - 1.8) / 4.5, 0.0, 1.0)))
+	for dp in _ring_dust_pool:
+		var dpt := float(dp["t"])
+		if dpt < 0.0:
+			continue
+		dpt += dt
+		if not is_instance_valid(dp.get("mi")):
+			dp["t"] = -1.0
+			continue
+		var dmi2 := dp["mi"] as MeshInstance3D
+		if dpt >= 0.65:
+			dp["t"] = -1.0
+			dmi2.visible = false
+		else:
+			dp["t"] = dpt
+			var f := dpt / 0.65
+			var eo := 1.0 - (1.0 - f) * (1.0 - f)
+			dmi2.scale = Vector3.ONE * lerpf(0.62, 1.45, eo)
+			var y0 := float(dp.get("y0", 0.0))
+			dmi2.global_position.y = y0 + lerpf(0.48, 1.15, f)
+			(dp["mat"] as ShaderMaterial).set_shader_parameter("fade_alpha", 1.0 - f)
+	for bs in _blade_sweep_pool:
+		var bst := float(bs["t"])
+		if bst < 0.0:
+			continue
+		bst += dt
+		if not is_instance_valid(bs.get("root")):
+			bs["t"] = -1.0
+			continue
+		var srt := bs["root"] as Node3D
+		var dur := maxf(0.05, float(bs["dur"]))
+		if bst >= dur:
+			bs["t"] = -1.0
+			srt.visible = false
+		else:
+			bs["t"] = bst
+			var f := bst / dur
+			var eo := 1.0 - (1.0 - f) * (1.0 - f)
+			var mr := float(bs["max_r"])
+			srt.scale = Vector3(lerpf(mr * 0.42, mr, eo), lerpf(1.0, 1.15, eo), lerpf(mr * 0.42, mr, eo))
+			srt.rotation.y = float(bs["ry0"]) + TAU * 0.85 * f
+			(bs["m0"] as ShaderMaterial).set_shader_parameter("alpha_mul", 0.96 * (1.0 - f))
+			(bs["m1"] as ShaderMaterial).set_shader_parameter("alpha_mul", 0.72 * (1.0 - f))
+
+
+func _spawn_magnum_tracer(from_pos: Vector3, to_pos: Vector3, col: Color, radius: float = 0.042, life: float = 0.14) -> void:
+	if get_parent() == null:
+		return
+	_ensure_magnum_tracer_pool()
+	if _tracer_pool.is_empty():
+		return
+	var entry: Dictionary = _tracer_pool[_tracer_pool_cursor]
+	_tracer_pool_cursor = (_tracer_pool_cursor + 1) % _tracer_pool.size()
+	var beam: MeshInstance3D = entry["mi"]
+	var bm: StandardMaterial3D = entry["mat"]
+	if not is_instance_valid(beam):
+		return
 	var diff := to_pos - from_pos
 	var dist := maxf(0.4, diff.length())
-	var beam := MeshInstance3D.new()
-	beam.mesh = _vfx_mesh_tracer_cyl
-	var bm := StandardMaterial3D.new()
-	bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	bm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	bm.albedo_color = col
-	bm.emission_enabled = true; bm.emission = col; bm.emission_energy_multiplier = 5.0
-	beam.material_override = bm
-	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	beam.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-	get_parent().add_child(beam)
+	bm.albedo_color = Color(col.r, col.g, col.b, 1.0)
+	bm.emission = col
 	beam.global_position = from_pos.lerp(to_pos, 0.5)
 	var up_v := diff.normalized()
 	var ref_x := Vector3.RIGHT if absf(up_v.dot(Vector3.UP)) > 0.95 else Vector3.UP
 	var bx := ref_x.cross(up_v).normalized()
 	var bz := bx.cross(up_v).normalized()
 	beam.global_basis = Basis(bx, up_v, bz).scaled(Vector3(radius, dist, radius))
-	var tw := beam.create_tween()
-	tw.tween_property(bm, "albedo_color:a", 0.0, life)
-	tw.tween_callback(beam.queue_free)
+	beam.visible = true
+	entry["life"] = maxf(0.02, life)
+	entry["t"] = maxf(0.02, life)
 
 
 func _fire_magnum_shot(is_right: bool, dmg: float, atk_name: String) -> void:
@@ -2486,7 +2906,7 @@ func _fire_magnum_shot(is_right: bool, dmg: float, atk_name: String) -> void:
 	var hit_end := muzzle + aim_dir * 38.0
 	if best_t != null:
 		hit_end = best_t.global_position + Vector3(0.0, 1.22, 0.0)
-		var final_dmg := dmg * (2.0 if best_t.get("judged_guilty") == true else 1.0)
+		var final_dmg := dmg * _guilty_mult_for(best_t)
 		if best_t.has_method("apply_hit") and best_t.apply_hit(final_dmg, hit_end, aim_dir, atk_name):
 			vega_gauge = minf(100.0, vega_gauge + 14.0)
 			_spawn_spark_burst(hit_end, col, 1.15)
@@ -2579,7 +2999,7 @@ func _fire_hybrid_magnum_beam(qa_freeze: bool = false) -> void:
 		if proj > -1.0 and proj <= beam_len + 2.0:
 			var perp := Vector3(rel.x, 0.0, rel.z) - fwd * proj
 			if perp.length() <= 4.6:
-				var dmg := 1350.0 if t.get("judged_guilty") == true else 680.0
+				var dmg := 680.0 * _guilty_mult_for(t)
 				var hp_pos := t.global_position + Vector3(0.0, 1.25, 0.0)
 				if not qa_freeze and t.has_method("apply_hit"):
 					t.apply_hit(dmg, hp_pos, fwd, "HYBRID MAGNUM — DELETION!!")
@@ -2593,6 +3013,13 @@ func _fire_hybrid_magnum_beam(qa_freeze: bool = false) -> void:
 	for bm in mats_b:
 		tw.parallel().tween_property(bm, "albedo_color:a", 0.0, 0.58)
 	tw.tween_callback(cannon.queue_free)
+
+
+func _guilty_mult_for(t: Node) -> float:
+	## Prevents 4x double-multiplication on TrainingDummy (which applies its own 2x judged_guilty multiplier inside apply_hit()).
+	if t is TrainingDummy:
+		return 1.0
+	return 2.0 if t.get("judged_guilty") == true else 1.0
 
 
 func _check_strike_cone(reach: float, dmg: float, atk_name: String, is_sword: bool) -> void:
@@ -2611,7 +3038,7 @@ func _check_strike_cone(reach: float, dmg: float, atk_name: String, is_sword: bo
 			var dot_f := fwd.dot(horiz.normalized()) if dist > 0.05 else 1.0
 			if dot_f > 0.10:
 				var hit_p := t.global_position + Vector3(0.0, 12.0 if is_giant else 1.25, 0.0)
-				var final_dmg := dmg * (2.0 if t.get("judged_guilty") == true else 1.0)
+				var final_dmg := dmg * _guilty_mult_for(t)
 				if t.has_method("apply_hit") and t.apply_hit(final_dmg, hit_p, fwd, atk_name):
 					landed = true
 					vega_gauge = minf(100.0, vega_gauge + (16.0 if is_sword else 10.0))
@@ -2629,10 +3056,14 @@ func _check_strike_360(radius: float, dmg: float, atk_name: String) -> void:
 	for t in _get_all_combat_targets():
 		var rel := t.global_position - global_position
 		var horiz := Vector3(rel.x, 0.0, rel.z)
-		if horiz.length() <= radius:
+		var is_giant: bool = t.has_method("is_giant_target") and bool(t.is_giant_target())
+		if not is_giant and t is TrainingDummy:
+			is_giant = (t as TrainingDummy).preset == TrainingDummy.Preset.GIANT_MECHANOID
+		var eff_radius := radius + (16.0 if is_giant else 0.0)
+		if horiz.length() <= eff_radius:
 			var push_d := horiz.normalized() if horiz.length() > 0.05 else -global_transform.basis.z
-			var hit_p := t.global_position + Vector3(0.0, 1.25, 0.0)
-			var final_dmg := dmg * (2.0 if t.get("judged_guilty") == true else 1.0)
+			var hit_p := t.global_position + Vector3(0.0, 12.0 if is_giant else 1.25, 0.0)
+			var final_dmg := dmg * _guilty_mult_for(t)
 			if t.has_method("apply_hit") and t.apply_hit(final_dmg, hit_p, push_d, atk_name):
 				landed = true
 				vega_gauge = minf(100.0, vega_gauge + 12.0)
@@ -2722,13 +3153,130 @@ func qa_show_cross_x_vfx() -> void:
 			x_root.add_child(xb)
 
 
-func _spawn_ring_vfx(world_pos: Vector3, col: Color, max_r: float, dur: float, qa_hold: bool = false) -> void:
-	# Pass 9 ZERO-DONUT Optical VFX: ground impacts spawn Feathered Fresnel Pressure Wave + Asphalt Crack + Limestone Dust;
-	# blade sweeps spawn Tapered 330° Additive Optical Blade Ribbon at sword height!
+func _ensure_ring_vfx_pools(par: Node) -> void:
+	if _ring_disc_pool.is_empty():
+		for _i in 6:
+			var disc := MeshInstance3D.new()
+			disc.mesh = _vfx_mesh_pressure_disc
+			var dm := ShaderMaterial.new(); dm.shader = _sh_pressure_disc
+			disc.material_override = dm; disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; disc.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+			disc.visible = false; par.add_child(disc)
+			_ring_disc_pool.append({"mi": disc, "mat": dm, "t": -1.0, "dur": 0.4, "max_r": 2.0})
+	if _ring_scuff_pool.is_empty():
+		for si in 6:
+			var sc := MeshInstance3D.new()
+			sc.mesh = _vfx_mesh_scuff_plane
+			var sm := ShaderMaterial.new(); sm.shader = SH_ASPHALT_SCUFF
+			sm.set_shader_parameter("seed_offset", float(si) * 9.3)
+			sc.material_override = sm; sc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; sc.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+			sc.visible = false; par.add_child(sc)
+			_ring_scuff_pool.append({"mi": sc, "mat": sm, "t": -1.0})
+	if _ring_dust_pool.is_empty():
+		for di in 16:
+			var dp := MeshInstance3D.new(); dp.mesh = _vfx_mesh_pyro_sph
+			var dpm := ShaderMaterial.new(); dpm.shader = SH_DUST_CLOUD
+			dpm.set_shader_parameter("noise_lut", GlbLoaderUtil.get_noise_lut_rg8())
+			dpm.set_shader_parameter("top_color", Color(0.94, 0.88, 0.76, 0.78))
+			dpm.set_shader_parameter("shadow_color", Color(0.32, 0.29, 0.26, 0.78))
+			dpm.set_shader_parameter("ember_color", Color(1.0, 0.56, 0.14, 1.0))
+			dpm.set_shader_parameter("ember_strength", 0.75); dpm.set_shader_parameter("soft_depth_m", 0.9)
+			dpm.set_shader_parameter("noise_scale", 0.92); dpm.set_shader_parameter("seed_offset", float(di) * 2.1)
+			dp.material_override = dpm; dp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; dp.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+			dp.visible = false; par.add_child(dp)
+			_ring_dust_pool.append({"mi": dp, "mat": dpm, "t": -1.0, "y0": 0.0})
+	if _blade_sweep_pool.is_empty():
+		for _bi in 6:
+			var sweep_root := Node3D.new()
+			sweep_root.visible = false; par.add_child(sweep_root)
+			var m0 := ShaderMaterial.new(); m0.shader = _sh_whirlwind_sweep; m0.set_shader_parameter("hdr_e", 6.8)
+			var m1 := ShaderMaterial.new(); m1.shader = _sh_whirlwind_sweep; m1.set_shader_parameter("hdr_e", 5.2)
+			for li in 2:
+				var r := MeshInstance3D.new(); r.mesh = _vfx_mesh_whirl_arc
+				r.material_override = m0 if li == 0 else m1
+				r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; r.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+				r.rotation_degrees = Vector3(7.0 if li == 0 else -11.0, float(li) * 32.0, -5.0 if li == 0 else 8.0)
+				r.position.y = 0.0 if li == 0 else 0.18
+				r.scale = Vector3.ONE * (1.0 if li == 0 else 0.82)
+				sweep_root.add_child(r)
+			_blade_sweep_pool.append({"root": sweep_root, "m0": m0, "m1": m1, "t": -1.0, "dur": 0.4, "max_r": 3.0, "ry0": 0.0})
+
+
+func _ensure_spark_burst_pool(par: Node) -> void:
+	if not _spark_burst_pool.is_empty():
+		return
+	for _i in 6:
+		var root := Node3D.new()
+		root.visible = false; par.add_child(root)
+		var m_ray := ShaderMaterial.new(); m_ray.shader = SH_SPARK
+		m_ray.set_shader_parameter("core_color", Color(1.0, 0.99, 0.92, 1.0))
+		m_ray.set_shader_parameter("hdr_energy", 13.5)
+		for rot_v in [Vector3(0, 0, 26), Vector3(0, 0, -52), Vector3(42, 34, 68), Vector3(-38, 22, -20), Vector3(68, -28, 14), Vector3(-24, -46, 82)]:
+			var mi := MeshInstance3D.new(); mi.mesh = _vfx_mesh_spark_ray
+			mi.rotation_degrees = rot_v; mi.material_override = m_ray
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+			root.add_child(mi)
+		var m_core := ShaderMaterial.new(); m_core.shader = SH_SPARK
+		m_core.set_shader_parameter("core_color", Color(1.0, 0.99, 0.94, 1.0))
+		m_core.set_shader_parameter("hdr_energy", 12.0); m_core.set_shader_parameter("radial_fresnel", 2.4)
+		var core := MeshInstance3D.new(); core.mesh = _vfx_mesh_spark_core; core.material_override = m_core
+		core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; core.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		root.add_child(core)
+		var flare := MeshInstance3D.new(); flare.mesh = _vfx_mesh_spark_flare; flare.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		flare.material_override = m_ray; flare.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; flare.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		root.add_child(flare)
+		_spark_burst_pool.append({"root": root, "m_ray": m_ray, "m_core": m_core, "t": -1.0, "sc": 1.0})
+
+
+func _spawn_ring_vfx(world_pos: Vector3, col: Color, max_r: float, dur: float, qa_hold: bool = false, is_ground_fx: bool = false) -> void:
+	# Pass 9 ZERO-DONUT Optical VFX (Zero-GC Pooled during live gameplay, multi-floor B1/F1-F5 safe!)
 	var par := get_parent()
 	if par == null:
 		return
-	if world_pos.y < 0.45:
+	var ground_mode := is_ground_fx or (absf(world_pos.y - global_position.y) < 0.35)
+	var base_y := world_pos.y - 0.08 if is_ground_fx else global_position.y
+	if not qa_hold:
+		_ensure_ring_vfx_pools(par)
+		if ground_mode:
+			var rd: Dictionary = _ring_disc_pool[_ring_disc_cursor]
+			_ring_disc_cursor = (_ring_disc_cursor + 1) % _ring_disc_pool.size()
+			var disc: MeshInstance3D = rd["mi"]
+			if is_instance_valid(disc):
+				(rd["mat"] as ShaderMaterial).set_shader_parameter("ring_col", Vector3(col.r, col.g, col.b))
+				(rd["mat"] as ShaderMaterial).set_shader_parameter("alpha_mul", 0.92)
+				disc.global_position = Vector3(world_pos.x, base_y + 0.10, world_pos.z); disc.scale = Vector3(0.25, 1.0, 0.25); disc.visible = true
+				rd["t"] = 0.0; rd["dur"] = dur; rd["max_r"] = max_r
+			var scd: Dictionary = _ring_scuff_pool[_ring_scuff_cursor]
+			_ring_scuff_cursor = (_ring_scuff_cursor + 1) % _ring_scuff_pool.size()
+			var sc: MeshInstance3D = scd["mi"]
+			if is_instance_valid(sc):
+				(scd["mat"] as ShaderMaterial).set_shader_parameter("fade_alpha", 0.96)
+				sc.global_position = Vector3(world_pos.x, base_y + 0.06, world_pos.z); sc.scale = Vector3.ONE * clampf(max_r * 0.44, 0.95, 2.2); sc.visible = true
+				scd["t"] = 0.0
+			for di in 4:
+				var ang := float(di) * TAU / 4.0 + 0.35
+				var dpd: Dictionary = _ring_dust_pool[_ring_dust_cursor]
+				_ring_dust_cursor = (_ring_dust_cursor + 1) % _ring_dust_pool.size()
+				var dp: MeshInstance3D = dpd["mi"]
+				if is_instance_valid(dp):
+					(dpd["mat"] as ShaderMaterial).set_shader_parameter("fade_alpha", 1.0)
+					dpd["y0"] = base_y
+					dp.global_position = Vector3(world_pos.x + cos(ang) * max_r * 0.38, base_y + 0.48, world_pos.z + sin(ang) * max_r * 0.38)
+					dp.scale = Vector3.ONE * 0.62; dp.visible = true; dpd["t"] = 0.0
+			return
+		var bs: Dictionary = _blade_sweep_pool[_blade_sweep_cursor]
+		_blade_sweep_cursor = (_blade_sweep_cursor + 1) % _blade_sweep_pool.size()
+		var srt: Node3D = bs["root"]
+		if is_instance_valid(srt):
+			var c1 := Color(1.0, 0.28, 0.16).lerp(col, 0.45)
+			(bs["m0"] as ShaderMaterial).set_shader_parameter("sweep_col", Vector3(col.r, col.g, col.b))
+			(bs["m0"] as ShaderMaterial).set_shader_parameter("alpha_mul", 0.96)
+			(bs["m1"] as ShaderMaterial).set_shader_parameter("sweep_col", Vector3(c1.r, c1.g, c1.b))
+			(bs["m1"] as ShaderMaterial).set_shader_parameter("alpha_mul", 0.72)
+			srt.global_position = world_pos; srt.rotation.y = rotation.y
+			srt.scale = Vector3(max_r * 0.42, 1.0, max_r * 0.42); srt.visible = true
+			bs["t"] = 0.0; bs["dur"] = dur; bs["max_r"] = max_r; bs["ry0"] = rotation.y
+		return
+	if ground_mode:
 		var disc := MeshInstance3D.new()
 		disc.mesh = _vfx_mesh_pressure_disc
 		var dm := ShaderMaterial.new(); dm.shader = _sh_pressure_disc
@@ -2736,8 +3284,7 @@ func _spawn_ring_vfx(world_pos: Vector3, col: Color, max_r: float, dur: float, q
 		dm.set_shader_parameter("alpha_mul", 0.92)
 		disc.material_override = dm; disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		par.add_child(disc)
-		disc.global_position = Vector3(world_pos.x, 0.10, world_pos.z)
-		# Cracked asphalt decal + 4 soft limestone dust plumes for true grounded weight!
+		disc.global_position = Vector3(world_pos.x, base_y + 0.10, world_pos.z)
 		var sc := MeshInstance3D.new()
 		sc.mesh = _vfx_mesh_scuff_plane
 		var sm := ShaderMaterial.new(); sm.shader = SH_ASPHALT_SCUFF
@@ -2754,109 +3301,67 @@ func _spawn_ring_vfx(world_pos: Vector3, col: Color, max_r: float, dur: float, q
 			dpm.set_shader_parameter("top_color", Color(0.94, 0.88, 0.76, 0.78))
 			dpm.set_shader_parameter("shadow_color", Color(0.32, 0.29, 0.26, 0.78))
 			dpm.set_shader_parameter("ember_color", Color(1.0, 0.56, 0.14, 1.0))
-			dpm.set_shader_parameter("ember_strength", 0.75)
-			dpm.set_shader_parameter("soft_depth_m", 0.9)
-			dpm.set_shader_parameter("noise_scale", 0.92)
-			dpm.set_shader_parameter("seed_offset", float(di) * 2.1)
-			dpm.set_shader_parameter("fade_alpha", 1.0)
+			dpm.set_shader_parameter("ember_strength", 0.75); dpm.set_shader_parameter("soft_depth_m", 0.9)
+			dpm.set_shader_parameter("noise_scale", 0.92); dpm.set_shader_parameter("seed_offset", float(di) * 2.1); dpm.set_shader_parameter("fade_alpha", 1.0)
 			dp.material_override = dpm; dp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			par.add_child(dp)
 			dp.global_position = Vector3(world_pos.x + cos(ang) * max_r * 0.38, 0.48, world_pos.z + sin(ang) * max_r * 0.38)
 			dp.scale = Vector3.ONE * 0.62
-			if not qa_hold:
-				var dtw := dp.create_tween()
-				dtw.tween_property(dp, "scale", Vector3.ONE * 1.45, 0.65).set_ease(Tween.EASE_OUT)
-				dtw.parallel().tween_property(dp, "global_position:y", 1.15, 0.65)
-				dtw.parallel().tween_method(func(v: float) -> void: dpm.set_shader_parameter("fade_alpha", v), 1.0, 0.0, 0.65)
-				dtw.tween_callback(dp.queue_free)
-		if qa_hold:
-			disc.scale = Vector3(max_r * 0.92, 1.0, max_r * 0.92)
-			return
-		var tw := disc.create_tween()
-		tw.tween_property(disc, "scale", Vector3(max_r * 1.15, 1.0, max_r * 1.15), dur).set_ease(Tween.EASE_OUT)
-		tw.parallel().tween_method(func(v: float) -> void: dm.set_shader_parameter("alpha_mul", v), 0.92, 0.0, dur)
-		tw.tween_callback(disc.queue_free)
-		var stw := sc.create_tween()
-		stw.tween_method(func(v: float) -> void: sm.set_shader_parameter("fade_alpha", v), 0.96, 0.0, 4.5).set_delay(1.8)
-		stw.tween_callback(sc.queue_free)
+		disc.scale = Vector3(max_r * 0.92, 1.0, max_r * 0.92)
 		return
-
-	# High-altitude / Sword-height Tapered 330° Optical Plasma Blade Sweep Ribbon (2 counter-tilted ribbons!)
 	var sweep_root := Node3D.new()
 	par.add_child(sweep_root)
-	sweep_root.global_position = world_pos
-	sweep_root.rotation.y = rotation.y
-	var sw_mats: Array[ShaderMaterial] = []
+	sweep_root.global_position = world_pos; sweep_root.rotation.y = rotation.y
 	for li in 2:
-		var r := MeshInstance3D.new()
-		r.mesh = _vfx_mesh_whirl_arc
+		var r := MeshInstance3D.new(); r.mesh = _vfx_mesh_whirl_arc
 		var sm := ShaderMaterial.new(); sm.shader = _sh_whirlwind_sweep
 		var use_c := col if li == 0 else Color(1.0, 0.28, 0.16).lerp(col, 0.45)
 		sm.set_shader_parameter("sweep_col", Vector3(use_c.r, use_c.g, use_c.b))
-		sm.set_shader_parameter("alpha_mul", 0.96 if li == 0 else 0.72)
-		sm.set_shader_parameter("hdr_e", 6.8 if li == 0 else 5.2)
+		sm.set_shader_parameter("alpha_mul", 0.96 if li == 0 else 0.72); sm.set_shader_parameter("hdr_e", 6.8 if li == 0 else 5.2)
 		r.material_override = sm; r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		r.rotation_degrees = Vector3(7.0 if li == 0 else -11.0, float(li) * 32.0, -5.0 if li == 0 else 8.0)
-		r.position.y = 0.0 if li == 0 else 0.18
-		r.scale = Vector3.ONE * (1.0 if li == 0 else 0.82)
+		r.position.y = 0.0 if li == 0 else 0.18; r.scale = Vector3.ONE * (1.0 if li == 0 else 0.82)
 		sweep_root.add_child(r)
-		sw_mats.append(sm)
-	if qa_hold:
-		sweep_root.scale = Vector3(max_r * 0.86, 1.0, max_r * 0.86)
-		return
-	sweep_root.scale = Vector3(max_r * 0.42, 1.0, max_r * 0.42)
-	var tw2 := sweep_root.create_tween()
-	tw2.tween_property(sweep_root, "scale", Vector3(max_r, 1.15, max_r), dur).set_ease(Tween.EASE_OUT)
-	tw2.parallel().tween_property(sweep_root, "rotation:y", rotation.y + TAU * 0.85, dur)
-	for sm in sw_mats:
-		var sm_ref: ShaderMaterial = sm
-		tw2.parallel().tween_method(func(v: float) -> void: sm_ref.set_shader_parameter("alpha_mul", v), 0.96, 0.0, dur)
-	tw2.tween_callback(sweep_root.queue_free)
+	sweep_root.scale = Vector3(max_r * 0.86, 1.0, max_r * 0.86)
 
 
 func _spawn_spark_burst(world_pos: Vector3, col: Color, sc: float, qa_hold: bool = false) -> void:
-	# Pass 9 35mm Anamorphic Optical Spark Glint + HDR Plasma Needles via SH_SPARK (0 flat chunky BoxMesh starbursts!)
+	# Pass 9 35mm Anamorphic Optical Spark Glint + HDR Plasma Needles via SH_SPARK (Zero-GC Pooled!)
 	var par := get_parent()
 	if par == null:
 		return
+	if not qa_hold:
+		_ensure_spark_burst_pool(par)
+		var sb: Dictionary = _spark_burst_pool[_spark_burst_cursor]
+		_spark_burst_cursor = (_spark_burst_cursor + 1) % _spark_burst_pool.size()
+		if is_instance_valid(sb.get("root")):
+			var rt := sb["root"] as Node3D
+			var tc := Color(col.r, col.g, col.b, 1.0)
+			(sb["m_ray"] as ShaderMaterial).set_shader_parameter("tail_color", tc)
+			(sb["m_ray"] as ShaderMaterial).set_shader_parameter("fade_alpha", 1.0)
+			(sb["m_core"] as ShaderMaterial).set_shader_parameter("tail_color", tc)
+			(sb["m_core"] as ShaderMaterial).set_shader_parameter("fade_alpha", 1.0)
+			rt.global_position = world_pos; rt.scale = Vector3.ONE * sc; rt.visible = true
+			sb["t"] = 0.0; sb["sc"] = sc
+		return
 	var root := Node3D.new()
 	par.add_child(root)
-	root.global_position = world_pos
-	root.scale = Vector3.ONE * sc
+	root.global_position = world_pos; root.scale = Vector3.ONE * sc
 	var m_ray := ShaderMaterial.new(); m_ray.shader = SH_SPARK
-	m_ray.set_shader_parameter("core_color", Color(1.0, 0.99, 0.92, 1.0))
-	m_ray.set_shader_parameter("tail_color", Color(col.r, col.g, col.b, 1.0))
-	m_ray.set_shader_parameter("hdr_energy", 13.5)
-	m_ray.set_shader_parameter("fade_alpha", 1.0)
+	m_ray.set_shader_parameter("core_color", Color(1.0, 0.99, 0.92, 1.0)); m_ray.set_shader_parameter("tail_color", Color(col.r, col.g, col.b, 1.0))
+	m_ray.set_shader_parameter("hdr_energy", 13.5); m_ray.set_shader_parameter("fade_alpha", 1.0)
 	for rot_v in [Vector3(0, 0, 26), Vector3(0, 0, -52), Vector3(42, 34, 68), Vector3(-38, 22, -20), Vector3(68, -28, 14), Vector3(-24, -46, 82)]:
 		var mi := MeshInstance3D.new(); mi.mesh = _vfx_mesh_spark_ray
-		mi.rotation_degrees = rot_v; mi.material_override = m_ray
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.rotation_degrees = rot_v; mi.material_override = m_ray; mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(mi)
 	var m_core := ShaderMaterial.new(); m_core.shader = SH_SPARK
-	m_core.set_shader_parameter("core_color", Color(1.0, 0.99, 0.94, 1.0))
-	m_core.set_shader_parameter("tail_color", Color(col.r, col.g, col.b, 1.0))
-	m_core.set_shader_parameter("hdr_energy", 12.0)
-	m_core.set_shader_parameter("radial_fresnel", 2.4)
-	m_core.set_shader_parameter("fade_alpha", 1.0)
-	var core := MeshInstance3D.new()
-	core.mesh = _vfx_mesh_spark_core; core.material_override = m_core
-	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	m_core.set_shader_parameter("core_color", Color(1.0, 0.99, 0.94, 1.0)); m_core.set_shader_parameter("tail_color", Color(col.r, col.g, col.b, 1.0))
+	m_core.set_shader_parameter("hdr_energy", 12.0); m_core.set_shader_parameter("radial_fresnel", 2.4); m_core.set_shader_parameter("fade_alpha", 1.0)
+	var core := MeshInstance3D.new(); core.mesh = _vfx_mesh_spark_core; core.material_override = m_core; core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(core)
-	# Stretched horizontal 35mm anamorphic lens flare streak!
-	var flare := MeshInstance3D.new()
-	flare.mesh = _vfx_mesh_spark_flare; flare.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	var flare := MeshInstance3D.new(); flare.mesh = _vfx_mesh_spark_flare; flare.rotation_degrees = Vector3(90.0, 0.0, 0.0)
 	flare.material_override = m_ray; flare.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(flare)
-	if qa_hold:
-		return
-	var tw := root.create_tween()
-	tw.tween_property(root, "scale", Vector3.ONE * (1.75 * sc), 0.18).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_method(func(v: float) -> void:
-		m_ray.set_shader_parameter("fade_alpha", v)
-		m_core.set_shader_parameter("fade_alpha", v)
-	, 1.0, 0.0, 0.18)
-	tw.tween_callback(root.queue_free)
 
 
 func _spawn_phantom_afterimage(back_offset: float = 0.45, qa_hold: bool = false) -> void:
@@ -2898,44 +3403,138 @@ func _update_cameras(delta: float) -> void:
 		sin(shk_t) * 0.72 + cos(shk_t * 1.63) * 0.28,
 		cos(shk_t * 1.18) * 0.68 + sin(shk_t * 2.05) * 0.32,
 		0.0
-	) * shake_strength * 0.12
+	) * shake_strength * 0.12 * user_shake_scale
 	shake_off.y += _cam_land_dip
 
 	# Dynamic Speed & Combat FOV Punch (subtle +4-6 deg adrenaline rush during Phantom Dash / Sprint / Vega Slash!)
 	var hspd_c := Vector2(velocity.x, velocity.z).length()
-	var want_fov := 72.0
+	var want_fov := 72.0 + user_fov_offset
 	if state == ActionState.PHANTOM_DASH or state == ActionState.IAIDO_BLINK:
-		want_fov = 78.5
+		want_fov = 78.5 + user_fov_offset
 	elif state == ActionState.VEGA_IMPULSE or state == ActionState.CROSS_X_EXEC:
-		want_fov = 76.0
+		want_fov = 76.0 + user_fov_offset
 	elif hspd_c > 5.8:
-		want_fov = 75.0
+		want_fov = 75.0 + user_fov_offset
 	if _cam_3p != null:
-		_cam_3p.fov = lerpf(_cam_3p.fov, want_fov, clampf(delta * 8.0, 0.0, 1.0))
+		_cam_3p.fov = lerpf(_cam_3p.fov, clampf(want_fov, 55.0, 102.0), clampf(delta * 8.0, 0.0, 1.0))
 	if _cam_1p != null:
-		_cam_1p.fov = lerpf(_cam_1p.fov, want_fov + 2.0, clampf(delta * 8.0, 0.0, 1.0))
+		_cam_1p.fov = lerpf(_cam_1p.fov, clampf(want_fov + 2.0, 58.0, 106.0), clampf(delta * 8.0, 0.0, 1.0))
 
 	var base_dist := cam_dist + (0.75 if (weapon_drawn or state == ActionState.SWORD_SLASH) else 0.0)
 	var want_dist := base_dist
 	var want_sh_x := 0.32
 	if camera_env_mode == 1:
-		want_dist = minf(base_dist, 2.15)
+		want_dist = minf(base_dist, 2.25)
 		want_sh_x = 0.20
-		_spring_arm.margin = 0.14
+		_spring_arm.margin = 0.06
 	elif camera_env_mode == 2:
-		want_dist = minf(base_dist, 1.42)
-		want_sh_x = 0.08
-		_spring_arm.margin = 0.08
+		want_dist = minf(base_dist, 2.02)
+		want_sh_x = 0.14
+		_spring_arm.margin = 0.04
+	elif camera_env_mode == 3:
+		# Grand B1 5-Vehicle Vault Hangar (60m x 38m x 10.6m): generous cinematic arm so hero & all 5 giant DekaMachines frame together!
+		want_dist = clampf(base_dist + 0.55, 3.85, 6.20)
+		want_sh_x = 0.24
+		_spring_arm.margin = 0.06
 	else:
-		_spring_arm.margin = 0.24
+		_spring_arm.margin = 0.08
+	_cam_mouse_idle_t += delta
+	freelook_active = is_freelook_active()
+	if not freelook_active:
+		if absf(_freelook_yaw_off) > 0.0008 or absf(_freelook_pitch_off) > 0.0008:
+			var sm_ret := 1.0 - exp(-13.5 * delta)
+			_freelook_yaw_off = lerp_angle(_freelook_yaw_off, 0.0, sm_ret)
+			_freelook_pitch_off = lerpf(_freelook_pitch_off, 0.0, sm_ret)
+			if absf(_freelook_yaw_off) < 0.0012:
+				_freelook_yaw_off = 0.0
+			if absf(_freelook_pitch_off) < 0.0012:
+				_freelook_pitch_off = 0.0
+	# Soft cinematic lock-on target framing when engaged in sword/magnum duels (yields instantly to mouse look or Hold-Alt Free-Look!)
+	if not is_first_person and not freelook_active and _cam_mouse_idle_t > 0.55 and is_instance_valid(lock_target) and lock_target.get("is_ko") != true:
+		var to_l := lock_target.global_position - global_position
+		to_l.y = 0.0
+		if to_l.length_squared() > 1.5:
+			var want_lk_yaw := atan2(-to_l.x, -to_l.z)
+			cam_yaw = lerp_angle(cam_yaw, want_lk_yaw, clampf(delta * 3.8, 0.0, 1.0))
+
+	# Silky frame-rate-independent micro-smoothed mouse look + 360-deg Hold-[Alt] Free-Look offset!
+	var eff_yaw := cam_yaw + _freelook_yaw_off
+	var eff_pitch := clampf(cam_pitch + _freelook_pitch_off, -1.12, 1.04)
+	if (not freelook_active) and absf(_freelook_yaw_off) < 0.002 and (absf(wrapf(eff_yaw - _cam_yaw_vis, -PI, PI)) > 0.62 or absf(eff_pitch - _cam_pitch_vis) > 0.45):
+		_cam_yaw_vis = eff_yaw
+		_cam_pitch_vis = eff_pitch
+	else:
+		var sm_cam := 1.0 - exp(-28.0 * delta)
+		_cam_yaw_vis = lerp_angle(_cam_yaw_vis, eff_yaw, sm_cam)
+		_cam_pitch_vis = lerpf(_cam_pitch_vis, eff_pitch, sm_cam)
+
+	var cam_right := Basis(Vector3.UP, _cam_yaw_vis).x
+	var lat_v := Vector3(velocity.x, 0.0, velocity.z).dot(cam_right)
+	_cam_strafe_lead = lerpf(_cam_strafe_lead, clampf(lat_v * 0.024, -0.15, 0.15), clampf(delta * 6.0, 0.0, 1.0))
+	var cam_roll_rad := deg_to_rad(clampf(-_proc_turn_bank * 1.15, -1.25, 1.25)) if not is_first_person else 0.0
+
 	cam_dist_target = lerpf(cam_dist_target, want_dist, clampf(delta * 8.0, 0.0, 1.0))
+	# Smooth staircase eye-height boost + centered torso pivot inside glass elevator (frames full boots above bottom HUD!)
+	var want_piv_y := 1.56 if floor_surface == "stair_grate" else (1.12 if camera_env_mode == 2 else 1.48)
+	_spring_pivot.position.y = lerpf(_spring_pivot.position.y, want_piv_y, clampf(delta * 7.0, 0.0, 1.0))
+	_spring_pivot.global_rotation = Vector3(_cam_pitch_vis, _cam_yaw_vis, cam_roll_rad)
+	var w3d := get_world_3d()
+	var dss := w3d.direct_space_state if w3d != null else null
+	var want_sh_eff := want_sh_x + (_cam_strafe_lead if camera_env_mode == 0 else 0.0)
+	var piv_w := _spring_pivot.global_position
+	if dss != null and absf(want_sh_eff) > 0.02:
+		var sh_dir := _spring_pivot.global_basis.x * signf(want_sh_eff)
+		var sh_q := PhysicsRayQueryParameters3D.create(piv_w, piv_w + sh_dir * (absf(want_sh_eff) + 0.22), 1 | 16)
+		sh_q.exclude = [get_rid()]
+		sh_q.hit_from_inside = false
+		var sh_hit := dss.intersect_ray(sh_q)
+		if not sh_hit.is_empty():
+			var safe_sh := maxf(0.0, piv_w.distance_to(sh_hit["position"] as Vector3) - 0.22)
+			want_sh_eff = signf(want_sh_eff) * minf(absf(want_sh_eff), safe_sh)
+	var sh_x_cur := lerpf(_spring_arm.position.x, want_sh_eff, clampf(delta * 14.0, 0.0, 1.0))
+	if absf(want_sh_eff) < absf(sh_x_cur):
+		sh_x_cur = want_sh_eff
 	_spring_arm.spring_length = cam_dist_target
-	_spring_arm.position.x = lerpf(_spring_arm.position.x, want_sh_x, clampf(delta * 8.0, 0.0, 1.0))
-	_spring_pivot.global_rotation = Vector3(cam_pitch, cam_yaw, 0.0)
-	_cam_3p.position = shake_off
+	_spring_arm.position.x = sh_x_cur
+	# AAA Asymmetric Indoor Camera Recovery: instant retract on SphereShape3D wall hit + final LOS ray clamp -> 0.00% wall/ceiling clip!
+	var hit_len := clampf(_spring_arm.get_hit_length(), 0.12, cam_dist_target)
+	if hit_len < _cam_arm_cur_len:
+		_cam_arm_cur_len = lerpf(_cam_arm_cur_len, hit_len, 1.0 - exp(-28.0 * delta))
+		if _cam_arm_cur_len > hit_len + 0.10:
+			_cam_arm_cur_len = hit_len
+	else:
+		_cam_arm_cur_len = lerpf(_cam_arm_cur_len, hit_len, 1.0 - exp(-8.5 * delta))
+	var crane_breath := Vector3.ZERO
+	if not is_first_person and camera_env_mode != 2 and user_shake_scale > 0.01:
+		var t_cr := float(Time.get_ticks_msec()) * 0.001
+		crane_breath = Vector3(sin(t_cr * TAU * 0.21) * 0.009, cos(t_cr * TAU * 0.28) * 0.011, 0.0) * user_shake_scale
+	var cam_local := Vector3(sh_x_cur, 0.0, _cam_arm_cur_len) + shake_off + crane_breath
+	if dss != null and cam_local.length_squared() > 0.01:
+		var cam_w := _spring_pivot.global_transform * cam_local
+		var los_q := PhysicsRayQueryParameters3D.create(piv_w, cam_w, 1 | 16)
+		los_q.exclude = [get_rid()]
+		los_q.hit_from_inside = false
+		var los_hit := dss.intersect_ray(los_q)
+		if not los_hit.is_empty():
+			var hp := los_hit["position"] as Vector3
+			var seg := cam_w - piv_w
+			var seg_len := seg.length()
+			if seg_len > 0.001:
+				var safe_d := maxf(0.06, piv_w.distance_to(hp) - 0.12)
+				var safe_w := piv_w + (seg / seg_len) * safe_d
+				cam_local = _spring_pivot.global_transform.affine_inverse() * safe_w
+				_cam_arm_cur_len = minf(_cam_arm_cur_len, maxf(0.06, cam_local.z))
+	_cam_3p.position = cam_local
+	# AAA Near-Plane Character Auto-Hide: when 3P camera compresses tightly against walls (<0.78m), switch hero body to shadows-only (0% hollow mesh slicing!)
+	if not is_first_person and is_active and not showcase_mode:
+		var cam_piv_d := cam_local.length()
+		var want_near_hide := (cam_piv_d < 0.78) if not _cam_3p_near_hidden else (cam_piv_d < 0.88)
+		if want_near_hide != _cam_3p_near_hidden:
+			_cam_3p_near_hidden = want_near_hide
+			_set_3p_meshes_shadow_only(want_near_hide)
 
 	_cam_1p.position = Vector3(0.0, 1.64, -0.04) + shake_off * 0.4
-	_cam_1p.global_rotation = Vector3(cam_pitch, cam_yaw, 0.0)
+	_cam_1p.global_rotation = Vector3(_cam_pitch_vis, _cam_yaw_vis, 0.0)
 	if is_first_person and _fp_viewmodel != null and is_instance_valid(_fp_viewmodel):
 		_fp_sway_t += delta * (7.5 if Vector2(velocity.x, velocity.z).length() > 0.5 else 1.8)
 		var bob := sin(_fp_sway_t) * (0.016 if Vector2(velocity.x, velocity.z).length() > 0.5 else 0.005)
@@ -3122,9 +3721,10 @@ func get_hud_status() -> Dictionary:
 		"max_hp": max_hp,
 		"vega_gauge": vega_gauge,
 		"weapon_drawn": weapon_drawn,
-		"state_name": ActionState.keys()[state],
+		"state_name": _ACTION_STATE_NAMES[state] if (state >= 0 and state < _ACTION_STATE_NAMES.size()) else "IDLE",
 		"clip_name": _current_clip,
 		"is_first_person": is_first_person,
+		"freelook_active": freelook_active,
 		"speed_mps": Vector2(velocity.x, velocity.z).length(),
 		"deflected": deflected_count,
 		"lock_name": lk_nm,

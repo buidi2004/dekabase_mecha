@@ -12,8 +12,10 @@ const SH_BLDG   := preload("res://shaders/megalo_building.gdshader")
 const SH_WATER  := preload("res://shaders/megalo_water.gdshader")
 const SH_ROAD   := preload("res://shaders/megalo_road.gdshader")
 const SH_GROUND := preload("res://shaders/megalo_ground.gdshader")
-const SH_BEAM   := preload("res://shaders/searchlight_beam.gdshader")
-const SH_POOL   := preload("res://shaders/light_pool.gdshader")
+const SH_BEAM    := preload("res://shaders/searchlight_beam.gdshader")
+const SH_POOL    := preload("res://shaders/light_pool.gdshader")
+const SH_FOLIAGE := preload("res://shaders/megalo_foliage.gdshader")
+const SH_HORIZON := preload("res://shaders/megalo_horizon_ridge.gdshader")
 
 const TEX_DIR := "res://assets/textures/city/"
 
@@ -28,6 +30,12 @@ const HILL_SPECS := [
 
 var _bldg_shader_mats: Array[ShaderMaterial] = []
 var _road_shader_mats: Array[ShaderMaterial] = []
+var _foliage_shader_mats: Array[ShaderMaterial] = []
+var _horizon_ridge_mat: ShaderMaterial
+var _rooftop_sign_mat: ShaderMaterial
+var _far_shore_lit_mat: StandardMaterial3D
+var _shuto_sign_mat: StandardMaterial3D
+var _bridge_bead_mat: StandardMaterial3D
 var _water_mat: ShaderMaterial
 var _lamp_glow_mat: StandardMaterial3D
 var _vending_glow_mat: StandardMaterial3D
@@ -35,7 +43,31 @@ var _beacon_mat: StandardMaterial3D
 var _patrol_sirens: Array[StandardMaterial3D] = []
 var _bridge_light_mat: StandardMaterial3D
 var _night_fx_root: Node3D
+var _hq_pad_night_lights: Array[OmniLight3D] = []
 var _searchlights: Array[Node3D] = []
+var _beacon_halo_mmi: MultiMeshInstance3D
+var _beacon_halo_mat: ShaderMaterial
+var _traffic_cars_mmi: MultiMeshInstance3D
+var _traffic_vans_mmi: MultiMeshInstance3D
+var _traffic_shad_mmi: MultiMeshInstance3D
+var _traffic_head_mmi: MultiMeshInstance3D
+var _traffic_tail_mmi: MultiMeshInstance3D
+var _traffic_head_mat: StandardMaterial3D
+var _traffic_tail_mat: StandardMaterial3D
+var _traffic_agents: Array[Dictionary] = []
+var _traffic_accum_dt := 0.0
+var _traffic_excl_active := false
+var _traffic_excl_center := Vector3.ZERO
+var _traffic_excl_rad_sq := 75.0 * 75.0
+var _hq_shaft_hatch_meshes: Array[MeshInstance3D] = []
+var _hq_shaft_hatch_bodies: Array[StaticBody3D] = []
+var _hq_shaft_hatches_closed := false
+var _city_active := true
+var _all_static_bodies: Array[StaticBody3D] = []
+var _bay_ferries_mmi: MultiMeshInstance3D
+var _bay_ferry_phase := 0.0
+var _FERRY_BAS_0 := Basis(Vector3.UP, deg_to_rad(82.0)).scaled(Vector3(0.55, 0.55, 0.55))
+var _FERRY_BAS_1 := Basis(Vector3.UP, deg_to_rad(-98.0)).scaled(Vector3(0.48, 0.48, 0.48))
 var _night_factor := 0.0
 var _sunset_factor := 0.0
 var _sun_dir := Vector3(-0.42, 0.64, -0.64)
@@ -58,7 +90,9 @@ func build_megalo_city() -> void:
 	_build_rainbow_suspension_bridge()
 	_build_harbor_port_and_containers()
 	_build_megalo_city_buildings()
+	_build_rooftop_clutter_and_signage()
 	_build_street_furniture_trees_and_traffic()
+	_build_living_animated_traffic()
 	_build_night_atmosphere_fx()
 	_build_distant_horizon_mountains()
 	# Release setup-only mesh dictionary references once all MultiMeshes are instantiated (reclaims setup refs cleanly!)
@@ -66,6 +100,46 @@ func build_megalo_city() -> void:
 	_prop_meshes.clear()
 	_terrain_meshes.clear()
 	_shadow_proxy_cache.clear()
+	_all_static_bodies.clear()
+	_cache_all_static_bodies(self)
+
+
+func _cache_all_static_bodies(node: Node) -> void:
+	for ch in node.get_children():
+		if ch is StaticBody3D:
+			var sb := ch as StaticBody3D
+			if not _hq_shaft_hatch_bodies.has(sb):
+				sb.set_meta("orig_col_layer", sb.collision_layer)
+				_all_static_bodies.append(sb)
+		_cache_all_static_bodies(ch)
+
+
+func set_city_active(active: bool) -> void:
+	## Cleanly isolate Megalo City visibility & ALL Jolt Layer-1/16 colliders when switching to Neo City 2099!
+	_city_active = active
+	visible = active
+	for sb in _all_static_bodies:
+		if is_instance_valid(sb):
+			sb.collision_layer = int(sb.get_meta("orig_col_layer", 1)) if active else 0
+	for hb in _hq_shaft_hatch_bodies:
+		if is_instance_valid(hb):
+			hb.collision_layer = 1 if (_hq_shaft_hatches_closed and active) else 0
+
+
+var _frontage_night_lights: Array[OmniLight3D] = []
+var _night_omnis_enabled := true
+
+
+func set_night_omni_lights_enabled(on: bool) -> void:
+	if on == _night_omnis_enabled:
+		return
+	_night_omnis_enabled = on
+	for ol in _frontage_night_lights:
+		if is_instance_valid(ol):
+			ol.visible = on
+	for hl in _hq_pad_night_lights:
+		if is_instance_valid(hl):
+			hl.visible = on and (not _hq_shaft_hatches_closed)
 
 
 func set_night_factor(nf: float) -> void:
@@ -81,42 +155,84 @@ func set_lighting_state(nf: float, sf: float, sdir: Vector3) -> void:
 		if sm != null:
 			sm.set_shader_parameter("night_factor", _night_factor)
 			sm.set_shader_parameter("sunset_factor", _sunset_factor)
+			sm.set_shader_parameter("sun_dir", _sun_dir)
 	for rm in _road_shader_mats:
 		if rm != null:
 			rm.set_shader_parameter("night_factor", _night_factor)
 			rm.set_shader_parameter("sunset_factor", _sunset_factor)
+	for fm in _foliage_shader_mats:
+		if fm != null:
+			fm.set_shader_parameter("night_factor", _night_factor)
+			fm.set_shader_parameter("sunset_factor", _sunset_factor)
+			fm.set_shader_parameter("sun_dir", _sun_dir)
+	if _horizon_ridge_mat != null:
+		_horizon_ridge_mat.set_shader_parameter("night_factor", _night_factor)
+		_horizon_ridge_mat.set_shader_parameter("sunset_factor", _sunset_factor)
 	if _water_mat != null:
 		_water_mat.set_shader_parameter("night_factor", _night_factor)
 		_water_mat.set_shader_parameter("sunset_factor", _sunset_factor)
 		_water_mat.set_shader_parameter("sun_dir", _sun_dir)
 	if _lamp_glow_mat != null:
-		_lamp_glow_mat.emission_energy_multiplier = lerpf(0.35, 5.8, lamp_fac)
+		_lamp_glow_mat.emission_energy_multiplier = lerpf(0.35, 6.2, lamp_fac)
 	if _vending_glow_mat != null:
-		_vending_glow_mat.emission_energy_multiplier = lerpf(0.85, 3.6, lamp_fac)
+		_vending_glow_mat.emission_energy_multiplier = lerpf(0.85, 3.8, lamp_fac)
 	if _bridge_light_mat != null:
-		_bridge_light_mat.emission_energy_multiplier = lerpf(0.35, 4.8, lamp_fac)
+		_bridge_light_mat.emission_energy_multiplier = lerpf(0.35, 5.4, lamp_fac)
+	if _bridge_bead_mat != null:
+		_bridge_bead_mat.emission_energy_multiplier = lerpf(0.20, 6.0, lamp_fac)
+	if _rooftop_sign_mat != null:
+		_rooftop_sign_mat.set_shader_parameter("glow_fac", lamp_fac)
+	if _far_shore_lit_mat != null:
+		_far_shore_lit_mat.emission_energy_multiplier = lerpf(0.0, 3.6, lamp_fac)
+	if _shuto_sign_mat != null:
+		_shuto_sign_mat.emission_energy_multiplier = lerpf(0.04, 1.45, lamp_fac)
+	if _traffic_head_mmi != null:
+		_traffic_head_mmi.visible = lamp_fac > 0.12
+	if _traffic_tail_mmi != null:
+		_traffic_tail_mmi.visible = lamp_fac > 0.12
+	if _traffic_head_mat != null:
+		_traffic_head_mat.emission_energy_multiplier = lerpf(1.2, 6.5, lamp_fac)
+	if _traffic_tail_mat != null:
+		_traffic_tail_mat.emission_energy_multiplier = lerpf(1.0, 5.5, lamp_fac)
+	if _beacon_halo_mmi != null:
+		_beacon_halo_mmi.visible = lamp_fac > 0.15
 	if _night_fx_root != null:
 		_night_fx_root.visible = _night_factor > 0.28
 
 
 func step_animation(delta: float) -> void:
 	_time += delta
-	for i in _patrol_sirens.size():
-		var pulse := 1.4 + 2.8 * maxf(0.0, sin(_time * 7.5 + float(i) * PI))
-		_patrol_sirens[i].emission_energy_multiplier = pulse
-	if _beacon_mat != null:
+	# Stagger beacons/searchlights (even frames) vs MultiMesh traffic transforms (odd frames) @ 30Hz -> flatter frame pacing!
+	_traffic_accum_dt += delta
+	var parity_odd := (Engine.get_process_frames() & 1) == 1
+	if _traffic_accum_dt >= 0.033 and not parity_odd:
+		var tdt := _traffic_accum_dt
+		_traffic_accum_dt = 0.0
+		for i in _patrol_sirens.size():
+			var pulse := 1.4 + 2.8 * maxf(0.0, sin(_time * 7.5 + float(i) * PI))
+			_patrol_sirens[i].emission_energy_multiplier = pulse
 		var bp := 1.6 + 4.8 * pow(0.5 + 0.5 * sin(_time * 2.4), 3.0)
-		_beacon_mat.emission_energy_multiplier = bp
-	if _night_fx_root != null and _night_fx_root.visible:
-		for si in _searchlights.size():
-			_searchlights[si].rotation.z = sin(_time * 0.55 + float(si) * 2.1) * 0.32
+		if _beacon_mat != null:
+			_beacon_mat.emission_energy_multiplier = bp
+		if _beacon_halo_mat != null and _beacon_halo_mmi != null and _beacon_halo_mmi.visible:
+			_beacon_halo_mat.set_shader_parameter("pulse", 0.55 + 0.45 * sin(_time * 2.4))
+		if _night_fx_root != null and _night_fx_root.visible:
+			for si in _searchlights.size():
+				_searchlights[si].rotation.z = sin(_time * 0.55 + float(si) * 2.1) * 0.32
+		set_meta("_pending_traffic_tdt", tdt)
+	elif parity_odd:
+		var p_tdt := float(get_meta("_pending_traffic_tdt", 0.0))
+		if p_tdt > 0.0:
+			set_meta("_pending_traffic_tdt", 0.0)
+			_step_living_traffic(p_tdt)
 
 
 func _find_meshes_recursive(node: Node, out: Dictionary) -> void:
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		if mi.mesh != null:
-			out[mi.name] = mi.mesh.duplicate()
+			# Godot Mesh is RefCounted and survives scene root .free() -> avoids duplicating entire city VBO/IBOs!
+			out[mi.name] = mi.mesh
 	for ch in node.get_children():
 		_find_meshes_recursive(ch, out)
 
@@ -213,20 +329,22 @@ func _extract_glb_meshes() -> void:
 		m_body.vertex_color_use_as_albedo = true
 		m_body.metallic = 0.45; m_body.roughness = 0.22; m_body.clearcoat_enabled = true; m_body.clearcoat = 0.65
 		cm.surface_set_material(0, m_body)
+	_foliage_shader_mats.clear()
 	for tk_pair in [["Prop_Tree_Broadleaf", "tree_foliage_broad.png"], ["Prop_Tree_Cypress", "tree_foliage_pine.png"]]:
 		var tk: String = tk_pair[0]
 		if _prop_meshes.has(tk):
 			var tm: Mesh = _prop_meshes[tk]
 			if tm.get_surface_count() >= 2:
-				var ml := StandardMaterial3D.new()
-				ml.albedo_texture = GlbLoaderUtil.load_runtime_texture(TEX_DIR + str(tk_pair[1]))
-				ml.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-				ml.alpha_scissor_threshold = 0.42
-				ml.cull_mode = BaseMaterial3D.CULL_DISABLED
-				ml.albedo_color = Color.WHITE
-				ml.vertex_color_use_as_albedo = true
-				ml.roughness = 0.84; ml.metallic = 0.0
+				var ml := ShaderMaterial.new()
+				ml.shader = SH_FOLIAGE
+				ml.set_shader_parameter("tex_leaf", GlbLoaderUtil.load_runtime_texture(TEX_DIR + str(tk_pair[1])))
+				ml.set_shader_parameter("alpha_cutoff", 0.42)
+				ml.set_shader_parameter("sway_amp", 0.048 if tk == "Prop_Tree_Broadleaf" else 0.028)
+				ml.set_shader_parameter("sun_dir", _sun_dir)
+				ml.set_shader_parameter("night_factor", _night_factor)
+				ml.set_shader_parameter("sunset_factor", _sunset_factor)
 				tm.surface_set_material(1, ml)
+				_foliage_shader_mats.append(ml)
 	for bk in ["Prop_HarborCrane", "Prop_MegaloTower", "Prop_RainbowBridge_Tower"]:
 		if _prop_meshes.has(bk):
 			var bm: Mesh = _prop_meshes[bk]
@@ -236,15 +354,17 @@ func _extract_glb_meshes() -> void:
 
 	# Assign deep rugged PBR textures using native Blender metric UVs (3x fewer fragment taps than triplanar -> locked 60+ FPS!)
 	var m_hill_grass := _mk_tex_mat("park_grass_albedo.png", "park_grass_normal.png", "", Vector3(1.1, 1.1, 1.0), 0.92, false)
-	m_hill_grass.normal_scale = 1.18
+	m_hill_grass.normal_scale = 0.72
 	var m_ret_stone := _mk_tex_mat("stone_retaining_albedo.png", "stone_retaining_normal.png", "", Vector3(2.4, 2.4, 1.0), 0.90, false)
-	m_ret_stone.normal_scale = 1.30
+	m_ret_stone.normal_scale = 0.80
 	var m_coping := _mk_tex_mat("plaza_concrete_albedo.png", "plaza_concrete_normal.png", "", Vector3(1.6, 1.6, 1.0), 0.86, false)
 	var m_cliff_rock := _mk_tex_mat("cliff_rock_albedo.png", "cliff_rock_normal.png", "", Vector3(1.4, 1.4, 1.0), 0.92, false)
-	m_cliff_rock.normal_scale = 1.25
-	var m_mtn_ridge := _mk_tex_mat("cliff_rock_albedo.png", "cliff_rock_normal.png", "", Vector3(0.75, 0.75, 1.0), 0.96, false)
-	m_mtn_ridge.albedo_color = Color(1.08, 1.24, 1.32)
-	m_mtn_ridge.normal_scale = 0.70
+	m_cliff_rock.normal_scale = 0.75
+	_horizon_ridge_mat = ShaderMaterial.new()
+	_horizon_ridge_mat.shader = SH_HORIZON
+	_horizon_ridge_mat.set_shader_parameter("tex_albedo", GlbLoaderUtil.load_runtime_texture(TEX_DIR + "cliff_rock_albedo.png"))
+	_horizon_ridge_mat.set_shader_parameter("night_factor", _night_factor)
+	_horizon_ridge_mat.set_shader_parameter("sunset_factor", _sunset_factor)
 
 	for hspec in HILL_SPECS:
 		var hk: String = hspec[0]
@@ -255,7 +375,7 @@ func _extract_glb_meshes() -> void:
 			if hm.get_surface_count() >= 3: hm.surface_set_material(2, m_coping)
 	for mk in ["Terrain_Mountain_RidgeA", "Terrain_Mountain_RidgeB"]:
 		if _terrain_meshes.has(mk):
-			(_terrain_meshes[mk] as Mesh).surface_set_material(0, m_mtn_ridge)
+			(_terrain_meshes[mk] as Mesh).surface_set_material(0, _horizon_ridge_mat)
 	if _terrain_meshes.has("Prop_Tetrapod_Cluster"):
 		var tm_tet: Mesh = _terrain_meshes["Prop_Tetrapod_Cluster"]
 		if tm_tet.get_surface_count() >= 1: tm_tet.surface_set_material(0, m_coping)
@@ -340,6 +460,65 @@ func _add_box(parent: Node3D, sz: Vector3, pos: Vector3, mat: Material, with_col
 	return mi
 
 
+func _add_slab_with_cutouts(parent: Node3D, x0: float, x1: float, z0: float, z1: float, y_bot: float, y_top: float, mat: Material, with_col: bool, col_layer: int, cutouts: Array) -> void:
+	## Exact non-overlapping 2D XZ rectangle subtractor: cuts clean subterranean shaft/vault holes with 0 seams!
+	var rects: Array = [[x0, x1, z0, z1]]
+	for h in cutouts:
+		var hx0: float = float(h[0]); var hx1: float = float(h[1])
+		var hz0: float = float(h[2]); var hz1: float = float(h[3])
+		var next_rects: Array = []
+		for r in rects:
+			var rx0: float = float(r[0]); var rx1: float = float(r[1])
+			var rz0: float = float(r[2]); var rz1: float = float(r[3])
+			if hx1 <= rx0 or hx0 >= rx1 or hz1 <= rz0 or hz0 >= rz1:
+				next_rects.append(r)
+				continue
+			var ix0 := maxf(rx0, hx0); var ix1 := minf(rx1, hx1)
+			var iz0 := maxf(rz0, hz0); var iz1 := minf(rz1, hz1)
+			if rz0 < iz0 - 0.002: next_rects.append([rx0, rx1, rz0, iz0])
+			if iz1 < rz1 - 0.002: next_rects.append([rx0, rx1, iz1, rz1])
+			if rx0 < ix0 - 0.002: next_rects.append([rx0, ix0, iz0, iz1])
+			if ix1 < rx1 - 0.002: next_rects.append([ix1, rx1, iz0, iz1])
+		rects = next_rects
+	var h_y := maxf(0.01, y_top - y_bot)
+	var cy := 0.5 * (y_bot + y_top)
+	var xfs: Array[Transform3D] = []
+	var sb: StaticBody3D = null
+	if with_col:
+		sb = StaticBody3D.new()
+		sb.collision_layer = col_layer; sb.collision_mask = 0
+		parent.add_child(sb)
+	for r in rects:
+		var w: float = float(r[1]) - float(r[0])
+		var d: float = float(r[3]) - float(r[2])
+		if w > 0.02 and d > 0.02:
+			var cpos := Vector3(0.5 * (float(r[0]) + float(r[1])), cy, 0.5 * (float(r[2]) + float(r[3])))
+			xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(w, h_y, d)), cpos))
+			if sb != null:
+				var cs := CollisionShape3D.new()
+				var bs := BoxShape3D.new(); bs.size = Vector3(w, h_y, d)
+				cs.shape = bs; cs.position = cpos
+				sb.add_child(cs)
+	_add_box_multimesh(parent, mat, xfs, false)
+
+
+func set_hq_shaft_hatches_closed(closed: bool) -> void:
+	## Keep HQ vertical shafts OPEN in Form.HQ (so human players walk/ride straight down into B1 Vault);
+	## seal flush with Layer-1 ground collider whenever DekaBase transforms into Crawler or Robo and leaves its pad!
+	if closed == _hq_shaft_hatches_closed:
+		return
+	_hq_shaft_hatches_closed = closed
+	for hm in _hq_shaft_hatch_meshes:
+		if is_instance_valid(hm):
+			hm.visible = closed
+	for hb in _hq_shaft_hatch_bodies:
+		if is_instance_valid(hb):
+			hb.collision_layer = 1 if (closed and _city_active) else 0
+	for hpl in _hq_pad_night_lights:
+		if is_instance_valid(hpl):
+			hpl.visible = (not closed) and _night_omnis_enabled
+
+
 func _mk_ground_shader_mat(albedo_file: String, normal_file: String, orm_file: String, uv_scale: float, tint: Color = Color.WHITE) -> ShaderMaterial:
 	## 1-pass World-XZ PBR ground shader: 3 texture fetches instead of 9 triplanar fetches -> 3x lower GPU bandwidth!
 	var sm := ShaderMaterial.new()
@@ -392,7 +571,7 @@ func _cable_box_xform(p0: Vector3, p1: Vector3, thick: float) -> Transform3D:
 	var mid := (p0 + p1) * 0.5
 	var dir := dv / L
 	var up := Vector3.UP if absf(dir.y) < 0.98 else Vector3.RIGHT
-	var bas := Basis.looking_at(dir, up).scaled(Vector3(thick, thick, L))
+	var bas := Basis.looking_at(dir, up).scaled_local(Vector3(thick, thick, L))
 	return Transform3D(bas, mid)
 
 
@@ -517,6 +696,10 @@ func _add_chunked_multimesh(parent: Node3D, mesh_name_or_mesh, transforms: Array
 	var mesh: Mesh = mesh_name_or_mesh if (mesh_name_or_mesh is Mesh) else _prop_meshes.get(str(mesh_name_or_mesh), null)
 	if mesh == null or transforms.is_empty():
 		return
+	# Never fragment small instance sets (<=16 props/buildings) into 1-3 instance micro-chunks, while keeping large city sets quadrant-chunked for frustum/Embree culling!
+	if transforms.size() <= 16:
+		_add_multimesh(parent, mesh, transforms, colors, cast_sh, vis_end)
+		return
 	var use_col := not colors.is_empty()
 	var buckets_xf: Dictionary = {}
 	var buckets_col: Dictionary = {}
@@ -545,9 +728,33 @@ func _build_land_seawalls_and_bay() -> void:
 	var geo := Node3D.new(); geo.name = "TerrainAndMegaloBay"; add_child(geo)
 
 	# 1. Main Urban Land Mass (1-pass World-XZ PBR shader: 3x fewer texture taps vs triplanar!)
+	#    Exact subterranean cutout around DekaBase B1 5-Vehicle Vault (`X in [-31..+31], Z in [-17..+41]`)
+	#    + exact open vertical shaft holes for Glass Elevator & F1<->B1 Grand Staircase so 0 ground collider blocks descent!
 	var urban_conc := _mk_ground_shader_mat("plaza_concrete_albedo.png", "plaza_concrete_normal.png", "plaza_concrete_orm.png", 0.042, Color(0.76, 0.78, 0.79))
-	_add_box(geo, Vector3(1112.0, 6.0, 1068.0), Vector3(-304.0, -3.0, -346.0), urban_conc, true, 1, Vector3.ZERO, false)
+	const B1_VAULT_HOLE := [[-31.0, 31.0, -17.0, 41.0]]
+	const HQ_SHAFT_HOLES := [
+		[-11.82, -7.38, 33.18, 37.62],  # Glass Turbolift Shaft (`MECHA_PARK_POS + b2l(+7.4..+11.8, +7.2..+11.6)`)
+		[  4.98, 12.02, 30.18, 37.62],  # Grand Switchback Stairwell F1<->B1 (`MECHA_PARK_POS + b2l(-12.0..-5.0, +4.2..+11.6)`)
+	]
+	_add_slab_with_cutouts(geo, -860.0, 252.0, -880.0, 188.0, -6.0, 0.0, urban_conc, true, 1, B1_VAULT_HOLE)
+	_add_slab_with_cutouts(geo,  -31.0,  31.0,  -17.0,  41.0, -0.26, 0.0, urban_conc, true, 1, HQ_SHAFT_HOLES)
 	_add_box(geo, Vector3(710.0, 6.0, 26.0), Vector3(-505.0, -3.0, 192.0), urban_conc, true, 1, Vector3.ZERO, false)
+
+	# Auto-sealing flush tarmac hatches over the 2 HQ vertical shafts (OPEN/disabled in HQ mode; SEALED when DekaBase leaves as Crawler/Robo!)
+	_hq_shaft_hatch_meshes.clear()
+	_hq_shaft_hatch_bodies.clear()
+	for h in HQ_SHAFT_HOLES:
+		var hw: float = float(h[1]) - float(h[0])
+		var hd: float = float(h[3]) - float(h[2])
+		var hx: float = 0.5 * (float(h[0]) + float(h[1]))
+		var hz: float = 0.5 * (float(h[2]) + float(h[3]))
+		var hm := _add_box(geo, Vector3(hw, 0.28, hd), Vector3(hx, -0.115, hz), urban_conc, true, 1, Vector3.ZERO, false)
+		hm.visible = false
+		_hq_shaft_hatch_meshes.append(hm)
+		for ch in hm.get_children():
+			if ch is StaticBody3D:
+				(ch as StaticBody3D).collision_layer = 0
+				_hq_shaft_hatch_bodies.append(ch as StaticBody3D)
 
 	# East Industrial Harbor Container Quay Deck (1-pass World-XZ PBR shader + crane rails + safety berth stripe!)
 	var quay_mat := _mk_ground_shader_mat("asphalt_albedo.png", "asphalt_normal.png", "asphalt_orm.png", 0.055, Color(0.88, 0.90, 0.92))
@@ -606,10 +813,38 @@ func _build_land_seawalls_and_bay() -> void:
 			tet_xfs.append(Transform3D(Basis(Vector3.UP, trng.randf_range(0.0, TAU)).scaled(Vector3.ONE * sc), Vector3(336.5, -1.95, float(tz_br))))
 		_add_chunked_multimesh(geo, tet_mesh, tet_xfs, [], 460.0, false, 680.0)
 
-	# 2B. Far-Shore Odaiba Reclaimed Landmass under Rainbow Bridge East End (780, 290) so bridge lands cleanly on real ground!
-	var far_land := _mk_std(Color(0.46, 0.50, 0.52), 0.04, 0.90)
+	# 2B. Far-Shore Odaiba Reclaimed Landmass + Illuminated Urban Silhouette & Palette Town Ferris Wheel (replaces blank cube!)
+	var far_land := _mk_std(Color(0.38, 0.43, 0.46), 0.04, 0.92)
 	_add_box(geo, Vector3(520.0, 6.0, 620.0), Vector3(990.0, -3.0, 340.0), far_land, false, 1, Vector3.ZERO, false)
 	_add_box(geo, Vector3(4.0, 3.2, 620.0), Vector3(730.0, -0.6, 340.0), seawall_mat, false, 1, Vector3.ZERO, false)
+	var far_bldg_mat := _mk_std(Color(0.46, 0.51, 0.56), 0.14, 0.72)
+	far_bldg_mat.vertex_color_use_as_albedo = true
+	var far_xfs: Array[Transform3D] = []; var far_cols: Array[Color] = []
+	var frng := RandomNumberGenerator.new(); frng.seed = 200488
+	var far_pal := [Color(0.76, 0.79, 0.83), Color(0.84, 0.80, 0.72), Color(0.58, 0.66, 0.76), Color(0.68, 0.70, 0.72)]
+	for fi in range(34):
+		var fx := frng.randf_range(755.0, 1120.0)
+		var fz := frng.randf_range(65.0, 600.0)
+		var fw := frng.randf_range(22.0, 48.0)
+		var fd := frng.randf_range(20.0, 44.0)
+		var fh := frng.randf_range(28.0, 108.0)
+		far_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(fw, fh, fd)), Vector3(fx, fh * 0.5, fz)))
+		far_cols.append(far_pal[frng.randi() % far_pal.size()])
+	var far_bm := BoxMesh.new(); far_bm.size = Vector3.ONE; far_bm.material = far_bldg_mat
+	_add_multimesh(geo, far_bm, far_xfs, far_cols, false)
+	# Iconic Odaiba Ferris Wheel Silhouette + Glowing Far-Shore Night Waterfront Ribbon (1 draw each!)
+	_far_shore_lit_mat = _mk_std(Color(0.95, 0.84, 0.58), 0.1, 0.35, Color(1.0, 0.78, 0.38), 0.0)
+	var wheel_mesh := TorusMesh.new(); wheel_mesh.inner_radius = 44.0; wheel_mesh.outer_radius = 49.0; wheel_mesh.rings = 24; wheel_mesh.ring_segments = 6
+	wheel_mesh.material = _far_shore_lit_mat
+	var wheel_mi := MeshInstance3D.new(); wheel_mi.mesh = wheel_mesh
+	wheel_mi.position = Vector3(845.0, 58.0, 425.0); wheel_mi.rotation_degrees = Vector3(90.0, 28.0, 0.0)
+	wheel_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; wheel_mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	geo.add_child(wheel_mi)
+	var shore_lit_xfs: Array[Transform3D] = []
+	for si in range(28):
+		var sz_l := 55.0 + float(si) * 20.0
+		shore_lit_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2.2, 4.5 + frng.randf_range(0.0, 14.0), 11.0)), Vector3(744.0 + frng.randf_range(0.0, 18.0), 9.0, sz_l)))
+	_add_box_multimesh(geo, _far_shore_lit_mat, shore_lit_xfs, false)
 
 	# 3. Sparkling Animated Megalo Bay Ocean Surface (Y = -2.4m, huge coastal horizon!)
 	_water_mat = ShaderMaterial.new()
@@ -633,12 +868,17 @@ func _build_hq_compound_plinth_and_parks() -> void:
 	var hq_ctx := Node3D.new(); hq_ctx.name = "DekaBase_HQ_Compound"; add_child(hq_ctx)
 
 	# 1. Weathered Odaiba Architectural Grey Concrete Compound Deck (widened East to X=+89m for 5-Bay DekaMachine Launch Wing!)
+	#    Cut out exact Elevator & F1<->B1 Stairwell openings so 0 outdoor concrete covers the subterranean staircase or elevator floor!
+	const HQ_SHAFT_HOLES_P := [
+		[-11.82, -7.38, 33.18, 37.62],
+		[  4.98, 12.02, 30.18, 37.62],
+	]
 	var plinth_mat := _mk_ground_shader_mat("plaza_concrete_albedo.png", "plaza_concrete_normal.png", "plaza_concrete_orm.png", 0.08, Color(0.68, 0.71, 0.74))
-	_add_box(hq_ctx, Vector3(154.0, 0.14, 104.0), Vector3(13.0, -0.06, 14.5), plinth_mat, false, 1, Vector3.ZERO, false)
+	_add_slab_with_cutouts(hq_ctx, -64.0, 90.0, -37.5, 66.5, -0.13, 0.01, plinth_mat, false, 1, HQ_SHAFT_HOLES_P)
 
 	# Subtle dark concrete apron slabs directly under DekaBase HQ paws + rear service deck
 	var pad_dark := _mk_std(Color(0.32, 0.35, 0.38), 0.10, 0.82)
-	_add_box(hq_ctx, Vector3(56.0, 0.04, 48.0), Vector3(0.0, 0.005, 25.5), pad_dark, false, 1, Vector3.ZERO, false)
+	_add_slab_with_cutouts(hq_ctx, -28.0, 28.0, 1.5, 49.5, -0.015, 0.025, pad_dark, false, 1, HQ_SHAFT_HOLES_P)
 
 	# Crisp Japanese white runway & twin dark-steel guide-rail channels (tv_tokuonna_dekabase.jpg — NO neon cyan stripes!)
 	var paint_white := _mk_std(Color(0.84, 0.86, 0.86), 0.04, 0.68)
@@ -668,6 +908,36 @@ func _build_hq_compound_plinth_and_parks() -> void:
 	# Subtle pale architectural walkway strip leading to HQ Front Small Glass Door (-7.63, 0, +3.8)
 	_add_box(hq_ctx, Vector3(1.85, 0.022, 14.8), Vector3(-7.63, 0.013, -4.0), _mk_std(Color(0.56, 0.60, 0.64), 0.08, 0.72), false, 1, Vector3.ZERO, false)
 
+	# 1B. Grounded S.P.D. HQ Plaza Micro-Architecture (ra_04_Bike_Jeep_by_Base.jpg — breaks bare slab at eye level!)
+	# Recessed dark-steel storm-drain trench grates, reflective perimeter bollards & 5-Bay launch threshold wheel-stops (3 MultiMeshes!)
+	var drain_mat := _mk_std(Color(0.18, 0.20, 0.22), 0.68, 0.48)
+	var drain_xfs: Array[Transform3D] = [
+		Transform3D(Basis.IDENTITY.scaled(Vector3(144.0, 0.024, 0.55)), Vector3(12.0, 0.014, -34.2)),
+		Transform3D(Basis.IDENTITY.scaled(Vector3(56.0, 0.024, 0.50)), Vector3(56.0, 0.014, -12.0)),
+		Transform3D(Basis.IDENTITY.scaled(Vector3(0.48, 0.024, 34.0)), Vector3(-22.5, 0.014, -16.0)),
+		Transform3D(Basis.IDENTITY.scaled(Vector3(0.48, 0.024, 34.0)), Vector3( 22.5, 0.014, -16.0)),
+	]
+	_add_box_multimesh(hq_ctx, drain_mat, drain_xfs, false, 240.0)
+	var bol_xfs: Array[Transform3D] = []
+	var bol_cap_xfs: Array[Transform3D] = []
+	for bx_b in [-36.0, -31.5, -27.0, -10.4, -4.8, 25.5, 86.5]:
+		for bz_b in [-34.6, -24.0, -14.0]:
+			if absf(bx_b + 7.6) < 3.6 and bz_b < -18.0:
+				continue
+			bol_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.22, 0.88, 0.22)), Vector3(bx_b, 0.44, bz_b)))
+			bol_cap_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.24, 0.14, 0.24)), Vector3(bx_b, 0.72, bz_b)))
+			var cs_bl := CollisionShape3D.new(); var bs_bl := BoxShape3D.new(); bs_bl.size = Vector3(0.28, 0.90, 0.28)
+			cs_bl.shape = bs_bl; cs_bl.position = Vector3(bx_b, 0.45, bz_b); hq_col16.add_child(cs_bl)
+	_add_box_multimesh(hq_ctx, guide_steel, bol_xfs, false, 180.0)
+	_add_box_multimesh(hq_ctx, paint_amber, bol_cap_xfs, false, 180.0)
+	# Tactical yellow-black bay guide bars & architectural concrete flank planters along East 5-Bay Launch Apron
+	var bay_mark_xfs: Array[Transform3D] = []
+	for bay_i in range(5):
+		var b_x := 34.0 + float(bay_i) * 11.2
+		bay_mark_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(6.8, 0.024, 0.45)), Vector3(b_x, 0.015, -32.8)))
+		bay_mark_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.26, 0.024, 24.0)), Vector3(b_x - 4.8, 0.014, -20.5)))
+	_add_box_multimesh(hq_ctx, paint_amber, bay_mark_xfs, false, 260.0)
+
 	# 2. Iconic Stepped Concrete Promenade Edge along front of Compound (leaves East X=[+28..+84] open for 5-Bay DekaMachine Launch Gate!)
 	var step_conc := _mk_std(Color(0.68, 0.70, 0.69), 0.04, 0.86)
 	var step_xfs: Array[Transform3D] = []
@@ -695,7 +965,16 @@ func _build_hq_compound_plinth_and_parks() -> void:
 	while bx <= 180.0:
 		fence_xforms.append(Transform3D(Basis.IDENTITY, Vector3(bx, 0.0, 186.2)))
 		bx += 6.0
-	_add_chunked_multimesh(hq_ctx, "Prop_Fence_Viaduct", fence_xforms, [], 360.0, false, 340.0)
+	_add_chunked_multimesh(hq_ctx, "Prop_Fence_Viaduct", fence_xforms, [], 560.0, false, 340.0)
+	# Lightweight consolidated Layer-16 viaduct perimeter railing colliders (keeps BOTH Crawler Gate [-24..+24] & East Launch Gate [+27..+86] 100% open!)
+	for rspec in [
+		[Vector3(90.0, 1.25, 0.32), Vector3(-69.0, 0.625, -37.2)], # Front-West viaduct parapet (X in [-114..-24])
+		[Vector3(28.0, 1.25, 0.32), Vector3(+100.0, 0.625, -37.2)], # Front-East viaduct parapet (X in [+86..+114])
+		[Vector3(0.32, 1.25, 96.0), Vector3(-63.5, 0.625, +15.0)], # West compound perimeter fence
+		[Vector3(0.32, 1.25, 96.0), Vector3(+88.0, 0.625, +15.0)], # East compound perimeter fence
+	]:
+		var cs_f := CollisionShape3D.new(); var bs_f := BoxShape3D.new(); bs_f.size = rspec[0]
+		cs_f.shape = bs_f; cs_f.position = rspec[1]; hq_col16.add_child(cs_f)
 
 	# 4. Sculpted Undulating 3D Japanese Park Hills with Interlocking Stone Retaining Walls & Access Stairs (crwl_034.jpg & uvfa_016.jpg!)
 	var brick_mat := _mk_tex_mat("brick_planter_albedo.png", "brick_planter_normal.png", "", Vector3(0.32, 0.32, 0.32), 0.88)
@@ -763,12 +1042,7 @@ func _build_hq_compound_plinth_and_parks() -> void:
 		Vector4(-36.0, -320.0, 10.0, 22.0), Vector4( 36.0, -320.0, 10.0, 22.0),
 		Vector4(-36.0, -430.0, 10.0, 22.0), Vector4( 36.0, -430.0, 10.0, 22.0),
 	]
-	var shrub_mesh := SphereMesh.new()
-	shrub_mesh.radius = 1.0; shrub_mesh.height = 1.35; shrub_mesh.radial_segments = 6; shrub_mesh.rings = 3
-	var m_shrub := _mk_tex_mat("park_grass_albedo.png", "park_grass_normal.png", "", Vector3(1.6, 1.6, 1.0), 0.90, false)
-	m_shrub.albedo_color = Color(0.58, 0.72, 0.56)
-	m_shrub.vertex_color_use_as_albedo = true
-	shrub_mesh.material = m_shrub
+	var shrub_mesh := _build_botanical_bush_mesh()
 	var planter_xfs: Array[Transform3D] = []
 	var shrub_xfs: Array[Transform3D] = []
 	var shrub_cols: Array[Color] = []
@@ -787,7 +1061,7 @@ func _build_hq_compound_plinth_and_parks() -> void:
 				var sc_s := Vector3(srng.randf_range(1.1, 1.65), srng.randf_range(0.75, 1.25), srng.randf_range(1.1, 1.65))
 				shrub_xfs.append(Transform3D(Basis(Vector3.UP, srng.randf_range(0.0, TAU)).scaled(sc_s), Vector3(sx_p, 0.88, sz_p)))
 				shrub_cols.append(sh_tints[srng.randi() % sh_tints.size()])
-	_add_box_multimesh(hq_ctx, brick_mat, planter_xfs, false, 180.0)
+	_add_box_multimesh(hq_ctx, brick_mat, planter_xfs, false, 0.0)
 	# Scatter lush flowering/green hillside undergrowth bushes along the sculpted hills too!
 	for hspec in HILL_SPECS:
 		var cx: float = float(hspec[1]); var cz: float = float(hspec[2])
@@ -799,7 +1073,7 @@ func _build_hq_compound_plinth_and_parks() -> void:
 			var sc_u := Vector3(srng.randf_range(1.0, 2.2), srng.randf_range(0.65, 1.35), srng.randf_range(1.0, 2.2))
 			shrub_xfs.append(Transform3D(Basis(Vector3.UP, srng.randf_range(0.0, TAU)).scaled(sc_u), Vector3(ux, uy, uz)))
 			shrub_cols.append(sh_tints[srng.randi() % sh_tints.size()])
-	_add_chunked_multimesh(hq_ctx, shrub_mesh, shrub_xfs, shrub_cols, 380.0, false, 320.0)
+	_add_chunked_multimesh(hq_ctx, shrub_mesh, shrub_xfs, shrub_cols, 580.0, false, 320.0)
 
 
 func _mk_road_shader_mat(road_mode: int, w: float, l: float) -> ShaderMaterial:
@@ -907,9 +1181,12 @@ func _build_shuto_expressway_viaduct() -> void:
 	var shuto := Node3D.new(); shuto.name = "ShutoExpressway_Viaduct"; add_child(shuto)
 	var deck_h := 18.5
 	var deck_w := 17.5
-	var m_conc := _mk_std(Color(0.54, 0.56, 0.57), 0.04, 0.88)
-	var m_wall := _mk_std(Color(0.68, 0.70, 0.71), 0.08, 0.80)
-	var m_sign := _mk_std(Color(0.05, 0.36, 0.20), 0.12, 0.44)
+	var m_conc := _mk_tex_mat("plaza_concrete_albedo.png", "plaza_concrete_normal.png", "", Vector3(0.10, 0.10, 0.10), 0.88, false)
+	m_conc.albedo_color = Color(0.68, 0.70, 0.71)
+	var m_wall := _mk_tex_mat("plaza_concrete_albedo.png", "plaza_concrete_normal.png", "", Vector3(0.14, 0.14, 0.14), 0.82, false)
+	m_wall.albedo_color = Color(0.80, 0.82, 0.83)
+	_shuto_sign_mat = _build_shuto_sign_material()
+	var m_sign := _shuto_sign_mat
 	var m_road := _mk_road_shader_mat(2, deck_w - 2.0, 100.0)
 	var m_junc := _mk_road_shader_mat(0, deck_w, deck_w)
 
@@ -980,6 +1257,20 @@ func _build_shuto_expressway_viaduct() -> void:
 	_add_multimesh(shuto, cyl, j_xfs, [], false)
 	_add_multimesh(shuto, cp, jc_xfs, [], false)
 
+	# Elevated Shuto Expressway Cobra Streetlamps along deck parapet (1 MultiMesh draw!)
+	var sh_lamp_xfs: Array[Transform3D] = []
+	for i in range(pts.size() - 1):
+		var a: Vector2 = pts[i]; var b: Vector2 = pts[i + 1]
+		var dv := b - a; var L := dv.length(); var mid := (a + b) * 0.5
+		var yaw := atan2(dv.x, dv.y)
+		var seg_xf := Transform3D(Basis(Vector3.UP, yaw), Vector3(mid.x, deck_h, mid.y))
+		var n_l := maxi(2, int(L / 46.0))
+		for li in range(n_l):
+			var lz := ((float(li) + 0.5) / float(n_l) - 0.5) * L
+			sh_lamp_xfs.append(seg_xf * Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(-deck_w * 0.46, 0.5, lz)))
+			sh_lamp_xfs.append(seg_xf * Transform3D(Basis(Vector3.UP,  PI * 0.5), Vector3( deck_w * 0.46, 0.5, lz)))
+	_add_multimesh(shuto, "Prop_Streetlamp_Gooseneck", sh_lamp_xfs, [], false, 560.0)
+
 
 func _build_rainbow_suspension_bridge() -> void:
 	## Fully GPU-Instanced Odaiba Rainbow Bridge (149 individual nodes -> 6 GPU draw calls! Pixel-identical!)
@@ -1015,7 +1306,7 @@ func _build_rainbow_suspension_bridge() -> void:
 	var ramp_pitch := atan2(21.5, ramp_len)
 	var ramp_z := -L * 0.5 - ramp_len * 0.5
 	var ramp_rot := Basis(Vector3.RIGHT, -ramp_pitch)
-	conc_xfs.append(Transform3D(ramp_rot.scaled(Vector3(22.5, 2.4, ramp_len)), Vector3(0.0, -11.4, ramp_z)))
+	conc_xfs.append(Transform3D(ramp_rot.scaled_local(Vector3(22.5, 2.4, ramp_len)), Vector3(0.0, -11.4, ramp_z)))
 	for rp_i in range(1, 4):
 		var t := float(rp_i) / 4.0
 		var ph := 21.5 * (1.0 - t)
@@ -1065,6 +1356,20 @@ func _build_rainbow_suspension_bridge() -> void:
 					cable_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.40, y0, 0.40)), Vector3(side_x, y0 * 0.5, z0)))
 	_add_box_multimesh(span, m_cable, cable_xfs, false)
 
+	# 4. Iconic Rainbow Bridge Illuminated Suspension Cable Beads & Pylon Uplight Strips (Night Odaiba landmark!)
+	_bridge_bead_mat = _mk_std(Color(0.95, 0.98, 1.0), 0.1, 0.2, Color(0.86, 0.95, 1.0), 0.2)
+	var bead_xfs: Array[Transform3D] = []
+	for side_x in [-13.8, 13.8]:
+		for ci in range(1, 16):
+			var u0 := float(ci) / 16.0
+			var z0 := lerpf(t1_z, t2_z, u0)
+			var y0 := 4.8 + (crown_y - 4.5) * pow(2.0 * u0 - 1.0, 2.0)
+			bead_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.15, 1.15, 1.15)), Vector3(side_x, y0, z0)))
+	for tp_z in [t1_z, t2_z]:
+		for sx in [-14.2, 14.2]:
+			bead_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.1, 72.0, 1.1)), Vector3(sx, 26.0, tp_z)))
+	_add_box_multimesh(span, _bridge_bead_mat, bead_xfs, false)
+
 
 func _build_harbor_port_and_containers() -> void:
 	## East Megalo Bay Industrial Port: Red/White Gantry Cranes (ep49/e_002.jpg!) + Stacked Shipping Containers + Megalo Tower!
@@ -1076,12 +1381,17 @@ func _build_harbor_port_and_containers() -> void:
 		crane_xforms.append(Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(318.0, 0.0, cz)))
 	_add_multimesh(port, "Prop_HarborCrane", crane_xforms, [], false)
 
-	# 1B. 2 Moored Container Cargo Freighters docked right under the harbor gantry booms!
+	# 1B. 2 Moored Container Cargo Freighters docked under harbor gantry booms + 2 Gliding Tokyo Bay Ferries!
 	var ship_xfs: Array[Transform3D] = [
 		Transform3D(Basis.IDENTITY, Vector3(346.0, -2.4, -225.0)),
 		Transform3D(Basis(Vector3.UP, PI), Vector3(346.0, -2.4, -82.0)),
 	]
 	_add_multimesh(port, "Prop_CargoShip", ship_xfs, [], false)
+	var ferry_xfs: Array[Transform3D] = [
+		Transform3D(Basis(Vector3.UP, deg_to_rad(72.0)).scaled(Vector3(0.55, 0.55, 0.55)), Vector3(440.0, -2.4, 245.0)),
+		Transform3D(Basis(Vector3.UP, deg_to_rad(-108.0)).scaled(Vector3(0.48, 0.48, 0.48)), Vector3(120.0, -2.4, 295.0)),
+	]
+	_bay_ferries_mmi = _add_multimesh(port, "Prop_CargoShip", ferry_xfs, [], false)
 
 	# 2. Dense Stacked Maritime ISO Shipping Containers (realistic weathered deep maritime palette!)
 	var cont_mesh := BoxMesh.new(); cont_mesh.size = Vector3(12.2, 2.6, 2.5)
@@ -1153,7 +1463,8 @@ func _build_megalo_city_buildings() -> void:
 		var sc: Vector3 = p["scale"]
 		var ry: float = float(p["rot_y"])
 		var xf := Transform3D(Basis(Vector3.UP, ry).scaled(sc), pos)
-		var is_near := Vector2(pos.x, pos.z + 140.0).length() < 285.0
+		var is_infill := bool(p.get("infill", false))
+		var is_near := Vector2(pos.x, pos.z + 140.0).length() < (120.0 if is_infill else 235.0)
 		if is_near: near_buckets[bt].append(xf)
 		else: far_buckets[bt].append(xf)
 
@@ -1186,17 +1497,17 @@ func _build_megalo_city_buildings() -> void:
 		occ_inst.occluder = occ_res
 		city_root.add_child(occ_inst)
 
-	# Optimal Embree-friendly spatial chunking (300m near / 500m far) balances draw calls vs hardware frustum/occlusion culling!
+	# Sweet-spot quadrant chunking (360m near / 560m far + <=16 unchunked): preserves 100% behind-camera frustum & Embree culling while cutting micro-chunk draw calls!
 	for bt in range(8):
 		if bt < _bldg_meshes.size() and _bldg_meshes[bt] != null:
 			if not near_buckets[bt].is_empty():
 				var xfs_n: Array[Transform3D] = []
 				for item in near_buckets[bt]: xfs_n.append(item)
-				_add_chunked_multimesh(city_root, _bldg_meshes[bt], xfs_n, [], 300.0, true)
+				_add_chunked_multimesh(city_root, _bldg_meshes[bt], xfs_n, [], 360.0, true)
 			if not far_buckets[bt].is_empty():
 				var xfs_f: Array[Transform3D] = []
 				for item in far_buckets[bt]: xfs_f.append(item)
-				_add_chunked_multimesh(city_root, _bldg_meshes[bt], xfs_f, [], 500.0, false)
+				_add_chunked_multimesh(city_root, _bldg_meshes[bt], xfs_f, [], 960.0, false)
 
 
 func _build_street_furniture_trees_and_traffic() -> void:
@@ -1209,13 +1520,13 @@ func _build_street_furniture_trees_and_traffic() -> void:
 	var lamp_xfs: Array[Transform3D] = []
 	var lx := -208.0
 	while lx <= 172.0:
-		var clear_road := absf(lx) >= 26.5 and absf(lx + 220.0) > 14.0 and absf(lx - 185.0) > 14.0
+		var clear_road := absf(lx) >= 34.0 and absf(lx + 220.0) > 14.0 and absf(lx - 185.0) > 14.0
 		if clear_road:
 			lamp_xfs.append(Transform3D(Basis(Vector3.UP, 0.0), Vector3(lx, 0.0, -39.8)))
 			lamp_xfs.append(Transform3D(Basis(Vector3.UP, PI),  Vector3(lx, 0.0, -64.8)))
 		lx += 24.0
-	# Clean hero streetlamps bracketing the Frontage Promenade right outside the 48m Crawler gate (tv_tokuonna_dekabase.jpg!)
-	for h_lx in [-25.5, 25.5]:
+	# Clean hero streetlamps bracketing the Frontage Promenade cleanly outside the 65m Crawler 5-Bay Launch & Recall Apron!
+	for h_lx in [-32.5, 32.5]:
 		lamp_xfs.append(Transform3D(Basis(Vector3.UP, 0.0), Vector3(h_lx, 0.0, -39.8)))
 		lamp_xfs.append(Transform3D(Basis(Vector3.UP, PI),  Vector3(h_lx, 0.0, -64.8)))
 	# Along Central Megalo Combat Boulevard (both sides X = ±24.2 from Z=-78 to -520)
@@ -1230,7 +1541,7 @@ func _build_street_furniture_trees_and_traffic() -> void:
 	while bx <= 170.0:
 		lamp_xfs.append(Transform3D(Basis(Vector3.UP, PI), Vector3(bx, 0.0, 174.0)))
 		bx += 28.0
-	_add_chunked_multimesh(props, "Prop_Streetlamp_Gooseneck", lamp_xfs, [], 360.0, false, 440.0)
+	_add_chunked_multimesh(props, "Prop_Streetlamp_Gooseneck", lamp_xfs, [], 680.0, false, 440.0)
 
 	# 2. Galvanized Japanese W-Beam Guardrails (crwl_011.jpg, crwl_014.jpg, crwl_033.jpg!)
 	var gr_xfs: Array[Transform3D] = []
@@ -1248,7 +1559,7 @@ func _build_street_furniture_trees_and_traffic() -> void:
 			gr_xfs.append(Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(-23.6, 0.0, gz)))
 			gr_xfs.append(Transform3D(Basis(Vector3.UP,  PI * 0.5), Vector3( 23.6, 0.0, gz)))
 			gz -= 4.2
-	_add_chunked_multimesh(props, "Prop_Guardrail_WBeam", gr_xfs, [], 340.0, false, 280.0)
+	_add_chunked_multimesh(props, "Prop_Guardrail_WBeam", gr_xfs, [], 680.0, false, 280.0)
 
 	# 2B. Deep Japanese Street Micro-Details: Steel Pedestrian Overpasses (歩道橋), Bus Shelters, Vending Machines & Tubular Guard-Fences!
 	var ov_mesh: Mesh = _terrain_meshes.get("Prop_Pedestrian_Overpass", null)
@@ -1307,7 +1618,7 @@ func _build_street_furniture_trees_and_traffic() -> void:
 				pf_xfs.append(Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(-24.0, 0.18, pfz)))
 				pf_xfs.append(Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3( 24.0, 0.18, pfz)))
 			pfz -= 3.1
-		_add_chunked_multimesh(props, pf_mesh, pf_xfs, [], 220.0, false, 210.0)
+		_add_multimesh(props, pf_mesh, pf_xfs, [], false, 210.0)
 
 	# 3. Japanese Cantilevered Horizontal Traffic Signals, Stacked Red-Ring Signs & Convex Traffic Mirrors (カーブミラー — crwl_033.jpg!)
 	var tl_xfs: Array[Transform3D] = []
@@ -1320,9 +1631,9 @@ func _build_street_furniture_trees_and_traffic() -> void:
 		rs_xfs.append(Transform3D(Basis(Vector3.UP, PI),  Vector3( 25.2, 0.0, cz + 15.5)))
 		cm_xfs.append(Transform3D(Basis(Vector3.UP, deg_to_rad(-35.0)), Vector3(25.6, 0.0, cz - 16.5)))
 		cm_xfs.append(Transform3D(Basis(Vector3.UP, deg_to_rad(145.0)), Vector3(-25.6, 0.0, cz + 16.5)))
-	_add_chunked_multimesh(props, "Prop_TrafficLight_JP", tl_xfs, [], 340.0, false, 420.0)
-	_add_chunked_multimesh(props, "Prop_RoadSign_JP", rs_xfs, [], 340.0, false, 240.0)
-	_add_chunked_multimesh(props, "Prop_ConvexMirror_JP", cm_xfs, [], 340.0, false, 220.0)
+	_add_chunked_multimesh(props, "Prop_TrafficLight_JP", tl_xfs, [], 560.0, false, 420.0)
+	_add_chunked_multimesh(props, "Prop_RoadSign_JP", rs_xfs, [], 560.0, false, 240.0)
+	_add_chunked_multimesh(props, "Prop_ConvexMirror_JP", cm_xfs, [], 560.0, false, 220.0)
 
 	# 4. Tighter Japanese Concrete Utility Poles (24m cadence) + 1 Single-Draw-Call Overhead Power Wire MultiMesh (crwl_058.jpg!)
 	var up_xfs: Array[Transform3D] = []
@@ -1346,10 +1657,10 @@ func _build_street_furniture_trees_and_traffic() -> void:
 	for cz in [-142.0, -252.0, -362.0]:
 		for ux in [-160.0, -120.0, -76.0, 76.0, 120.0, 160.0]:
 			up_xfs.append(Transform3D(Basis.IDENTITY, Vector3(ux, 0.0, cz)))
-	_add_chunked_multimesh(props, "Prop_UtilityPole_JP", up_xfs, [], 580.0, false, 300.0)
+	_add_chunked_multimesh(props, "Prop_UtilityPole_JP", up_xfs, [], 720.0, false, 300.0)
 	var wire_m := BoxMesh.new(); wire_m.size = Vector3.ONE
 	wire_m.material = _mk_std(Color(0.08, 0.09, 0.11), 0.1, 0.85)
-	_add_chunked_multimesh(props, wire_m, wire_xfs, [], 220.0, false, 190.0)
+	_add_multimesh(props, wire_m, wire_xfs, [], false, 190.0)
 
 	# 5. Authentic Japanese Black/White S.P.D. Patrol Sedans merged into 1 single MultiMesh (GPU per-instance siren phase -> -32 draws!)
 	var spd_car_cfgs := [
@@ -1402,6 +1713,22 @@ void fragment() {
 		mmi_spd.multimesh = mm_spd
 		mmi_spd.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		mmi_spd.visibility_range_end = 360.0
+		var sh_spd: ArrayMesh = _get_or_build_shadow_proxy(m_single)
+		if sh_spd != null:
+			mmi_spd.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var sh_mm_spd := MultiMesh.new()
+			sh_mm_spd.transform_format = MultiMesh.TRANSFORM_3D
+			sh_mm_spd.use_colors = false
+			sh_mm_spd.mesh = sh_spd
+			sh_mm_spd.instance_count = spd_car_cfgs.size()
+			for i in spd_car_cfgs.size():
+				sh_mm_spd.set_instance_transform(i, mm_spd.get_instance_transform(i))
+			var sh_mmi_spd := MultiMeshInstance3D.new()
+			sh_mmi_spd.multimesh = sh_mm_spd
+			sh_mmi_spd.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+			sh_mmi_spd.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			sh_mmi_spd.visibility_range_end = 360.0
+			props.add_child(sh_mmi_spd)
 		props.add_child(mmi_spd)
 
 	# 5B. Iconic White-over-Black Japanese S.P.D. Police Vans (tv_rc_mobile01.jpg!)
@@ -1411,30 +1738,39 @@ void fragment() {
 	]
 	_add_multimesh(props, "Prop_SPD_PoliceVan", van_xfs, [], true, 340.0)
 
-	# 6. Multi-Color Japanese Civilian Traffic Cars along Frontage Arterial & Megalo Boulevard (crwl_033.jpg!)
+	# 6. Multi-Color Japanese Civilian Traffic Cars + Grounded Contact Shadow Cards (eliminates floating cars 100%!)
 	var car_palette := [
 		Color(0.84, 0.86, 0.88), # Silver coupe (NSX style from crwl_033.jpg!)
 		Color(0.76, 0.12, 0.12), # Red sports car (crwl_033.jpg!)
 		Color(0.92, 0.93, 0.91), # Pearl white kei van
 		Color(0.14, 0.22, 0.34), # Dark navy minivan
+		Color(0.94, 0.78, 0.14), # Iconic Tokyo Yellow Taxi!
 		Color(0.54, 0.52, 0.47), # Champagne beige sedan
 		Color(0.18, 0.26, 0.20), # Dark green compact
 	]
 	var civ_xfs: Array[Transform3D] = []
 	var civ_cols: Array[Color] = []
-	# Along Frontage Waterfront Arterial (East-West lanes)
-	for cx in [-132.0, -96.0, -64.0, -42.0, 12.0, 48.0, 86.0, 134.0]:
-		var lane_z := -46.8 if rng.randf() < 0.5 else -57.2
-		var dir_y := -PI * 0.5 if lane_z < -52.0 else PI * 0.5
+	var shad_xfs: Array[Transform3D] = []
+	for scfg in spd_car_cfgs:
+		var sp_c: Vector3 = scfg[0]
+		shad_xfs.append(Transform3D(Basis(Vector3.UP, float(scfg[1])).scaled(Vector3(2.35, 1.0, 5.1)), Vector3(sp_c.x, 0.068, sp_c.z)))
+	for vx_f in van_xfs:
+		shad_xfs.append(Transform3D(vx_f.basis.scaled(Vector3(2.6, 1.0, 5.6)), Vector3(vx_f.origin.x, 0.068, vx_f.origin.z)))
+	# Parked/curbside Japanese vehicles along cross avenues & side streets (outer boulevard lanes now carry LIVING animated traffic!)
+	for cx in [-156.0, -118.0, -82.0, 64.0, 108.0, 148.0]:
+		var lane_z := -148.5 if rng.randf() < 0.5 else -161.5
+		var dir_y := -PI * 0.5 if lane_z < -155.0 else PI * 0.5
 		civ_xfs.append(Transform3D(Basis(Vector3.UP, dir_y), Vector3(cx, 0.04, lane_z)))
 		civ_cols.append(car_palette[rng.randi() % car_palette.size()])
-	# Along Central Megalo Boulevard outer lanes (leaving central Mecha fight lane wide open!)
-	for cz in [-86.0, -118.0, -182.0, -214.0, -242.0, -328.0, -356.0, -412.0, -448.0]:
-		var lx_c := -16.5 if rng.randf() < 0.5 else 16.5
+		shad_xfs.append(Transform3D(Basis(Vector3.UP, dir_y).scaled(Vector3(2.35, 1.0, 5.0)), Vector3(cx, 0.068, lane_z)))
+	for cz in [-92.0, -134.0, -198.0, -238.0, -312.0, -346.0, -418.0]:
+		var lx_c := -21.2 if rng.randf() < 0.5 else 21.2
 		var ry_c := 0.0 if lx_c > 0.0 else PI
 		civ_xfs.append(Transform3D(Basis(Vector3.UP, ry_c), Vector3(lx_c, 0.05, cz)))
 		civ_cols.append(car_palette[rng.randi() % car_palette.size()])
-	_add_chunked_multimesh(props, "Prop_Civilian_Car", civ_xfs, civ_cols, 320.0, false, 340.0)
+		shad_xfs.append(Transform3D(Basis(Vector3.UP, ry_c).scaled(Vector3(2.35, 1.0, 5.0)), Vector3(lx_c, 0.068, cz)))
+	_add_chunked_multimesh(props, "Prop_Civilian_Car", civ_xfs, civ_cols, 680.0, false, 340.0)
+	_add_multimesh(props, _build_car_contact_shadow_mesh(), shad_xfs, [], false, 340.0)
 
 	# 7. 360+ Organic Broadleaf & Cypress Park Trees framing DekaBase HQ & Megalo Avenues (crwl_033.jpg & uvfa_016.jpg!)
 	var broad_xfs: Array[Transform3D] = []
@@ -1501,10 +1837,11 @@ void fragment() {
 			cyp_n_xfs.append(cyp_xfs[ci]); cyp_n_cols.append(cyp_cols[ci])
 		else:
 			cyp_f_xfs.append(cyp_xfs[ci]); cyp_f_cols.append(cyp_cols[ci])
-	_add_chunked_multimesh(props, "Prop_Tree_Broadleaf", broad_n_xfs, broad_n_cols, 280.0, true, 540.0)
-	_add_chunked_multimesh(props, "Prop_Tree_Broadleaf", broad_f_xfs, broad_f_cols, 500.0, false, 540.0)
-	_add_chunked_multimesh(props, "Prop_Tree_Cypress",   cyp_n_xfs,   cyp_n_cols,   280.0, true, 540.0)
-	_add_chunked_multimesh(props, "Prop_Tree_Cypress",   cyp_f_xfs,   cyp_f_cols,   500.0, false, 540.0)
+	# Single shadow-casting near MultiMesh per species avoids +19 shadow-pass MultiMesh batches (+47 draws) while keeping near trees within 145m!
+	_add_chunked_multimesh(props, "Prop_Tree_Broadleaf", broad_n_xfs, broad_n_cols, 700.0, true, 540.0)
+	_add_chunked_multimesh(props, "Prop_Tree_Broadleaf", broad_f_xfs, broad_f_cols, 700.0, false, 540.0)
+	_add_chunked_multimesh(props, "Prop_Tree_Cypress",   cyp_n_xfs,   cyp_n_cols,   700.0, true, 540.0)
+	_add_chunked_multimesh(props, "Prop_Tree_Cypress",   cyp_f_xfs,   cyp_f_cols,   700.0, false, 540.0)
 
 
 func _build_night_atmosphere_fx() -> void:
@@ -1532,11 +1869,13 @@ func _build_night_atmosphere_fx() -> void:
 	_add_multimesh(_night_fx_root, pool_mesh, pool_xfs, [], false, 420.0)
 
 	# 2. 4 Warm Sodium OmniLights with distance_fade & tight cluster overlap illuminating Frontage Road cleanly at night!
+	_frontage_night_lights.clear()
 	for lp in [Vector3(-25.5, 9.0, -42.0), Vector3(25.5, 9.0, -42.0), Vector3(-52.0, 9.0, -52.0), Vector3(52.0, 9.0, -52.0)]:
 		var ol := OmniLight3D.new()
 		ol.position = lp; ol.light_color = Color(1.0, 0.76, 0.40); ol.light_energy = 4.6; ol.omni_range = 28.0; ol.shadow_enabled = false
 		ol.distance_fade_enabled = true; ol.distance_fade_begin = 190.0; ol.distance_fade_length = 45.0
 		_night_fx_root.add_child(ol)
+		_frontage_night_lights.append(ol)
 
 	# 3. Practical DekaBase HQ Crimson Sirens + Red Side Turbines + Subtle Interior Atrium Glow (q_spd_base_04.jpg!)
 	for sp in [
@@ -1550,13 +1889,15 @@ func _build_night_atmosphere_fx() -> void:
 		var hl := OmniLight3D.new()
 		hl.position = sp[0]; hl.light_color = sp[1]; hl.light_energy = float(sp[2]); hl.omni_range = float(sp[3]); hl.shadow_enabled = false
 		hl.distance_fade_enabled = true; hl.distance_fade_begin = 260.0; hl.distance_fade_length = 55.0
+		hl.visible = not _hq_shaft_hatches_closed
 		_night_fx_root.add_child(hl)
+		_hq_pad_night_lights.append(hl)
 
 	# 4. 2 Silky Volumetric Fresnel-Faded Tokusatsu Searchlight Beams (q_spd_base_04.jpg — ZERO hard cylinder edges!)
 	var beam_m := CylinderMesh.new(); beam_m.top_radius = 9.5; beam_m.bottom_radius = 0.85; beam_m.height = 148.0; beam_m.radial_segments = 24; beam_m.cap_top = false; beam_m.cap_bottom = false
 	var beam_mat := ShaderMaterial.new(); beam_mat.shader = SH_BEAM
-	beam_mat.set_shader_parameter("beam_color", Color(0.80, 0.90, 1.0))
-	beam_mat.set_shader_parameter("intensity", 0.24)
+	beam_mat.set_shader_parameter("beam_color", Color(0.74, 0.88, 1.0))
+	beam_mat.set_shader_parameter("intensity", 0.155)
 	_searchlights.clear()
 	for sx in [-42.0, 42.0]:
 		var piv := Node3D.new()
@@ -1591,18 +1932,483 @@ func _build_distant_horizon_mountains() -> void:
 	var xfs_b: Array[Transform3D] = []
 	for i in range(18):
 		var ang := (float(i) / 18.0) * TAU
-		var r := rng.randf_range(1240.0, 1480.0)
+		var r := rng.randf_range(1320.0, 1560.0)
 		var px := cos(ang) * r
 		var pz := sin(ang) * r - 180.0
-		var sy := rng.randf_range(0.78, 1.35)
-		var sx := rng.randf_range(0.95, 1.45)
-		# Keep open sea view lower across Megalo Bay South-East so horizon ocean stays expansive!
-		if px > 320.0 and pz > 120.0:
-			sy *= 0.42
+		# Authentic low, wide rolling Kanagawa / Boso coastal hills (eliminates steep dark cartoon cones!)
+		var sy := rng.randf_range(0.28, 0.46)
+		var sx := rng.randf_range(1.65, 2.35)
+		# Keep open sea view ultra-low across Megalo Bay East & South-East so horizon ocean stays expansive!
+		if px > 260.0 and pz > -120.0:
+			sy *= 0.45
 		# Tangential orientation wrapping smoothly around the horizon ring!
 		var yaw := atan2(px, pz)
-		var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(sx, sy, 1.1)), Vector3(px, 0.0, pz))
+		var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(sx, sy, 1.35)), Vector3(px, -1.5, pz))
 		if i % 2 == 0: xfs_a.append(xf)
 		else: xfs_b.append(xf)
 	if m_a != null: _add_multimesh(rim, m_a, xfs_a, [], false)
 	if m_b != null: _add_multimesh(rim, m_b, xfs_b, [], false)
+
+
+func _build_botanical_bush_mesh() -> ArrayMesh:
+	## Organic 3-plane crossed Japanese foliage shrub cluster (replaces faceted 6-seg SphereMesh — 1 MultiMesh draw!)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for ai in range(3):
+		var ang := float(ai) * (PI / 3.0)
+		var ca := cos(ang); var sa := sin(ang)
+		var p0 := Vector3(-1.05 * ca, -0.15, -1.05 * sa)
+		var p1 := Vector3( 1.05 * ca, -0.15,  1.05 * sa)
+		var p2 := Vector3( 1.05 * ca,  1.35,  1.05 * sa)
+		var p3 := Vector3(-1.05 * ca,  1.35, -1.05 * sa)
+		var n := Vector3(-sa, 0.35, ca).normalized()
+		st.set_color(Color.WHITE); st.set_normal(n)
+		st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p0)
+		st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p1)
+		st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p2)
+		st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p0)
+		st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p2)
+		st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p3)
+	var mesh := st.commit()
+	var sm := ShaderMaterial.new()
+	sm.shader = SH_FOLIAGE
+	sm.set_shader_parameter("tex_leaf", GlbLoaderUtil.load_runtime_texture(TEX_DIR + "tree_foliage_broad.png"))
+	sm.set_shader_parameter("alpha_cutoff", 0.40)
+	sm.set_shader_parameter("sway_amp", 0.022)
+	sm.set_shader_parameter("sun_dir", _sun_dir)
+	sm.set_shader_parameter("night_factor", _night_factor)
+	sm.set_shader_parameter("sunset_factor", _sunset_factor)
+	mesh.surface_set_material(0, sm)
+	_foliage_shader_mats.append(sm)
+	return mesh
+
+
+func _build_car_contact_shadow_mesh() -> PlaneMesh:
+	## Soft radial AO contact-shadow card placed Y=+0.068m beneath cars (0.00ms shadow-map cost, eliminates floating cars!)
+	var pm := PlaneMesh.new()
+	pm.size = Vector2.ONE
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_back, unshaded, shadows_disabled;
+void fragment() {
+	vec2 p = (UV - vec2(0.5)) * 2.0;
+	float box_d = max(abs(p.x) * 0.96, abs(p.y) * 0.94);
+	float oval_d = length(p * vec2(1.05, 0.98));
+	float d = mix(box_d, oval_d, 0.55);
+	float a = smoothstep(1.0, 0.25, d) * 0.84;
+	ALBEDO = vec3(0.012, 0.016, 0.022);
+	ALPHA = a;
+}
+"""
+	var sm := ShaderMaterial.new(); sm.shader = sh
+	pm.material = sm
+	return pm
+
+
+func _build_shuto_sign_material() -> StandardMaterial3D:
+	## Crisp runtime Japanese Shuto Expressway green gantry highway shield (湾岸線 / MEGALO / S.P.D. HQ!)
+	var img := Image.create(256, 96, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.03, 0.34, 0.18, 1.0))
+	for y in range(96):
+		for x in range(256):
+			var border := x < 5 or x >= 251 or y < 5 or y >= 91
+			if border:
+				img.set_pixel(x, y, Color(0.92, 0.95, 0.93, 1.0))
+			elif y >= 54 and y <= 58 and x > 14 and x < 242:
+				img.set_pixel(x, y, Color(0.92, 0.95, 0.93, 1.0))
+			elif x >= 126 and x <= 130 and y > 12 and y < 52:
+				img.set_pixel(x, y, Color(0.92, 0.95, 0.93, 1.0))
+			elif (y >= 20 and y <= 40) and ((x >= 22 and x <= 114 and ((x - 22) % 14 < 8)) or (x >= 140 and x <= 232 and ((x - 140) % 14 < 8))):
+				img.set_pixel(x, y, Color(0.94, 0.97, 0.95, 1.0))
+			elif y >= 66 and y <= 82 and (absi(x - 68) <= (82 - y) / 2 or absi(x - 188) <= (82 - y) / 2):
+				img.set_pixel(x, y, Color(0.98, 0.99, 0.96, 1.0))
+	var tex := ImageTexture.create_from_image(img)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = tex
+	mat.emission_enabled = true; mat.emission_texture = tex; mat.emission_energy_multiplier = 0.08
+	mat.roughness = 0.38; mat.metallic = 0.08
+	return mat
+
+
+func _merge_vcol_parts(parts: Array, mat: Material) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for p in parts:
+		var m: Mesh = p[0]
+		var xf: Transform3D = p[1]
+		var col: Color = p[2]
+		var arrs := m.surface_get_arrays(0)
+		var vs: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX]
+		var ns: PackedVector3Array = arrs[Mesh.ARRAY_NORMAL] if arrs[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+		var idxs = arrs[Mesh.ARRAY_INDEX]
+		var nmat := xf.basis.inverse().transposed()
+		if idxs is PackedInt32Array and (idxs as PackedInt32Array).size() > 0:
+			for ii in (idxs as PackedInt32Array):
+				st.set_color(col)
+				if ii < ns.size():
+					st.set_normal((nmat * ns[ii]).normalized())
+				st.add_vertex(xf * vs[ii])
+		else:
+			for vi in vs.size():
+				st.set_color(col)
+				if vi < ns.size():
+					st.set_normal((nmat * ns[vi]).normalized())
+				st.add_vertex(xf * vs[vi])
+	var am := st.commit()
+	am.surface_set_material(0, mat)
+	return am
+
+
+func _build_rooftop_clutter_and_signage() -> void:
+	## Rank #3 & #5b: Breaks EVERY flat procedural roof with Japanese penthouses, HVAC ducts, water tanks,
+	## telecom antennas + pulsing red aviation beacons, corporate neon roof signboards & 3 harbor construction cranes!
+	var rt := Node3D.new(); rt.name = "RooftopSilhouettesAndBeacons"; add_child(rt)
+	var base_dims := [
+		Vector3(28.0, 74.0, 24.0), Vector3(26.0, 70.0, 24.0), Vector3(30.0, 52.0, 18.0), Vector3(24.0, 28.0, 18.0),
+		Vector3(24.0, 18.0, 16.0), Vector3(32.0, 92.0, 30.0), Vector3(28.0, 84.0, 26.0), Vector3(38.0, 13.0, 22.0),
+	]
+	var rng := RandomNumberGenerator.new(); rng.seed = 200477
+
+	# 1. Merged Japanese Rooftop Mechanical Penthouse + Chiller + Water Tank Cluster (SINGLE vertex-colored surface!)
+	var m_rt_vcol := _mk_std(Color.WHITE, 0.24, 0.64)
+	m_rt_vcol.vertex_color_use_as_albedo = true
+	var b1 := BoxMesh.new(); b1.size = Vector3(6.8, 3.6, 5.6)
+	var b2 := BoxMesh.new(); b2.size = Vector3(3.8, 1.8, 2.4)
+	var b3 := BoxMesh.new(); b3.size = Vector3(2.6, 1.6, 4.2)
+	var cy := CylinderMesh.new(); cy.top_radius = 1.45; cy.bottom_radius = 1.45; cy.height = 3.2; cy.radial_segments = 8
+	var st_leg := BoxMesh.new(); st_leg.size = Vector3(2.2, 2.2, 2.2)
+	var hvac_mesh := _merge_vcol_parts([
+		[b1,     Transform3D(Basis.IDENTITY, Vector3(-1.8, 1.8, -0.8)), Color(0.56, 0.58, 0.60)],
+		[b2,     Transform3D(Basis.IDENTITY, Vector3( 3.6, 0.9,  1.2)), Color(0.70, 0.73, 0.75)],
+		[b3,     Transform3D(Basis.IDENTITY, Vector3(-1.6, 4.1, -0.6)), Color(0.70, 0.73, 0.75)],
+		[st_leg, Transform3D(Basis.IDENTITY, Vector3( 3.8, 1.1, -2.6)), Color(0.56, 0.58, 0.60)],
+		[cy,     Transform3D(Basis.IDENTITY, Vector3( 3.8, 3.6, -2.6)), Color(0.84, 0.86, 0.85)],
+	], m_rt_vcol)
+
+	# 2. Slender Red/White Telecom Lattice Mast + Red Aviation Beacon (2 surfaces instead of 3!)
+	var m_mast_vcol := _mk_std(Color.WHITE, 0.42, 0.42)
+	m_mast_vcol.vertex_color_use_as_albedo = true
+	var mast_base := CylinderMesh.new(); mast_base.top_radius = 0.22; mast_base.bottom_radius = 0.72; mast_base.height = 11.0; mast_base.radial_segments = 6
+	var mast_tip  := CylinderMesh.new(); mast_tip.top_radius = 0.08; mast_tip.bottom_radius = 0.22; mast_tip.height = 6.5; mast_tip.radial_segments = 6
+	var mast_lamp := SphereMesh.new(); mast_lamp.radius = 0.52; mast_lamp.height = 1.04; mast_lamp.radial_segments = 6; mast_lamp.rings = 3
+	var mast_body := _merge_vcol_parts([
+		[mast_base, Transform3D(Basis.IDENTITY, Vector3(0.0, 5.5, 0.0)),  Color(0.80, 0.82, 0.84)],
+		[mast_tip,  Transform3D(Basis.IDENTITY, Vector3(0.0, 14.0, 0.0)), Color(0.82, 0.16, 0.14)],
+	], m_mast_vcol)
+	var mast_mesh := GlbLoaderUtil.merge_primitives_by_material([
+		{"mesh": mast_body, "xf": Transform3D.IDENTITY, "mat": m_mast_vcol},
+		{"mesh": mast_lamp, "xf": Transform3D(Basis.IDENTITY, Vector3(0.0, 17.4, 0.0)), "mat": _beacon_mat},
+	])
+
+	# 3. Japanese Rooftop Commercial Neon / Corporate Signboards (vivid per-instance colored neon panel stripes at Night!)
+	var sign_sh := Shader.new()
+	sign_sh.code = """
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_schlick_ggx;
+uniform float glow_fac : hint_range(0.0, 1.0) = 0.0;
+varying vec3 v_col;
+void vertex() { v_col = COLOR.rgb; }
+void fragment() {
+	float border = max(smoothstep(0.45, 0.49, abs(UV.x - 0.5)), smoothstep(0.41, 0.48, abs(UV.y - 0.5)));
+	float row_gap = smoothstep(0.44, 0.50, abs(UV.y - 0.5)) * 0.0 + (1.0 - smoothstep(0.03, 0.06, abs(UV.y - 0.5)));
+	float glyph = step(0.30, fract(UV.x * 8.5 + floor(UV.y * 2.0) * 0.37)) * smoothstep(0.16, 0.22, UV.y) * smoothstep(0.84, 0.78, UV.y) * (1.0 - row_gap);
+	vec3 panel = mix(v_col * 0.48, mix(v_col, vec3(0.96, 0.98, 1.0), 0.42), glyph * 0.90);
+	panel = mix(panel, vec3(0.10, 0.12, 0.16), border);
+	ALBEDO = panel;
+	ROUGHNESS = mix(0.28, 0.58, border);
+	METALLIC = mix(0.14, 0.68, border);
+	// Saturated Tokyo neon emission capped below AgX #FFFFFF clip (vivid cyan/crimson/amber/royal blue at Night!)
+	EMISSION = mix(v_col * 0.55, mix(v_col, vec3(1.0, 0.97, 0.92), 0.30), glyph) * (1.0 - border) * mix(0.03, 1.62, glow_fac);
+}
+"""
+	_rooftop_sign_mat = ShaderMaterial.new()
+	_rooftop_sign_mat.shader = sign_sh
+	_rooftop_sign_mat.set_shader_parameter("glow_fac", maxf(_night_factor, _sunset_factor * 0.58))
+	var sign_box := BoxMesh.new(); sign_box.size = Vector3(14.8, 4.4, 0.85); sign_box.material = _rooftop_sign_mat
+	var sign_pal := [
+		Color(0.08, 0.56, 0.98), # Odaiba Corporate Cyan
+		Color(0.94, 0.16, 0.18), # Tokyo Crimson Brand
+		Color(0.98, 0.66, 0.10), # Warm Amber Signage
+		Color(0.10, 0.74, 0.46), # Showa Emerald Bank
+		Color(0.14, 0.36, 0.96), # S.P.D. Royal Cobalt Blue (never blows to pure white!)
+	]
+
+	var hvac_xfs: Array[Transform3D] = []
+	var hvac_infill_xfs: Array[Transform3D] = []
+	var mast_xfs: Array[Transform3D] = []
+	var sign_xfs: Array[Transform3D] = []; var sign_cols: Array[Color] = []
+	var halo_xfs: Array[Transform3D] = []; var halo_cols: Array[Color] = []
+
+	for p in building_parcels:
+		var bt: int = clampi(int(p["type"]), 0, 7)
+		if bt == 7:
+			continue
+		var pos: Vector3 = p["pos"]
+		var sc: Vector3 = p["scale"]
+		var ry: float = float(p["rot_y"])
+		var bd: Vector3 = base_dims[bt]
+		var top_y := bd.y * sc.y
+		var is_infill := bool(p.get("infill", false))
+		var bas := Basis(Vector3.UP, ry)
+
+		if rng.randf() < (0.55 if is_infill else 0.88):
+			var h_sc := rng.randf_range(0.68, 1.05) if is_infill else rng.randf_range(0.92, 1.38)
+			var off := bas * Vector3(rng.randf_range(-2.2, 2.2), 0.0, rng.randf_range(-1.8, 1.8))
+			var hxf := Transform3D(Basis(Vector3.UP, ry + float(rng.randi() % 4) * PI * 0.5).scaled(Vector3.ONE * h_sc), Vector3(pos.x + off.x, top_y - 0.15, pos.z + off.z))
+			if is_infill:
+				hvac_infill_xfs.append(hxf)
+			else:
+				hvac_xfs.append(hxf)
+		if not is_infill and top_y > 46.0 and rng.randf() < 0.72:
+			var m_sc := rng.randf_range(0.85, 1.32)
+			var m_off := bas * Vector3(rng.randf_range(-3.0, 3.0), 0.0, rng.randf_range(-2.5, 2.5))
+			var mp := Vector3(pos.x + m_off.x, top_y - 0.2, pos.z + m_off.z)
+			mast_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * m_sc), mp))
+			halo_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 5.2), mp + Vector3(0.0, 17.4 * m_sc, 0.0)))
+			halo_cols.append(Color(1.0, 0.12, 0.08))
+		if not is_infill and top_y >= 22.0 and top_y <= 82.0 and rng.randf() < 0.44:
+			var s_off := bas * Vector3(0.0, 2.4, -bd.z * sc.z * 0.40)
+			sign_xfs.append(Transform3D(bas.scaled(Vector3(rng.randf_range(0.95, 1.38), rng.randf_range(0.95, 1.22), 1.0)), Vector3(pos.x, top_y, pos.z) + s_off))
+			sign_cols.append(sign_pal[rng.randi() % sign_pal.size()])
+
+	# Add pulsing red aviation halo atop the 165m Megalo Tower & Rainbow Bridge twin pylons!
+	halo_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 8.5), Vector3(0.0, 165.5, -705.0)))
+	halo_cols.append(Color(1.0, 0.12, 0.08))
+	for tp: Vector2 in MegaloCityLayout.BRIDGE_TOWERS:
+		halo_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 6.5), Vector3(tp.x, 86.0, tp.y)))
+		halo_cols.append(Color(1.0, 0.16, 0.10))
+
+	_add_chunked_multimesh(rt, hvac_mesh, hvac_xfs, [], 720.0, false, 560.0)
+	_add_chunked_multimesh(rt, hvac_mesh, hvac_infill_xfs, [], 640.0, false, 280.0)
+	_add_chunked_multimesh(rt, mast_mesh, mast_xfs, [], 740.0, false, 780.0)
+	_add_chunked_multimesh(rt, sign_box,  sign_xfs, sign_cols, 720.0, false, 640.0)
+
+	# 4. 3 Iconic Red/White Construction Tower Cranes (ep49/e_002.jpg) — mathematically anchored into exact building roof heights (1 draw!)
+	var cr_mast := BoxMesh.new(); cr_mast.size = Vector3(2.4, 34.0, 2.4)
+	var cr_jib  := BoxMesh.new(); cr_jib.size  = Vector3(28.0, 1.9, 1.8)
+	var cr_cab  := BoxMesh.new(); cr_cab.size  = Vector3(3.4, 3.0, 3.0)
+	var crane_mesh := _merge_vcol_parts([
+		[cr_mast, Transform3D(Basis.IDENTITY, Vector3(0.0, 17.0, 0.0)), Color(0.82, 0.16, 0.14)],
+		[cr_jib,  Transform3D(Basis.IDENTITY, Vector3(8.5, 34.2, 0.0)), Color(0.80, 0.82, 0.84)],
+		[cr_cab,  Transform3D(Basis.IDENTITY, Vector3(-1.2, 32.0, 0.0)), Color(0.82, 0.16, 0.14)],
+	], m_mast_vcol)
+	var crane_targets := [
+		[Vector2(-144.0, -322.0), deg_to_rad(32.0)],
+		[Vector2( 148.0, -210.0), deg_to_rad(-48.0)],
+		[Vector2(-104.0, -430.0), deg_to_rad(118.0)],
+	]
+	var tc_xfs: Array[Transform3D] = []
+	for ct in crane_targets:
+		var txy: Vector2 = ct[0]
+		var best_y := -1.0
+		for p in building_parcels:
+			var bp: Vector3 = p["pos"]
+			if Vector2(bp.x - txy.x, bp.z - txy.y).length() < 6.0:
+				var pbt: int = clampi(int(p["type"]), 0, 7)
+				var psc: Vector3 = p["scale"]
+				best_y = (base_dims[pbt] as Vector3).y * psc.y - 1.2
+				break
+		if best_y > 10.0:
+			tc_xfs.append(Transform3D(Basis(Vector3.UP, float(ct[1])), Vector3(txy.x, best_y, txy.y)))
+	_add_multimesh(rt, crane_mesh, tc_xfs, [], false, 760.0)
+
+	# 5. 1-Draw-Call Additive Billboard Aviation Beacon Halos (visible Dusk/Night -> crisp Tokyo night beacons!)
+	var h_quad := QuadMesh.new(); h_quad.size = Vector2.ONE
+	var h_sh := Shader.new()
+	h_sh.code = """
+shader_type spatial;
+render_mode blend_add, depth_draw_never, cull_disabled, unshaded, shadows_disabled, fog_disabled;
+uniform float pulse = 1.0;
+varying vec3 v_col;
+void vertex() {
+	v_col = COLOR.rgb;
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0], INV_VIEW_MATRIX[1], INV_VIEW_MATRIX[2], MODEL_MATRIX[3]);
+	MODELVIEW_MATRIX = MODELVIEW_MATRIX * mat4(vec4(length(MODEL_MATRIX[0].xyz),0,0,0), vec4(0,length(MODEL_MATRIX[1].xyz),0,0), vec4(0,0,length(MODEL_MATRIX[2].xyz),0), vec4(0,0,0,1));
+}
+void fragment() {
+	vec2 p = (UV - vec2(0.5)) * 2.0;
+	float r2 = dot(p, p);
+	float glow = exp(-r2 * 6.5) * 1.35 + exp(-r2 * 1.9) * 0.45;
+	float a = clamp(glow * smoothstep(1.0, 0.2, length(p)) * pulse, 0.0, 1.0);
+	ALBEDO = mix(v_col, vec3(1.0, 0.92, 0.85), clamp(exp(-r2 * 14.0), 0.0, 0.85)) * (2.6 * pulse);
+	ALPHA = a;
+}
+"""
+	_beacon_halo_mat = ShaderMaterial.new(); _beacon_halo_mat.shader = h_sh
+	h_quad.material = _beacon_halo_mat
+	_beacon_halo_mmi = _add_multimesh(rt, h_quad, halo_xfs, halo_cols, false, 1200.0)
+	if _beacon_halo_mmi != null:
+		_beacon_halo_mmi.visible = false
+
+
+func _build_living_animated_traffic() -> void:
+	## Rank #6 + #9: 46 Living Animated Japanese Vehicles (Sedans, Tokyo Yellow Taxis & White HiAce Vans)
+	## smoothly gliding along Waterfront Arterial, Boulevard outer lanes, Shuto Expressway & Rainbow Bridge
+	## with synchronized Grounded AO Shadows + Night Headlight/Taillight Ribbons (~0.04ms CPU @ 30Hz!)
+	var tr_root := Node3D.new(); tr_root.name = "LivingMegaloTraffic"; add_child(tr_root)
+	var car_mesh: Mesh = _prop_meshes.get("Prop_Civilian_Car", null)
+	if car_mesh == null:
+		return
+
+	# Sculpted Multi-Part Japanese HiAce / Commercial Delivery Van (dark front/side/rear glass, bumpers, grille, lights & 4 real wheels!)
+	var m_van_body := StandardMaterial3D.new()
+	m_van_body.albedo_color = Color.WHITE; m_van_body.vertex_color_use_as_albedo = true
+	m_van_body.metallic = 0.22; m_van_body.roughness = 0.30; m_van_body.clearcoat_enabled = true; m_van_body.clearcoat = 0.50
+	var m_van_win  := _mk_std(Color(0.025, 0.042, 0.068), 0.12, 0.22)
+	var m_van_trim := _mk_std(Color(0.11, 0.12, 0.14), 0.18, 0.72)
+	var m_van_whl  := _mk_std(Color(0.05, 0.055, 0.06), 0.08, 0.86)
+	var m_van_hl   := _mk_std(Color(0.95, 0.94, 0.86), 0.15, 0.18)
+	var m_van_tl   := _mk_std(Color(0.76, 0.10, 0.08), 0.15, 0.22)
+	var vb_lo := BoxMesh.new(); vb_lo.size = Vector3(1.86, 0.86, 4.66)
+	var vb_hi := BoxMesh.new(); vb_hi.size = Vector3(1.78, 0.82, 4.38)
+	var vw_front := BoxMesh.new(); vw_front.size = Vector3(1.66, 0.58, 0.12)
+	var vw_side  := BoxMesh.new(); vw_side.size  = Vector3(1.84, 0.52, 2.35)
+	var vw_rear  := BoxMesh.new(); vw_rear.size  = Vector3(1.52, 0.52, 0.10)
+	var v_bump   := BoxMesh.new(); v_bump.size   = Vector3(1.92, 0.30, 0.24)
+	var v_grille := BoxMesh.new(); v_grille.size = Vector3(1.05, 0.28, 0.10)
+	var v_ac     := BoxMesh.new(); v_ac.size     = Vector3(0.92, 0.16, 1.15)
+	var v_lamp   := BoxMesh.new(); v_lamp.size   = Vector3(0.36, 0.18, 0.10)
+	var v_tire   := CylinderMesh.new(); v_tire.top_radius = 0.36; v_tire.bottom_radius = 0.36; v_tire.height = 0.26; v_tire.radial_segments = 10
+	var tire_rot := Basis(Vector3.FORWARD, PI * 0.5)
+	var van_mesh := GlbLoaderUtil.merge_primitives_by_material([
+		{"mesh": vb_lo,    "xf": Transform3D(Basis.IDENTITY, Vector3(0.0, 0.74, 0.0)), "mat": m_van_body},
+		{"mesh": vb_hi,    "xf": Transform3D(Basis.IDENTITY, Vector3(0.0, 1.54, 0.08)), "mat": m_van_body},
+		{"mesh": vw_front, "xf": Transform3D(Basis(Vector3.RIGHT, deg_to_rad(14.0)), Vector3(0.0, 1.54, -2.14)), "mat": m_van_win},
+		{"mesh": vw_side,  "xf": Transform3D(Basis.IDENTITY, Vector3(0.0, 1.54, -0.78)), "mat": m_van_win},
+		{"mesh": vw_rear,  "xf": Transform3D(Basis.IDENTITY, Vector3(0.0, 1.56,  2.26)), "mat": m_van_win},
+		{"mesh": v_bump,   "xf": Transform3D(Basis.IDENTITY, Vector3(0.0, 0.42, -2.30)), "mat": m_van_trim},
+		{"mesh": v_bump,   "xf": Transform3D(Basis.IDENTITY, Vector3(0.0, 0.42,  2.30)), "mat": m_van_trim},
+		{"mesh": v_grille, "xf": Transform3D(Basis.IDENTITY, Vector3(0.0, 0.84, -2.32)), "mat": m_van_trim},
+		{"mesh": v_ac,     "xf": Transform3D(Basis.IDENTITY, Vector3(0.0, 2.02,  0.35)), "mat": m_van_trim},
+		{"mesh": v_lamp,   "xf": Transform3D(Basis.IDENTITY, Vector3(-0.68, 0.84, -2.32)), "mat": m_van_hl},
+		{"mesh": v_lamp,   "xf": Transform3D(Basis.IDENTITY, Vector3( 0.68, 0.84, -2.32)), "mat": m_van_hl},
+		{"mesh": v_lamp,   "xf": Transform3D(Basis.IDENTITY, Vector3(-0.72, 0.86,  2.32)), "mat": m_van_tl},
+		{"mesh": v_lamp,   "xf": Transform3D(Basis.IDENTITY, Vector3( 0.72, 0.86,  2.32)), "mat": m_van_tl},
+		{"mesh": v_tire,   "xf": Transform3D(tire_rot, Vector3(-0.86, 0.36, -1.42)), "mat": m_van_whl},
+		{"mesh": v_tire,   "xf": Transform3D(tire_rot, Vector3( 0.86, 0.36, -1.42)), "mat": m_van_whl},
+		{"mesh": v_tire,   "xf": Transform3D(tire_rot, Vector3(-0.86, 0.36,  1.42)), "mat": m_van_whl},
+		{"mesh": v_tire,   "xf": Transform3D(tire_rot, Vector3( 0.86, 0.36,  1.42)), "mat": m_van_whl},
+	])
+
+	var rng := RandomNumberGenerator.new(); rng.seed = 200499
+	var car_pal := [
+		Color(0.86, 0.88, 0.90), Color(0.95, 0.78, 0.14), Color(0.78, 0.14, 0.12),
+		Color(0.14, 0.22, 0.36), Color(0.93, 0.94, 0.92), Color(0.24, 0.28, 0.32),
+	]
+	var van_pal := [Color(0.94, 0.95, 0.94), Color(0.84, 0.87, 0.90), Color(0.92, 0.86, 0.72), Color(0.22, 0.46, 0.74)]
+
+	# Define 8 smooth straight traffic tracks: Waterfront Arterial (2), Boulevard outer lanes (2), Shuto Expressway (2), Rainbow Bridge (2)
+	var br_a := MegaloCityLayout.BRIDGE_START; var br_b := MegaloCityLayout.BRIDGE_END
+	var br_dir := (br_b - br_a).normalized()
+	var br_r := Vector2(-br_dir.y, br_dir.x)
+	var tracks := [
+		{"a": Vector3(-205.0, 0.05, -46.8), "b": Vector3(205.0, 0.05, -46.8), "spd": 14.5, "n": 7, "elev": false},
+		{"a": Vector3( 205.0, 0.05, -57.2), "b": Vector3(-205.0, 0.05, -57.2), "spd": 15.2, "n": 7, "elev": false},
+		{"a": Vector3( 17.8, 0.06, -74.0),  "b": Vector3( 17.8, 0.06, -540.0), "spd": 16.5, "n": 7, "elev": false},
+		{"a": Vector3(-17.8, 0.06, -540.0), "b": Vector3(-17.8, 0.06, -74.0),  "spd": 16.0, "n": 7, "elev": false},
+		{"a": Vector3(-184.2, 18.60, 120.0), "b": Vector3(-184.2, 18.60, -470.0), "spd": 24.0, "n": 6, "elev": true},
+		{"a": Vector3(-175.8, 18.60, -470.0),"b": Vector3(-175.8, 18.60, 120.0),  "spd": 23.0, "n": 5, "elev": true},
+		{"a": Vector3(br_a.x + br_r.x * 4.5, 21.62, br_a.y + br_r.y * 4.5), "b": Vector3(br_b.x + br_r.x * 4.5, 21.62, br_b.y + br_r.y * 4.5), "spd": 22.0, "n": 4, "elev": true},
+		{"a": Vector3(br_b.x - br_r.x * 4.5, 21.62, br_b.y - br_r.y * 4.5), "b": Vector3(br_a.x - br_r.x * 4.5, 21.62, br_a.y - br_r.y * 4.5), "spd": 21.0, "n": 3, "elev": true},
+	]
+
+	_traffic_agents.clear()
+	var car_xfs: Array[Transform3D] = []; var car_cols: Array[Color] = []
+	var van_xfs: Array[Transform3D] = []; var van_cols: Array[Color] = []
+	var sh_xfs: Array[Transform3D] = []
+	var hl_xfs: Array[Transform3D] = []; var tl_xfs: Array[Transform3D] = []
+
+	for tr in tracks:
+		var a: Vector3 = tr["a"]; var b: Vector3 = tr["b"]
+		var dv := b - a; var L := dv.length()
+		var yaw := atan2(-dv.x, -dv.z)
+		var n_cnt: int = int(tr["n"])
+		for ci in range(n_cnt):
+			var u := fposmod((float(ci) + rng.randf_range(0.08, 0.72)) / float(n_cnt), 1.0)
+			var is_van := (rng.randf() < 0.28)
+			var pos := a.lerp(b, u)
+			var bas := Basis(Vector3.UP, yaw)
+			var xf := Transform3D(bas, pos)
+			var slot := 0
+			if is_van:
+				slot = van_xfs.size()
+				van_xfs.append(xf); van_cols.append(van_pal[rng.randi() % van_pal.size()])
+			else:
+				slot = car_xfs.size()
+				car_xfs.append(xf); car_cols.append(car_pal[rng.randi() % car_pal.size()])
+			var sh_idx := sh_xfs.size()
+			var bas_sh := bas.scaled(Vector3(2.35, 1.0, 5.1))
+			var bas_hl := bas.scaled(Vector3(1.55, 0.34, 0.45))
+			var bas_tl := bas.scaled(Vector3(1.55, 0.32, 0.40))
+			sh_xfs.append(Transform3D(bas_sh, pos + Vector3(0.0, 0.03, 0.0)))
+			var fwd := -bas.z
+			var hl_off := fwd * 2.38 + Vector3(0.0, 0.74, 0.0)
+			var tl_off := -fwd * 2.38 + Vector3(0.0, 0.78, 0.0)
+			hl_xfs.append(Transform3D(bas_hl, pos + hl_off))
+			tl_xfs.append(Transform3D(bas_tl, pos + tl_off))
+			_traffic_agents.append({
+				"a": a, "b": b, "u": u, "du": float(tr["spd"]) / maxf(10.0, L) * rng.randf_range(0.88, 1.14),
+				"bas": bas, "bas_sh": bas_sh, "bas_hl": bas_hl, "bas_tl": bas_tl,
+				"hl_off": hl_off, "tl_off": tl_off, "is_van": is_van, "slot": slot, "sh_idx": sh_idx,
+			})
+
+	_traffic_cars_mmi = _add_multimesh(tr_root, car_mesh, car_xfs, car_cols, false, 680.0)
+	_traffic_vans_mmi = _add_multimesh(tr_root, van_mesh, van_xfs, van_cols, false, 680.0)
+	_traffic_shad_mmi = _add_multimesh(tr_root, _build_car_contact_shadow_mesh(), sh_xfs, [], false, 420.0)
+
+	_traffic_head_mat = _mk_std(Color(1.0, 0.96, 0.84), 0.0, 0.2, Color(1.0, 0.95, 0.80), 4.5)
+	_traffic_tail_mat = _mk_std(Color(1.0, 0.14, 0.10), 0.0, 0.2, Color(1.0, 0.12, 0.08), 4.2)
+	_traffic_head_mmi = _add_box_multimesh(tr_root, _traffic_head_mat, hl_xfs, false, 880.0)
+	_traffic_tail_mmi = _add_box_multimesh(tr_root, _traffic_tail_mat, tl_xfs, false, 880.0)
+	if _traffic_head_mmi != null: _traffic_head_mmi.visible = false
+	if _traffic_tail_mmi != null: _traffic_tail_mmi.visible = false
+
+
+func set_traffic_exclusion_zone(active: bool, center: Vector3 = Vector3.ZERO, radius_m: float = 82.0) -> void:
+	## Keeps ambient Megalo City traffic cars/vans strictly clear of DekaBase Crawler's deployed 5-bay launch ramps!
+	var new_rad_sq := radius_m * radius_m
+	if active == _traffic_excl_active and (not active or (center.distance_squared_to(_traffic_excl_center) < 0.25 and absf(new_rad_sq - _traffic_excl_rad_sq) < 1.0)):
+		return
+	_traffic_excl_active = active
+	_traffic_excl_center = center
+	_traffic_excl_rad_sq = new_rad_sq
+	if active:
+		_step_living_traffic(0.0)
+
+
+func _step_living_traffic(dt: float) -> void:
+	if _traffic_agents.is_empty():
+		return
+	var mm_c: MultiMesh = _traffic_cars_mmi.multimesh if _traffic_cars_mmi != null else null
+	var mm_v: MultiMesh = _traffic_vans_mmi.multimesh if _traffic_vans_mmi != null else null
+	var mm_s: MultiMesh = _traffic_shad_mmi.multimesh if _traffic_shad_mmi != null else null
+	var mm_h: MultiMesh = _traffic_head_mmi.multimesh if (_traffic_head_mmi != null and _traffic_head_mmi.visible) else null
+	var mm_t: MultiMesh = _traffic_tail_mmi.multimesh if (_traffic_tail_mmi != null and _traffic_tail_mmi.visible) else null
+	var hide_xf := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0.0, -50.0, 0.0))
+	for ag in _traffic_agents:
+		var u: float = fposmod(float(ag["u"]) + float(ag["du"]) * dt, 1.0)
+		ag["u"] = u
+		var pos: Vector3 = (ag["a"] as Vector3).lerp(ag["b"] as Vector3, u)
+		var bas: Basis = ag["bas"]
+		var blocked := _traffic_excl_active and (Vector2(pos.x - _traffic_excl_center.x, pos.z - _traffic_excl_center.z).length_squared() < _traffic_excl_rad_sq)
+		var xf := hide_xf if blocked else Transform3D(bas, pos)
+		var slot: int = int(ag["slot"])
+		if bool(ag["is_van"]):
+			if mm_v != null: mm_v.set_instance_transform(slot, xf)
+		else:
+			if mm_c != null: mm_c.set_instance_transform(slot, xf)
+		var sh_i: int = int(ag["sh_idx"])
+		if mm_s != null:
+			mm_s.set_instance_transform(sh_i, hide_xf if blocked else Transform3D(ag["bas_sh"] as Basis, pos + Vector3(0.0, 0.03, 0.0)))
+		if mm_h != null or mm_t != null:
+			if mm_h != null: mm_h.set_instance_transform(sh_i, hide_xf if blocked else Transform3D(ag["bas_hl"] as Basis, pos + (ag["hl_off"] as Vector3)))
+			if mm_t != null: mm_t.set_instance_transform(sh_i, hide_xf if blocked else Transform3D(ag["bas_tl"] as Basis, pos + (ag["tl_off"] as Vector3)))
+	# Gentle gliding Tokyo Bay commuter ferries crossing the open coastal bay!
+	if _bay_ferries_mmi != null and _bay_ferries_mmi.multimesh != null:
+		_bay_ferry_phase = fposmod(_bay_ferry_phase + dt * 0.012, 1.0)
+		var fmm := _bay_ferries_mmi.multimesh
+		var p0 := Vector3(580.0, -2.4, 240.0).lerp(Vector3(-120.0, -2.4, 340.0), _bay_ferry_phase)
+		var p1 := Vector3(-80.0, -2.4, 390.0).lerp(Vector3(620.0, -2.4, 290.0), fposmod(_bay_ferry_phase + 0.45, 1.0))
+		fmm.set_instance_transform(0, Transform3D(_FERRY_BAS_0, p0))
+		fmm.set_instance_transform(1, Transform3D(_FERRY_BAS_1, p1))

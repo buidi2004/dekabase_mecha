@@ -15,11 +15,30 @@ Pass 2 upgrades from visual QA audit:
 
 import math
 import os
+import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = "/home/buidi/Documents/dekabase_mecha"
 OUT_DIR = os.path.join(ROOT, "assets", "textures", "cockpit")
 os.makedirs(OUT_DIR, exist_ok=True)
+
+
+def _height_img_to_normal(h_im: Image.Image, strength: float = 2.4) -> Image.Image:
+    h = np.asarray(h_im.convert("L"), dtype=np.float32) / 255.0
+    dx = np.zeros_like(h)
+    dy = np.zeros_like(h)
+    dx[:, 1:-1] = (h[:, 2:] - h[:, :-2]) * 0.5
+    dy[1:-1, :] = (h[2:, :] - h[:-2, :]) * 0.5
+    nx = -dx * strength
+    ny = dy * strength
+    nz = np.ones_like(h, dtype=np.float32)
+    inv = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz + 1e-8)
+    rgb = np.stack([
+        np.clip((nx * inv * 0.5 + 0.5) * 255.0, 0, 255),
+        np.clip((ny * inv * 0.5 + 0.5) * 255.0, 0, 255),
+        np.clip((nz * inv * 0.5 + 0.5) * 255.0, 0, 255),
+    ], axis=-1).astype(np.uint8)
+    return Image.fromarray(rgb, "RGB")
 
 
 def load_font(size: int, bold: bool = True):
@@ -79,33 +98,36 @@ def gen_spd_police_crest():
         (cx + 0.155 * S, cy - 0.205 * S), (cx,             cy - 0.220 * S),
         (cx - 0.155 * S, cy - 0.205 * S), (cx - 0.305 * S, cy - 0.155 * S),
     ]
-    d.polygon(banner_out, fill=(185, 196, 204, 255))
-
     banner_in = [
-        (cx - 0.300 * S, cy - 0.258 * S), (cx - 0.160 * S, cy - 0.304 * S),
-        (cx,             cy - 0.318 * S), (cx + 0.160 * S, cy - 0.304 * S),
-        (cx + 0.300 * S, cy - 0.258 * S), (cx + 0.285 * S, cy - 0.172 * S),
-        (cx + 0.148 * S, cy - 0.218 * S), (cx,             cy - 0.232 * S),
-        (cx - 0.148 * S, cy - 0.218 * S), (cx - 0.285 * S, cy - 0.172 * S),
+        (cx - 0.308 * S, cy - 0.260 * S), (cx - 0.165 * S, cy - 0.308 * S),
+        (cx,             cy - 0.324 * S), (cx + 0.165 * S, cy - 0.308 * S),
+        (cx + 0.308 * S, cy - 0.260 * S), (cx + 0.292 * S, cy - 0.168 * S),
+        (cx + 0.150 * S, cy - 0.216 * S), (cx,             cy - 0.231 * S),
+        (cx - 0.150 * S, cy - 0.216 * S), (cx - 0.292 * S, cy - 0.168 * S),
     ]
-    d.polygon(banner_in, fill=(12, 15, 19, 255))
+    # High-contrast brushed-silver curved "POLICE" ribbon w/ bold jet-black lettering (exact `tn_01.jpg` & `rkyv_wide_135s.jpg`!)
+    d.polygon(banner_out, fill=(24, 28, 32, 255))
+    d.polygon(banner_in, fill=(214, 222, 228, 255))
 
-    # Centered crisp 'POLICE' lettering strictly inside curved black ribbon (zero edge clipping!)
-    font_pol = load_font(104, bold=True)
+    # Centered ultra-bold jet-black 'POLICE' lettering filling ~76% of silver ribbon (ZERO edge clipping, 100% legible!)
+    font_pol = load_font(154, bold=True)
     word = "POLICE"
-    xs = [-0.210, -0.126, -0.044, 0.028, 0.100, 0.188]
-    ys = [-0.232, -0.262, -0.276, -0.276, -0.262, -0.232]
+    xs = [-0.210, -0.124, -0.044, 0.025, 0.102, 0.190]
+    ys = [-0.246, -0.270, -0.281, -0.281, -0.270, -0.246]
     for ch, rx, ry in zip(word, xs, ys):
-        bbox = d.textbbox((0, 0), ch, font=font_pol)
+        bbox = d.textbbox((0, 0), ch, font=font_pol, stroke_width=3)
         tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-        d.text((cx + rx * S - tw / 2, cy + ry * S - th / 2 - 8), ch, font=font_pol, fill=(230, 238, 244, 255))
+        d.text(
+            (cx + rx * S - tw / 2 - bbox[0], cy + ry * S - th / 2 - bbox[1]),
+            ch, font=font_pol, fill=(8, 10, 14, 255), stroke_width=3, stroke_fill=(8, 10, 14, 255),
+        )
 
-    # Smooth, iconic Anubian Dog-Head / Jackal profile facing LEFT (24 smooth contour vertices, zero stray lines!)
+    # Authentic Dekaranger Anubian Jackal profile facing LEFT (blunt vertical snout + stepped concave muzzle bridge + sharp ear!)
     dog_poly = [
-        (cx + 0.015 * S, cy - 0.178 * S),  # sharp tall Anubis ear apex
-        (cx + 0.058 * S, cy - 0.120 * S),  # upper rear ear edge
-        (cx + 0.102 * S, cy - 0.068 * S),  # ear base / occiput
-        (cx + 0.165 * S, cy - 0.015 * S),  # crown-to-neck sweep
+        (cx + 0.020 * S, cy - 0.184 * S),  # razor tall Anubis ear apex
+        (cx + 0.056 * S, cy - 0.118 * S),  # rear ear sweep
+        (cx + 0.095 * S, cy - 0.064 * S),  # ear base / occiput
+        (cx + 0.165 * S, cy - 0.014 * S),  # crown-to-neck sweep
         (cx + 0.228 * S, cy + 0.048 * S),  # upper nape
         (cx + 0.278 * S, cy + 0.118 * S),  # broad upper shoulder
         (cx + 0.282 * S, cy + 0.172 * S),  # outer shoulder curve
@@ -115,20 +137,51 @@ def gen_spd_police_crest():
         (cx - 0.008 * S, cy + 0.402 * S),  # bottom shield tip split
         (cx - 0.016 * S, cy + 0.355 * S),  # lower front throat
         (cx - 0.018 * S, cy + 0.215 * S),  # mid throat
-        (cx - 0.025 * S, cy + 0.155 * S),  # upper throat corner
-        (cx - 0.095 * S, cy + 0.152 * S),  # clean jaw angle
-        (cx - 0.178 * S, cy + 0.138 * S),  # lower muzzle
-        (cx - 0.258 * S, cy + 0.112 * S),  # chin taper
-        (cx - 0.296 * S, cy + 0.076 * S),  # lower nose tip
-        (cx - 0.304 * S, cy + 0.040 * S),  # sharp jackal nose apex
-        (cx - 0.235 * S, cy + 0.008 * S),  # upper muzzle bridge
-        (cx - 0.148 * S, cy - 0.032 * S),  # brow incline
-        (cx - 0.088 * S, cy - 0.068 * S),  # forehead arch
-        (cx - 0.045 * S, cy - 0.115 * S),  # front ear base
+        (cx - 0.024 * S, cy + 0.148 * S),  # crisp jaw-throat corner
+        (cx - 0.115 * S, cy + 0.146 * S),  # strong lower jaw horizontal
+        (cx - 0.222 * S, cy + 0.130 * S),  # lower chin taper
+        (cx - 0.286 * S, cy + 0.104 * S),  # lower blunt snout corner
+        (cx - 0.296 * S, cy + 0.036 * S),  # crisp vertical blunt nose tip!
+        (cx - 0.268 * S, cy + 0.022 * S),  # flat top of nose bridge
+        (cx - 0.182 * S, cy + 0.006 * S),  # straight muzzle bridge
+        (cx - 0.125 * S, cy - 0.036 * S),  # stepped brow ridge!
+        (cx - 0.072 * S, cy - 0.074 * S),  # forehead arch
+        (cx - 0.038 * S, cy - 0.122 * S),  # front ear notch
     ]
-    d.polygon(dog_poly, fill=(238, 244, 248, 255))
+    d.polygon(dog_poly, fill=(234, 240, 244, 255))
+
+    # Paired Museum-Grade ORM (R=AO, G=Roughness, B=Metallic) & Relief Normal Map for POLICE Shield Crest!
+    hm = Image.new("L", (S, S), 100)
+    rm = Image.new("L", (S, S), 120)
+    mm = Image.new("L", (S, S), 30)
+    dh, dr, dm = ImageDraw.Draw(hm), ImageDraw.Draw(rm), ImageDraw.Draw(mm)
+    # Brushed chrome outer rim (high metallic, satin-gloss, raised)
+    dh.polygon(shield_poly(0.97), fill=225)
+    dr.polygon(shield_poly(0.97), fill=68)   # R ~ 0.27
+    dm.polygon(shield_poly(0.97), fill=224)  # M ~ 0.88
+    # Recessed matte-satin jet-black inner field (R ~ 0.53, M = 0.02 -> stays rich black under ceiling light!)
+    dh.polygon(shield_poly(0.858), fill=115)
+    dr.polygon(shield_poly(0.858), fill=136)
+    dm.polygon(shield_poly(0.858), fill=6)
+    # Raised satin-anodized POLICE ribbon (R ~ 0.52 -> ZERO glare washout on black POLICE letters!)
+    dh.polygon(banner_out, fill=215)
+    dr.polygon(banner_out, fill=92)
+    dm.polygon(banner_out, fill=190)
+    dh.polygon(banner_in, fill=165)
+    dr.polygon(banner_in, fill=132)
+    dm.polygon(banner_in, fill=36)
+    # Raised satin white enamel canine head (~12mm film relief!)
+    dh.polygon(dog_poly, fill=232)
+    dr.polygon(dog_poly, fill=104)
+    dm.polygon(dog_poly, fill=10)
+
+    ao_arr = np.clip(180 + (np.asarray(hm.filter(ImageFilter.GaussianBlur(8)), dtype=np.float32) - 100) * 0.65, 130, 255).astype(np.uint8)
+    orm_im = Image.merge("RGB", (Image.fromarray(ao_arr, "L"), rm, mm))
+    nrm_im = _height_img_to_normal(hm.filter(ImageFilter.GaussianBlur(3)), strength=3.0)
 
     save_ss(img, "tex_spd_police_crest.png", (1024, 1024))
+    save_ss(orm_im, "tex_spd_police_crest_orm.png", (512, 512))
+    save_ss(nrm_im, "tex_spd_police_crest_normal.png", (512, 512))
 
 
 # =============================================================================
@@ -233,20 +286,31 @@ def _draw_bold_hollow_spd(d: ImageDraw.ImageDraw, cx: int, cy: int, w_total: int
 
 
 def gen_circuit_friezes():
-    # A) Left wall SPD frieze (3.3m segment -> 2048x384 RGBA, big commanding SPD spanning the red door!)
+    # A) Left wall SPD frieze (3.3m segment -> 2048x340 RGBA, frosted-acrylic soft-edge glow!)
     W, H = 3072, 512
     im_spd = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(im_spd)
     _draw_chunky_circuit_blocks(d, 0, W, H, seed=0)
     _draw_bold_hollow_spd(d, W // 2, H // 2, int(W * 0.42), H)
-    save_ss(im_spd, "tex_circuit_wall_spd.png", (2048, 340))
+    # Frosted-acrylic optical edge softening (authentic backlit diffuser look instead of raw harsh pixels!)
+    soft_spd = im_spd.filter(ImageFilter.GaussianBlur(6))
+    arr_s = np.asarray(im_spd, dtype=np.float32)
+    arr_b = np.asarray(soft_spd, dtype=np.float32)
+    arr_s[..., :3] = np.clip(arr_s[..., :3] * 0.78 + arr_b[..., :3] * 0.24, 0, 255)
+    arr_s[..., 3] = np.clip(np.maximum(arr_s[..., 3], arr_b[..., 3] * 0.72), 0, 255)
+    save_ss(Image.fromarray(arr_s.astype(np.uint8), "RGBA"), "tex_circuit_wall_spd.png", (2048, 340))
 
     # B) Tileable rear/right wall circuit frieze (represents exactly 2.2m of wall per UV 1.0!)
     W2, H2 = 2400, 512
     im_rear = Image.new("RGBA", (W2, H2), (0, 0, 0, 0))
     d2 = ImageDraw.Draw(im_rear)
     _draw_chunky_circuit_blocks(d2, 0, W2, H2, seed=1)
-    save_ss(im_rear, "tex_circuit_wall_rear.png", (1600, 340))
+    soft_r = im_rear.filter(ImageFilter.GaussianBlur(6))
+    arr_r = np.asarray(im_rear, dtype=np.float32)
+    arr_rb = np.asarray(soft_r, dtype=np.float32)
+    arr_r[..., :3] = np.clip(arr_r[..., :3] * 0.78 + arr_rb[..., :3] * 0.24, 0, 255)
+    arr_r[..., 3] = np.clip(np.maximum(arr_r[..., 3], arr_rb[..., 3] * 0.72), 0, 255)
+    save_ss(Image.fromarray(arr_r.astype(np.uint8), "RGBA"), "tex_circuit_wall_rear.png", (1600, 340))
 
 
 # =============================================================================
@@ -261,88 +325,105 @@ def gen_overhead_monitors():
     pw = (W - 2 * pad - 3 * gap) // 4
     ph = H - 2 * pad
 
-    # Panel 1: Rainbow spectrum bars
+    # --- POD A: Authentic Dark Tokusatsu CRT Glass (`rkyv_wide_135s` & `ep16_49s` — zero MS-Paint neon!) ---
+    W, H = 2048, 640
+    im = Image.new("RGB", (W, H), (3, 6, 8))
+    d = ImageDraw.Draw(im)
+    pad, gap = 26, 22
+    pw = (W - 2 * pad - 3 * gap) // 4
+    ph = H - 2 * pad
+
+    # Panel 1: Refined monochrome teal-amber frequency bars on deep CRT glass
     x0 = pad
-    d.rectangle([x0, pad, x0 + pw, pad + ph], fill=(3, 4, 6), outline=(28, 34, 38), width=4)
+    d.rectangle([x0, pad, x0 + pw, pad + ph], fill=(4, 10, 14), outline=(18, 30, 36), width=4)
     colors = [
-        (30, 175, 255), (30, 235, 225), (40, 240, 110), (140, 245, 50),
-        (245, 230, 35), (255, 160, 25), (255, 65, 35), (245, 35, 140), (165, 45, 245)
+        (36, 138, 178), (38, 162, 166), (42, 174, 128), (74, 168, 92),
+        (162, 156, 56), (178, 118, 42), (172, 66, 48), (118, 72, 132), (54, 124, 172)
     ]
-    bh = (ph - 40) // len(colors)
-    widths = [0.68, 0.85, 0.92, 0.78, 0.95, 0.82, 0.74, 0.88, 0.62]
+    bh = (ph - 44) // len(colors)
+    widths = [0.68, 0.82, 0.88, 0.74, 0.90, 0.78, 0.70, 0.82, 0.58]
     for i, (c, wf) in enumerate(zip(colors, widths)):
-        by = pad + 20 + i * bh
-        bw = int((pw - 36) * wf)
-        d.rectangle([x0 + 18, by + 5, x0 + 18 + bw, by + bh - 6], fill=c)
-        for tx in range(x0 + 18, x0 + pw - 18, 42):
-            d.line([(tx, by + 5), (tx, by + bh - 6)], fill=(3, 4, 6), width=4)
+        by = pad + 22 + i * bh
+        bw = int((pw - 40) * wf)
+        d.rectangle([x0 + 20, by + 8, x0 + 20 + bw, by + bh - 8], fill=c)
+        for tx in range(x0 + 20, x0 + pw - 20, 44):
+            d.line([(tx, by + 8), (tx, by + bh - 8)], fill=(4, 10, 14), width=5)
 
-    # Panel 2: Dark crimson & cream tactical readout (toned down cream so it doesn't blow out in Battle Mode!)
+    # Panel 2: Dark slate CRT tactical telemetry readout & muted amber waveform
     x1 = x0 + pw + gap
-    d.rectangle([x1, pad, x1 + pw, pad + ph], fill=(115, 108, 90), outline=(32, 36, 40), width=4)
-    d.rectangle([x1 + 24, pad + 24, x1 + pw - 24, pad + int(ph * 0.50)], fill=(12, 8, 10))
-    for rx in range(x1 + 40, x1 + pw - 40, 34):
-        hh = int(60 + 82 * abs(math.sin(rx * 0.04)))
-        d.rectangle([rx, pad + int(ph * 0.47) - hh, rx + 20, pad + int(ph * 0.47)], fill=(235, 65, 42))
-    d.rectangle([x1 + 24, pad + int(ph * 0.55), x1 + pw // 2 - 8, pad + ph - 24], fill=(105, 28, 25))
-    d.rectangle([x1 + pw // 2 + 8, pad + int(ph * 0.55), x1 + pw - 24, pad + ph - 24], fill=(16, 36, 48))
+    d.rectangle([x1, pad, x1 + pw, pad + ph], fill=(5, 11, 15), outline=(20, 32, 38), width=4)
+    for gy in range(pad + 44, pad + ph - 30, 44):
+        d.line([(x1 + 22, gy), (x1 + pw - 22, gy)], fill=(12, 28, 36), width=2)
+    for rx in range(x1 + 36, x1 + pw - 36, 30):
+        hh = int(42 + 68 * abs(math.sin(rx * 0.045)))
+        d.rectangle([rx, pad + int(ph * 0.48) - hh, rx + 16, pad + int(ph * 0.48)], fill=(176, 86, 42))
+    d.rectangle([x1 + 24, pad + int(ph * 0.58), x1 + pw // 2 - 8, pad + ph - 26], fill=(14, 34, 44), outline=(42, 112, 136), width=3)
+    d.rectangle([x1 + pw // 2 + 8, pad + int(ph * 0.58), x1 + pw - 24, pad + ph - 26], fill=(28, 18, 16), outline=(128, 56, 44), width=3)
 
-    # Panel 3: Diagonal split Blue / Emerald wedge
+    # Panel 3: Deep cobalt-teal CAD sector radar & clean diagonal vector scanline
     x2 = x1 + pw + gap
-    d.rectangle([x2, pad, x2 + pw, pad + ph], fill=(10, 36, 108), outline=(32, 46, 54), width=4)
-    d.polygon([
-        (x2 + 12, pad + ph - 12), (x2 + pw - 12, pad + 12), (x2 + pw - 12, pad + ph - 12),
-    ], fill=(28, 215, 118))
-    d.line([(x2 + 16, pad + ph - 16), (x2 + pw - 16, pad + 16)], fill=(220, 255, 240), width=16)
+    d.rectangle([x2, pad, x2 + pw, pad + ph], fill=(5, 16, 28), outline=(22, 42, 54), width=4)
+    scx2, scy2 = x2 + pw // 2, pad + ph // 2
+    for rr in (150, 104, 58):
+        d.ellipse([scx2 - rr, scy2 - rr, scx2 + rr, scy2 + rr], outline=(34, 128, 148), width=4)
+    d.line([(x2 + 20, pad + ph - 24), (x2 + pw - 20, pad + 24)], fill=(54, 188, 144), width=8)
+    d.line([(x2 + 24, scy2), (x2 + pw - 24, scy2)], fill=(22, 74, 96), width=2)
 
     # Panel 4: ICONIC GLOWING EMERALD GREEN RING 'O' (ep16_11s, ep16_59s, rkyv_wide_183s!)
     x3 = x2 + pw + gap
-    d.rectangle([x3, pad, x3 + pw, pad + ph], fill=(2, 6, 4), outline=(24, 62, 40), width=4)
+    d.rectangle([x3, pad, x3 + pw, pad + ph], fill=(2, 6, 5), outline=(18, 48, 34), width=4)
     rcx, rcy = x3 + pw // 2, pad + ph // 2
-    rad = int(min(pw, ph) * 0.37)
+    rad = int(min(pw, ph) * 0.34)
     halo = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     hd = ImageDraw.Draw(halo)
-    hd.ellipse([rcx - rad, rcy - rad, rcx + rad, rcy + rad], outline=(35, 255, 115, 230), width=52)
+    hd.ellipse([rcx - rad, rcy - rad, rcx + rad, rcy + rad], outline=(28, 215, 102, 185), width=42)
     halo = halo.filter(ImageFilter.GaussianBlur(20))
     im.paste(halo.convert("RGB"), (0, 0), halo.split()[3])
     d = ImageDraw.Draw(im)
-    d.ellipse([rcx - rad, rcy - rad, rcx + rad, rcy + rad], outline=(95, 255, 155), width=36)
-    d.ellipse([rcx - rad + 8, rcy - rad + 8, rcx + rad - 8, rcy + rad - 8], outline=(235, 255, 242), width=14)
+    d.ellipse([rcx - rad, rcy - rad, rcx + rad, rcy + rad], outline=(62, 215, 124), width=26)
+    d.ellipse([rcx - rad + 8, rcy - rad + 8, rcx + rad - 8, rcy + rad - 8], outline=(188, 240, 206), width=9)
+    arr_a = np.asarray(im, dtype=np.float32)
+    scan_a = (0.82 + 0.18 * ((np.arange(H) % 4) < 2))[:, None, None]
+    im = Image.fromarray(np.clip(arr_a * scan_a, 0, 255).astype(np.uint8), "RGB")
     save_ss(im, "tex_overhead_mon_a.png", (1536, 480))
 
-    # --- POD B: Magenta Grid | Emerald Dual Wave + 5 Glowing Orbs ---
+    # --- POD B: Refined Dark Teal/Indigo Technical Oscilloscope + 5 Subtle Ranger Indicator Lamps ---
     W2, H2 = 2048, 768
-    im2 = Image.new("RGB", (W2, H2), (2, 3, 4))
+    im2 = Image.new("RGB", (W2, H2), (3, 6, 8))
     d2 = ImageDraw.Draw(im2)
     pad, midx = 30, W2 // 2
     lx0, ly0, lx1, ly1 = pad, pad, midx - 22, H2 - pad
-    d2.rectangle([lx0, ly0, lx1, ly1], fill=(10, 6, 24), outline=(45, 38, 68), width=5)
-    d2.rectangle([lx0 + 24, ly0 + 24, lx1 - 24, ly0 + 88], fill=(24, 155, 245))
-    for gy in range(ly0 + 125, ly1 - 30, 56):
-        d2.line([(lx0 + 24, gy), (lx1 - 24, gy)], fill=(195, 48, 210), width=5)
+    d2.rectangle([lx0, ly0, lx1, ly1], fill=(5, 11, 18), outline=(22, 36, 48), width=5)
+    d2.rectangle([lx0 + 24, ly0 + 24, lx1 - 24, ly0 + 78], fill=(18, 86, 132))
+    for gy in range(ly0 + 120, ly1 - 30, 56):
+        d2.line([(lx0 + 24, gy), (lx1 - 24, gy)], fill=(24, 62, 88), width=3)
     for gx in range(lx0 + 40, lx1 - 20, 88):
-        d2.line([(gx, ly0 + 125), (gx, ly1 - 30)], fill=(120, 38, 195), width=4)
-    pts = [(lx0 + 30 + i * 24, int(ly0 + 410 + 120 * math.sin(i * 0.42) * math.cos(i * 0.14))) for i in range(36)]
-    d2.line(pts, fill=(255, 160, 245), width=14)
+        d2.line([(gx, ly0 + 120), (gx, ly1 - 30)], fill=(18, 48, 72), width=2)
+    pts = [(lx0 + 30 + i * 24, int(ly0 + 410 + 96 * math.sin(i * 0.42) * math.cos(i * 0.14))) for i in range(36)]
+    d2.line(pts, fill=(84, 198, 224), width=8)
 
-    rx0, ry0, rx1, ry1 = midx + 22, pad, W2 - pad, int(H2 * 0.62)
-    d2.rectangle([rx0, ry0, rx1, ry1], fill=(3, 14, 9), outline=(36, 120, 72), width=5)
+    rx0, ry0, rx1, ry1 = midx + 22, pad, W2 - pad, int(H2 * 0.64)
+    d2.rectangle([rx0, ry0, rx1, ry1], fill=(3, 12, 10), outline=(24, 72, 52), width=5)
     for k in range(2):
         bx0 = rx0 + 28 + k * ((rx1 - rx0 - 76) // 2 + 20)
         bw = (rx1 - rx0 - 76) // 2
-        d2.rectangle([bx0, ry0 + 24, bx0 + bw, ry1 - 24], fill=(6, 42, 26), outline=(72, 245, 140), width=6)
-        wpts = [(bx0 + 18 + i * 22, int((ry0 + ry1) / 2 + 95 * math.sin(i * 0.55 + k * 2.0))) for i in range(16)]
-        d2.line(wpts, fill=(140, 255, 190), width=12)
+        d2.rectangle([bx0, ry0 + 24, bx0 + bw, ry1 - 24], fill=(4, 24, 18), outline=(42, 152, 98), width=4)
+        wpts = [(bx0 + 18 + i * 22, int((ry0 + ry1) / 2 + 78 * math.sin(i * 0.55 + k * 2.0))) for i in range(16)]
+        d2.line(wpts, fill=(88, 204, 146), width=8)
 
-    orb_cols = [(255, 34, 38), (255, 140, 20), (255, 228, 30), (38, 240, 90), (34, 205, 255)]
-    oy = int(H2 * 0.80)
-    ospan = (rx1 - rx0) - 90
-    orad = 64
+    # 5 Compact Recessed Ranger Unit Status Indicators (crisp, non-toy!)
+    orb_cols = [(196, 36, 38), (198, 114, 28), (196, 174, 38), (36, 174, 82), (38, 152, 198)]
+    oy = int(H2 * 0.81)
+    ospan = (rx1 - rx0) - 110
+    orad = 42
     for i, oc in enumerate(orb_cols):
-        ox = rx0 + 45 + int(i * ospan / 4)
-        d2.ellipse([ox - orad - 8, oy - orad - 8, ox + orad + 8, oy + orad + 8], fill=(14, 16, 20))
+        ox = rx0 + 55 + int(i * ospan / 4)
+        d2.ellipse([ox - orad - 10, oy - orad - 10, ox + orad + 10, oy + orad + 10], fill=(14, 18, 22), outline=(36, 46, 54), width=4)
         d2.ellipse([ox - orad, oy - orad, ox + orad, oy + orad], fill=oc)
-        d2.ellipse([ox - orad // 2, oy - orad // 2, ox + orad // 3, oy + orad // 3], fill=(255, 255, 255))
+        d2.ellipse([ox - orad // 2, oy - orad // 2, ox + orad // 4, oy + orad // 4], fill=(215, 228, 236))
+    arr_b = np.asarray(im2, dtype=np.float32)
+    scan_b = (0.82 + 0.18 * ((np.arange(H2) % 4) < 2))[:, None, None]
+    im2 = Image.fromarray(np.clip(arr_b * scan_b, 0, 255).astype(np.uint8), "RGB")
     save_ss(im2, "tex_overhead_mon_b.png", (1536, 576))
 
 
@@ -350,95 +431,151 @@ def gen_overhead_monitors():
 # 4. SWP34 MAGNETIC SYSTEM & SP LICENSE CENTRAL DECK (Exact UV->Meter Alignment!)
 # =============================================================================
 def gen_swp34_console_panel():
-    """Mapped onto Helm_DeckGraphics (1.70m x 0.70m) with normal_dir='+Z':
+    """Museum-Grade Film-Exact `ep49_110s.jpg` (SUPER MAGNETIC SYSTEM) & `rkyv_189s.jpg` (...LICENSE/IN) Deck
+    + paired ORM (Roughness/Metallic/AO) & Tangent-Space Normal Maps!
+    Mapped onto Helm_DeckGraphics (1.70m x 0.70m) with normal_dir='+Z':
       - Pilot Left (+X = +0.85m) -> u = 0.0  (px_x = 0)
       - Pilot Right (-X = -0.85m) -> u = 1.0 (px_x = W)
       - Top / Front (-Y = -0.35m) -> v = 1.0 (px_y = 0 in Pillow!)
       - Bottom / Pilot (+Y = +0.35m) -> v = 0.0 (px_y = H in Pillow!)
-    Formula:
-      px_x(local_x) = (0.85 - local_x) / 1.70 * W
-      px_y(local_y) = (0.35 + local_y) / 0.70 * H
     """
-    W, H = 2048, 844  # Exact 1.70 : 0.70 aspect ratio!
-    im = Image.new("RGB", (W, H), (138, 146, 152))  # Mid cool brushed aluminum (never clips to white under AgX!)
+    W, H = 2048, 844
+    # Satin naval blue-grey enamel deck (#8A9BA6) matching ep49_110s.jpg!
+    im = Image.new("RGB", (W, H), (138, 155, 166))
+    hm = Image.new("L", (W, H), 160)
+    rm = Image.new("L", (W, H), 92)   # satin enamel R ~ 0.36
+    mm = Image.new("L", (W, H), 36)   # subtle metallic M ~ 0.14
     d = ImageDraw.Draw(im)
+    dh, dr, dm = ImageDraw.Draw(hm), ImageDraw.Draw(rm), ImageDraw.Draw(mm)
 
     def to_px(lx, ly):
         return (int((0.85 - lx) / 1.70 * W), int((0.35 + ly) / 0.70 * H))
 
-    # Subtle brushed metal horizontal micro-grain
-    for y in range(0, H, 3):
-        sh = 135 + (y % 9) // 3
-        d.line([(0, y), (W, y)], fill=(sh, sh + 8, sh + 13), width=1)
+    # Realistic anisotropic brushed aluminum/enamel horizontal micro-grain
+    rng = np.random.default_rng(110)
+    row_n = rng.normal(0.0, 2.2, (H, 1, 1)).astype(np.float32)
+    pix_n = rng.normal(0.0, 1.4, (H, W, 1)).astype(np.float32)
 
     # Outer recessed bevel border & center split divider
-    d.rectangle([24, 24, W - 24, H - 24], outline=(62, 70, 76), width=8)
+    d.rectangle([20, 20, W - 20, H - 20], outline=(48, 56, 62), width=8)
+    dh.rectangle([20, 20, W - 20, H - 20], outline=90, width=8)
     cx_div, _ = to_px(0.0, 0.0)
-    d.line([(cx_div, 24), (cx_div, H - 24)], fill=(54, 62, 68), width=8)
+    d.line([(cx_div, 20), (cx_div, H - 20)], fill=(38, 46, 52), width=10)
+    dh.line([(cx_div, 20), (cx_div, H - 20)], fill=72, width=10)
 
-    # --- LEFT HALF (local_x in [+0.82 .. +0.04]): SWP34 MAGNETIC SYSTEM (exact ep49_110s 3x3 column grid!) ---
+    # --- LEFT HALF (local_x in [+0.82 .. +0.04]): `ep49_110s.jpg` SUPER MAGNETIC SYSTEM ---
     x_l0, y_t0 = to_px(+0.80, -0.30)
-    x_l1, y_b0 = to_px(+0.05, +0.26)
-    d.rectangle([x_l0, y_t0, x_l1, y_b0], fill=(124, 132, 138), outline=(58, 66, 72), width=6)
+    x_l1, y_b0 = to_px(+0.05, +0.27)
+    d.rectangle([x_l0, y_t0, x_l1, y_b0], fill=(138, 155, 166), outline=(34, 38, 40), width=5)
+    dh.rectangle([x_l0, y_t0, x_l1, y_b0], outline=115, width=5)
 
-    f_hdr = load_font(26, bold=True)
-    f_name = load_font(38, bold=True)
-    f_lbl = load_font(22, bold=True)
-    hx, hy = to_px(+0.66, -0.28)
-    d.text((hx, hy), "S.P.D. EARTH BRANCH // MAIN HELM UNIT-01", font=f_hdr, fill=(32, 38, 42))
+    # Crisp 2.5mm printed matte-black technical L-bracket lines framing the 3x3 control matrix (ep49_110s!)
+    bx_a, by_a = to_px(+0.76, -0.25)
+    bx_b, by_b = to_px(+0.08, +0.24)
+    d.rectangle([bx_a, by_a, bx_b, by_b], outline=(34, 38, 40), width=4)
+    # Fine horizontal technical line passing behind upper-left emerald pilot jewel (x=+0.72, y=-0.22)
+    ey_px = to_px(+0.72, -0.22)[1]
+    d.line([(bx_a, ey_px), (to_px(+0.56, -0.22)[0], ey_px)], fill=(34, 38, 40), width=3)
+
+    f_name = load_font(34, bold=True)
+    f_lbl = load_font(20, bold=True)
+    f_tiny = load_font(15, bold=True)
+    # Clean sleek technical header rule matching `ep49_110s.jpg` (zero cramped grazing-angle top-border text!)
+    hl0 = to_px(+0.76, -0.278)
+    hl1 = to_px(+0.08, -0.278)
+    d.line([hl0, hl1], fill=(42, 48, 54), width=5)
+    dh.line([hl0, hl1], fill=104, width=5)
 
     # 3 ALIGNED COLUMNS: bx = +0.58, +0.42, +0.26
-    # Row 1 (y = -0.14): Reddish-brown translucent label strips (exact ep49_110s!)
-    # Row 2 (y = -0.01): Recessed square button sockets (3D white pushbuttons sit here!)
-    # Row 3 (y = +0.12): Toggle switch mounting sockets + black dash ticks (3D bat-handle toggles sit here!)
+    sub_tags = ("MAG-A1", "MAG-B2", "MAG-C3")
     for idx, bx in enumerate((+0.58, +0.42, +0.26)):
-        # Brown/crimson translucent status label window (above button)
-        p0 = to_px(bx + 0.045, -0.175)
-        p1 = to_px(bx - 0.045, -0.105)
-        d.rectangle([p0[0], p0[1], p1[0], p1[1]], fill=(92, 42, 36), outline=(44, 48, 52), width=4)
-        d.rectangle([p0[0] + 6, p0[1] + 6, p1[0] - 6, p1[1] - 6], fill=(128, 58, 46))
-        # Dark recessed outline for square white pushbutton (Row 2, y = -0.01)
-        b0 = to_px(bx + 0.042, -0.052)
-        b1 = to_px(bx - 0.042, +0.032)
-        d.rectangle([b0[0], b0[1], b1[0], b1[1]], fill=(54, 60, 66), outline=(36, 40, 44), width=4)
-        # Black divider dash tick between button & toggle
-        d0 = to_px(bx + 0.025, +0.055)
-        d1 = to_px(bx - 0.025, +0.068)
-        d.rectangle([d0[0], d0[1], d1[0], d1[1]], fill=(36, 40, 44))
-        # Circular chrome-nut mounting ring guide for toggle switch (Row 3, y = +0.12)
+        # Row 1: Sleek 4.2:1 dark recessed slot STRICTLY MATCHING the slim 3D smoked-amber lens (`ep49_110s` — ZERO split bar!)
+        p0 = to_px(bx + 0.044, -0.152)
+        p1 = to_px(bx - 0.044, -0.124)
+        d.rectangle([p0[0], p0[1], p1[0], p1[1]], fill=(28, 30, 34), outline=(18, 20, 24), width=3)
+        dh.rectangle([p0[0], p0[1], p1[0], p1[1]], fill=92)
+        dr.rectangle([p0[0], p0[1], p1[0], p1[1]], fill=42)
+        dm.rectangle([p0[0], p0[1], p1[0], p1[1]], fill=12)
+
+        # Row 2: Deep matte charcoal-black recessed square collar for milky-white dome pushbutton (y=-0.01)
+        b0 = to_px(bx + 0.044, -0.054)
+        b1 = to_px(bx - 0.044, +0.034)
+        d.rectangle([b0[0], b0[1], b1[0], b1[1]], fill=(38, 40, 43), outline=(20, 22, 24), width=4)
+        dh.rectangle([b0[0], b0[1], b1[0], b1[1]], fill=82)
+        dr.rectangle([b0[0], b0[1], b1[0], b1[1]], fill=165)
+
+        # Crisp black dash tick connecting button & toggle
+        d0 = to_px(bx + 0.022, +0.054)
+        d1 = to_px(bx - 0.022, +0.068)
+        d.rectangle([d0[0], d0[1], d1[0], d1[1]], fill=(28, 32, 34))
+
+        # Row 3: Compact chrome toggle mounting collar guide (y=+0.12)
         tc = to_px(bx, +0.12)
-        d.ellipse([tc[0] - 26, tc[1] - 26, tc[0] + 26, tc[1] + 26], fill=(64, 70, 76), outline=(38, 42, 46), width=4)
+        d.ellipse([tc[0] - 18, tc[1] - 18, tc[0] + 18, tc[1] + 18], fill=(78, 86, 92), outline=(34, 38, 42), width=3)
+        dh.ellipse([tc[0] - 18, tc[1] - 18, tc[0] + 18, tc[1] + 18], fill=115)
 
-    # Bottom metallic nameplate 'SWP34 MAGNETIC SYSTEM' strictly inside lower bay
-    np0 = to_px(+0.72, +0.185)
-    np1 = to_px(+0.12, +0.245)
-    d.rectangle([np0[0], np0[1], np1[0], np1[1]], fill=(108, 116, 122), outline=(52, 58, 64), width=4)
-    d.text((np0[0] + 34, np0[1] + 12), "SWP34  MAGNETIC  SYSTEM", font=f_name, fill=(24, 28, 32))
+    # Bottom recessed nameplate 'SUPER MAGNETIC SYSTEM' + parallel micro-text sub-strip + grey triangle (`ep49_110s.jpg`!)
+    np0 = to_px(+0.74, +0.175)
+    np1 = to_px(+0.11, +0.232)
+    d.rectangle([np0[0], np0[1], np1[0], np1[1]], fill=(154, 170, 180), outline=(44, 50, 54), width=4)
+    dh.rectangle([np0[0], np0[1], np1[0], np1[1]], fill=185)
+    d.text((np0[0] + 24, np0[1] + 10), "SUPER  MAGNETIC  SYSTEM", font=f_name, fill=(20, 24, 28))
+    # Parallel dark technical sub-label strip
+    sp0 = to_px(+0.74, +0.236)
+    sp1 = to_px(+0.22, +0.262)
+    d.rectangle([sp0[0], sp0[1], sp1[0], sp1[1]], fill=(32, 36, 40))
+    d.text((sp0[0] + 18, sp0[1] + 4), "D.B.D.S. MAGNETIC LOCKOUT // UNIT-01", font=f_tiny, fill=(214, 224, 232))
+    # Cool-grey triangle decal overlapping bottom bracket (`ep49_110s.jpg`)
+    gt_c = to_px(+0.15, +0.252)
+    d.polygon([(gt_c[0], gt_c[1] - 18), (gt_c[0] + 20, gt_c[1] + 16), (gt_c[0] - 20, gt_c[1] + 16)], fill=(154, 166, 174), outline=(38, 42, 46), width=2)
 
-    # --- RIGHT HALF (local_x in [-0.05 .. -0.80]): SP / MASTER LICENSE DOCK (exact rkyv_189s!) ---
-    # Crisp crimson-red perimeter frame strictly inside right panel
-    r0 = to_px(-0.07, -0.27)
-    r1 = to_px(-0.78, +0.27)
-    d.rectangle([r0[0], r0[1], r1[0], r1[1]], fill=(134, 142, 148), outline=(168, 18, 22), width=12)
-    d.rectangle([r0[0] + 22, r0[1] + 22, r1[0] - 22, r1[1] - 22], outline=(76, 84, 90), width=4)
+    # --- RIGHT HALF (local_x in [-0.05 .. -0.80]): `rkyv_189s.jpg` SP / MASTER LICENSE DOCK ---
+    # Crisp matte off-white deck plate (#D6DCE0) inside thin crimson-red pinstripe border (#B81E24)!
+    r0 = to_px(-0.07, -0.275)
+    r1 = to_px(-0.78, +0.275)
+    d.rectangle([r0[0], r0[1], r1[0], r1[1]], fill=(214, 220, 224), outline=(184, 30, 36), width=9)
+    d.rectangle([r0[0] + 18, r0[1] + 18, r1[0] - 18, r1[1] - 18], outline=(94, 102, 108), width=3)
+    dh.rectangle([r0[0], r0[1], r1[0], r1[1]], fill=172)
+    dr.rectangle([r0[0] + 10, r0[1] + 10, r1[0] - 10, r1[1] - 10], fill=104)  # matte off-white R~0.41
+    dm.rectangle([r0[0] + 10, r0[1] + 10, r1[0] - 10, r1[1] - 10], fill=14)
 
-    # Top recessed emerald light bar trough (EXACTLY at y = -0.195 -> 3D green bar sits squarely inside!)
-    g0 = to_px(-0.14, -0.220)
-    g1 = to_px(-0.70, -0.170)
-    d.rectangle([g0[0], g0[1], g1[0], g1[1]], fill=(24, 62, 38), outline=(42, 48, 52), width=5)
+    # Recessed vented emerald light slot trough (`|||||||||` at y = -0.195 — rkyv_189s.jpg!)
+    g0 = to_px(-0.14, -0.222)
+    g1 = to_px(-0.70, -0.168)
+    d.rectangle([g0[0], g0[1], g1[0], g1[1]], fill=(14, 48, 28), outline=(44, 50, 54), width=5)
+    dh.rectangle([g0[0], g0[1], g1[0], g1[1]], fill=72)
+    for vx in range(g0[0] + 18, g1[0] - 12, 26):
+        d.rectangle([vx, g0[1] + 6, vx + 10, g1[1] - 6], fill=(28, 34, 36))
+        dh.rectangle([vx, g0[1] + 6, vx + 10, g1[1] - 6], fill=145)
 
-    # Center recessed dark cradle cavity guide (x = -0.42, y = +0.01)
-    c0 = to_px(-0.22, -0.12)
-    c1 = to_px(-0.62, +0.14)
-    d.rectangle([c0[0], c0[1], c1[0], c1[1]], fill=(38, 42, 48), outline=(22, 26, 30), width=6)
+    # Dark recessed octagonal cradle shadow strictly INSIDE the silver octagonal dock footprint (ZERO protruding corner mat!)
+    c0 = to_px(-0.31, -0.078)
+    c1 = to_px(-0.57, +0.094)
+    d.rectangle([c0[0], c0[1], c1[0], c1[1]], fill=(44, 48, 54), outline=(22, 26, 30), width=4)
+    dh.rectangle([c0[0], c0[1], c1[0], c1[1]], fill=82)
 
-    # Strictly-inside crisp labels (ZERO border overflow!)
-    lbl_pos = to_px(-0.13, +0.175)
-    d.text((lbl_pos[0] + 18, lbl_pos[1]), "SP / MASTER LICENSE DOCK", font=f_hdr, fill=(26, 30, 34))
-    sub_pos = to_px(-0.18, +0.218)
-    d.text((sub_pos[0] + 24, sub_pos[1]), "LICENSE / IN  ▲  S.P.D. AUTH", font=f_lbl, fill=(142, 20, 24))
+    # Metallic silver framed `...LICENSE / IN ▲` badge at lower-right (`rkyv_189s.jpg`)
+    lb0 = to_px(-0.34, +0.182)
+    lb1 = to_px(-0.74, +0.246)
+    d.rectangle([lb0[0], lb0[1], lb1[0], lb1[1]], fill=(176, 186, 192), outline=(58, 64, 70), width=4)
+    dh.rectangle([lb0[0], lb0[1], lb1[0], lb1[1]], fill=198)
+    dm.rectangle([lb0[0], lb0[1], lb1[0], lb1[1]], fill=155)
+    d.text((lb0[0] + 18, lb0[1] + 12), "...LICENSE / IN", font=f_lbl, fill=(20, 24, 28))
+    # (3D beveled crimson triangle sits cleanly inside right badge end via cockpit_hero_props_lib -> ZERO double triangle!)
+    # Crisp high-contrast left sub-caption
+    d.text((to_px(-0.11, +0.198)[0], to_px(-0.11, +0.198)[1]), "S.P.D. AUTH", font=f_tiny, fill=(28, 34, 40))
+
+    # Apply subtle metallic micro-grain to albedo
+    im_arr = np.clip(np.asarray(im, dtype=np.float32) + row_n + pix_n, 0, 255).astype(np.uint8)
+    im = Image.fromarray(im_arr, "RGB")
+
+    ao_arr = np.clip(182 + (np.asarray(hm.filter(ImageFilter.GaussianBlur(3)), dtype=np.float32) - 80) * 0.65, 130, 255).astype(np.uint8)
+    orm_im = Image.merge("RGB", (Image.fromarray(ao_arr, "L"), rm, mm))
+    nrm_im = _height_img_to_normal(hm.filter(ImageFilter.GaussianBlur(1)), strength=2.6)
 
     save_ss(im, "tex_swp34_console_panel.png", (1700, 700))
+    save_ss(orm_im, "tex_swp34_console_panel_orm.png", (1024, 422))
+    save_ss(nrm_im, "tex_swp34_console_panel_normal.png", (1024, 422))
 
 
 # =============================================================================

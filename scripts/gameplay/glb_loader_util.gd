@@ -109,6 +109,16 @@ static func _ensure_pot_for_s3tc(img: Image, max_dim: int = 2048) -> void:
 		img.resize(pw, ph, Image.INTERPOLATE_LANCZOS)
 
 
+static func _compress_image_if_supported(img: Image, source_mode: Image.CompressSource) -> void:
+	## Runtime S3TC/BC compression relies on Godot's editor-only BC compressor; release templates omit it.
+	if not OS.has_feature("editor"):
+		return
+	var cw := img.get_width()
+	var ch := img.get_height()
+	if cw >= 64 and ch >= 64 and (cw % 4 == 0) and (ch % 4 == 0):
+		img.compress(Image.COMPRESS_S3TC, source_mode)
+
+
 static func load_runtime_texture(res_path: String, gen_mipmaps: bool = true) -> Texture2D:
 	if _tex_cache.has(res_path):
 		return _tex_cache[res_path]
@@ -119,13 +129,22 @@ static func load_runtime_texture(res_path: String, gen_mipmaps: bool = true) -> 
 			_tex_cache[res_path] = loaded
 			return loaded
 	var abs_path := ProjectSettings.globalize_path(res_path)
-	if not FileAccess.file_exists(abs_path):
-		push_error("GlbLoaderUtil: Texture not found -> %s" % abs_path)
-		return null
 	var img := Image.new()
-	var err := img.load(abs_path)
+	var err := ERR_FILE_NOT_FOUND
+	if FileAccess.file_exists(abs_path):
+		err = img.load(abs_path)
+	elif FileAccess.file_exists(res_path):
+		var ibuf := FileAccess.get_file_as_bytes(res_path)
+		if not ibuf.is_empty():
+			var ext := res_path.get_extension().to_lower()
+			if ext == "webp":
+				err = img.load_webp_from_buffer(ibuf)
+			elif ext == "jpg" or ext == "jpeg":
+				err = img.load_jpg_from_buffer(ibuf)
+			else:
+				err = img.load_png_from_buffer(ibuf)
 	if err != OK:
-		push_error("GlbLoaderUtil: Image.load failed (%d) -> %s" % [err, abs_path])
+		push_error("GlbLoaderUtil: Texture load failed (%d) -> %s" % [err, res_path])
 		return null
 	_ensure_pot_for_s3tc(img, 2048)
 	# Zero-Visual-Loss BC1 Enforcement: strip unused alpha=255 on opaque RGBA8 textures -> 0.5 B/px BC1 instead of 1.0 B/px BC3 (-50% VRAM & TMU BW!)
@@ -133,12 +152,9 @@ static func load_runtime_texture(res_path: String, gen_mipmaps: bool = true) -> 
 		img.convert(Image.FORMAT_RGB8)
 	if gen_mipmaps:
 		img.generate_mipmaps()
-	# Hardware VRAM compression (BC5 for Normal maps = 2ms & 15x smaller; BC1/BC3 for Albedo/Emit/ORM/Map = 4-8x smaller!)
-	if img.get_width() >= 64 and img.get_height() >= 64 and (img.get_width() % 4 == 0) and (img.get_height() % 4 == 0):
-		if res_path.ends_with("_normal.png") or res_path.ends_with("_nrm.png"):
-			img.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_NORMAL)
-		else:
-			img.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_GENERIC)
+	# Hardware VRAM compression in editor runs (BC5 Normal / BC1-BC3 Albedo-ORM); release builds keep uncompressed RGB8/RGBA8+mipmaps cleanly.
+	var src_mode := Image.COMPRESS_SOURCE_NORMAL if (res_path.ends_with("_normal.png") or res_path.ends_with("_nrm.png")) else Image.COMPRESS_SOURCE_GENERIC
+	_compress_image_if_supported(img, src_mode)
 	var tex := ImageTexture.create_from_image(img)
 	_tex_cache[res_path] = tex
 	return tex
@@ -158,6 +174,11 @@ static func _load_font(res_path: String) -> Font:
 	var ff := FontFile.new()
 	if ff.load_dynamic_font(res_path) == OK:
 		return ff
+	if FileAccess.file_exists(res_path):
+		var fbytes := FileAccess.get_file_as_bytes(res_path)
+		if not fbytes.is_empty():
+			ff.data = fbytes
+			return ff
 	return ThemeDB.fallback_font
 
 
@@ -175,14 +196,20 @@ static func load_glb_scene(res_path: String, rotate_y_180: bool = true) -> Node3
 			inst = packed.instantiate()
 	if inst == null:
 		var abs_path := ProjectSettings.globalize_path(res_path)
-		if not FileAccess.file_exists(abs_path):
-			push_error("GlbLoaderUtil: File not found -> %s" % abs_path)
-			return null
 		var doc := GLTFDocument.new()
 		var state := GLTFState.new()
-		var err := doc.append_from_file(abs_path, state)
+		var err := ERR_FILE_NOT_FOUND
+		if FileAccess.file_exists(abs_path):
+			err = doc.append_from_file(abs_path, state)
+		elif FileAccess.file_exists(res_path):
+			var gbuf := FileAccess.get_file_as_bytes(res_path)
+			if not gbuf.is_empty():
+				err = doc.append_from_buffer(gbuf, res_path.get_base_dir() + "/", state)
+		else:
+			push_error("GlbLoaderUtil: File not found -> %s" % res_path)
+			return null
 		if err != OK:
-			push_error("GlbLoaderUtil: GLTFDocument failed (%d) on %s" % [err, abs_path])
+			push_error("GlbLoaderUtil: GLTFDocument failed (%d) on %s" % [err, res_path])
 			return null
 		inst = doc.generate_scene(state)
 
@@ -198,7 +225,11 @@ static func load_glb_scene(res_path: String, rotate_y_180: bool = true) -> Node3
 	# AND hardware backface culling (`CULL_BACK`) on verified closed-manifold GLBs (-45% rasterized tris, 0% visual loss!)
 	var fname := res_path.get_file()
 	var closed_manifold_glb := (
-		fname.begins_with("dekabase") or fname.begins_with("megalo_city_") or fname == "spd_5bay_hangar.glb"
+		fname.begins_with("dekabase") or fname.begins_with("megalo_city_")
+		or fname == "neo_city_cybercore.glb" or fname == "neo_city_skyscrapers.glb"
+		or fname.begins_with("dekamachines_") or fname.begins_with("dm0")
+		or fname.begins_with("boss_daijinryuu")
+		or fname.begins_with("dekaranger_robo") or fname.begins_with("dekamaster") or fname.begins_with("dekared")
 	)
 	optimize_scene_materials(root, true, closed_manifold_glb)
 	return root
@@ -226,15 +257,12 @@ static func _dedup_and_compress_tex(tex: Texture2D, kind: String, shared_mat_key
 	var fmt := img.get_format()
 	var raw := img.get_data()
 	var sz := raw.size()
-	# Fast deterministic 48-sample content fingerprint (zero CPU lag, collides 0%)
-	var hval: int = (w * 73856093) ^ (h * 19349663) ^ (fmt * 83492791) ^ (sz * 2654435761)
-	if sz > 0:
-		var step := maxi(1, sz / 48)
-		var pos := 0
-		for _k in range(48):
-			hval = ((hval * 31) ^ int(raw[pos])) & 0x7FFFFFFFFFFFFFFF
-			pos = (pos + step) % sz
-	var key := "%s_%d_%d_%d_%d_%d" % [kind, w, h, fmt, sz, hval]
+	# Exact native C++ MD5 fingerprint over full image bytes (~0.5ms, 0% collision even on sparse emissive/mask maps!)
+	var hc := HashingContext.new()
+	hc.start(HashingContext.HASH_MD5)
+	hc.update(raw)
+	var digest := hc.finish().hex_encode()
+	var key := "%s_%d_%d_%d_%s" % [kind, w, h, fmt, digest]
 	if _glb_tex_dedup.has(key):
 		var cached_k: Texture2D = _glb_tex_dedup[key]
 		_rid_tex_dedup[rid_key] = cached_k
@@ -256,16 +284,11 @@ static func _dedup_and_compress_tex(tex: Texture2D, kind: String, shared_mat_key
 	# Generate full mipmap chain for crisp distant filtering & GPU texture-cache efficiency
 	if not img.has_mipmaps() and img.get_width() >= 8 and img.get_height() >= 8:
 		img.generate_mipmaps()
-	# Hardware VRAM compression: S3TC BC1/BC3 on Albedo/Emit/ORM (~3ms CPU, 4-8x smaller VRAM!) & RGTC BC5 on Normal (~2ms!).
-	var cw := img.get_width()
-	var ch := img.get_height()
-	if cw >= 64 and ch >= 64 and (cw % 4 == 0) and (ch % 4 == 0):
-		if kind == "albedo":
-			img.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_GENERIC)
-		elif kind == "normal":
-			img.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_NORMAL)
-		elif kind == "orm" and cw >= 256 and ch >= 256:
-			img.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_GENERIC)
+	# Hardware VRAM compression in editor runs (S3TC BC1/BC3/RGTC BC5); skipped cleanly in release templates where BC encoder is absent.
+	if kind == "normal":
+		_compress_image_if_supported(img, Image.COMPRESS_SOURCE_NORMAL)
+	elif kind == "albedo" or kind == "orm":
+		_compress_image_if_supported(img, Image.COMPRESS_SOURCE_GENERIC)
 	var opt_tex := ImageTexture.create_from_image(img)
 	_glb_tex_dedup[key] = opt_tex
 	_rid_tex_dedup[rid_key] = opt_tex
@@ -353,9 +376,9 @@ static func optimize_scene_materials(node: Node, disable_gi: bool = true, enable
 					var is_pal := bm.resource_name.begins_with("Mat_Int_Palette_") or bm.resource_name.begins_with("Mat_DM_Palette_") or bm.resource_name.begins_with("Mat_Hng_Palette_")
 					bm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST if is_pal else BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 					var mname := bm.resource_name
-					if enable_backface_cull and not is_foliage_mesh and bm.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and mname.find("Glass") < 0 and mname.find("Holo") < 0 and mname.find("VolBeam") < 0 and mname.find("Decal") < 0 and mname.find("Banner") < 0 and mname.find("Sign") < 0 and mname.find("Logo") < 0:
+					if enable_backface_cull and not is_foliage_mesh and bm.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and mname != "Mat_DM_Baked_dm01_patstriker" and mname.find("Glass") < 0 and mname.find("Holo") < 0 and mname.find("VolBeam") < 0 and mname.find("Decal") < 0 and mname.find("Banner") < 0 and mname.find("Sign") < 0 and mname.find("Logo") < 0 and mname.find("Publicity") < 0 and mname.find("Screen") < 0 and mname.find("TexKeypad") < 0 and mname.find("TexWing") < 0 and mname.find("TexRadar") < 0 and mname.find("Tex5Squad") < 0:
 						bm.cull_mode = BaseMaterial3D.CULL_BACK
-					var is_shared_hq := (mname == "Mat_HQ_CurtainGlass" or mname == "Mat_HQ_RearSolePanel" or mname.begins_with("Mat_HQ_SPD") or mname.begins_with("Mat_HQ_Boom") or mname.begins_with("Mat_HQ_Shield") or mname == "Mat_OuterShin_2K_L" or mname == "Mat_OuterShin_2K_R" or mname == "Mat_Anubian_Head_BakedPBR" or mname == "Mat_Chest_GoldFoil_2K" or mname == "Mat_Back_PoliceBanner_2K" or mname == "Mat_Forearm_BakedPBR_L" or mname == "Mat_Forearm_BakedPBR_R" or mname == "Mat_WristBezel_BakedPBR" or mname == "Mat_Shoulder_TopSPD_2K" or mname == "Mat_Shoulder_ProwSPD_2K")
+					var is_shared_hq := (mname == "Mat_HQ_CurtainGlass" or mname == "Mat_HQ_RearSolePanel" or mname.begins_with("Mat_HQ_SPD") or mname.begins_with("Mat_HQ_Boom") or mname.begins_with("Mat_HQ_Shield") or mname.begins_with("Mat_F1_") or mname.begins_with("Mat_Opt_") or mname.begins_with("Mat_Int_") or mname == "Mat_OuterShin_2K_L" or mname == "Mat_OuterShin_2K_R" or mname == "Mat_Anubian_Head_BakedPBR" or mname == "Mat_Chest_GoldFoil_2K" or mname == "Mat_Chest_WingGold_24K" or mname == "Mat_Chest_SatinBlack_ABS" or mname == "Mat_Back_PoliceBanner_2K" or mname == "Mat_Forearm_BakedPBR_L" or mname == "Mat_Forearm_BakedPBR_R" or mname == "Mat_WristBezel_BakedPBR" or mname == "Mat_Shoulder_TopSPD_2K" or mname == "Mat_Shoulder_ProwSPD_2K")
 					var mk_base := ("shared_" + mname + "_") if is_shared_hq else ""
 					if bm is StandardMaterial3D:
 						var sm_pbr := bm as StandardMaterial3D
@@ -385,27 +408,39 @@ static func optimize_scene_materials(node: Node, disable_gi: bool = true, enable
 							mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 						continue
 					if mname.find("VolBeam") >= 0:
-						var sm := ShaderMaterial.new()
-						sm.shader = _get_vol_beam_shader()
 						var is_warm := mname.find("Warm") >= 0
-						sm.set_shader_parameter("beam_color", Vector3(1.0, 0.88, 0.66) if is_warm else Vector3(0.24, 0.84, 1.0))
-						sm.set_shader_parameter("intensity", 0.11 if is_warm else 0.13)
+						var vb_key := "vol_beam_warm" if is_warm else "vol_beam_cool"
+						var sm: ShaderMaterial = _p7_mat_cache.get(vb_key)
+						if sm == null:
+							sm = ShaderMaterial.new()
+							sm.shader = _get_vol_beam_shader()
+							sm.set_shader_parameter("beam_color", Vector3(1.0, 0.88, 0.66) if is_warm else Vector3(0.24, 0.84, 1.0))
+							sm.set_shader_parameter("intensity", 0.11 if is_warm else 0.13)
+							_p7_mat_cache[vb_key] = sm
 						mi.set_surface_override_material(si, sm)
 					elif mname == "Mat_Int_Atlas_Screens" and bm is StandardMaterial3D:
 						var alb_t := (bm as StandardMaterial3D).albedo_texture
 						if alb_t != null:
-							var sm_scr := ShaderMaterial.new()
-							sm_scr.shader = _get_tactical_screen_shader()
-							sm_scr.set_shader_parameter("screen_tex", alb_t)
-							sm_scr.set_shader_parameter("emit_mult", 1.46)
+							var sc_key := "tac_scr_%d_146" % alb_t.get_rid().get_id()
+							var sm_scr: ShaderMaterial = _p7_mat_cache.get(sc_key)
+							if sm_scr == null:
+								sm_scr = ShaderMaterial.new()
+								sm_scr.shader = _get_tactical_screen_shader()
+								sm_scr.set_shader_parameter("screen_tex", alb_t)
+								sm_scr.set_shader_parameter("emit_mult", 1.46)
+								_p7_mat_cache[sc_key] = sm_scr
 							mi.set_surface_override_material(si, sm_scr)
 					elif (mname == "Mat_Opt_Screens_Room" or mname == "Mat_Opt_Screens_Console") and bm is StandardMaterial3D:
 						var alb_c := (bm as StandardMaterial3D).albedo_texture
 						if alb_c != null:
-							var sm_c := ShaderMaterial.new()
-							sm_c.shader = _get_tactical_screen_shader()
-							sm_c.set_shader_parameter("screen_tex", alb_c)
-							sm_c.set_shader_parameter("emit_mult", 1.15)
+							var sc_key2 := "tac_scr_%d_115" % alb_c.get_rid().get_id()
+							var sm_c: ShaderMaterial = _p7_mat_cache.get(sc_key2)
+							if sm_c == null:
+								sm_c = ShaderMaterial.new()
+								sm_c.shader = _get_tactical_screen_shader()
+								sm_c.set_shader_parameter("screen_tex", alb_c)
+								sm_c.set_shader_parameter("emit_mult", 1.15)
+								_p7_mat_cache[sc_key2] = sm_c
 							mi.set_surface_override_material(si, sm_c)
 					# Pass 7 Practical Miniature Realism Material Upgrades (0 extra VRAM, shared ShaderMaterial cache!)
 					elif (mname == "Mat_Anubicium_White" or mname == "Mat_Anubicium_WhitePanel" or mname == "Mat_Finger_PearlGrey") and bm is StandardMaterial3D and (bm as StandardMaterial3D).albedo_texture == null:
@@ -446,14 +481,14 @@ static func _get_arch_glass_mat(mname: String) -> ShaderMaterial:
 	var sm := ShaderMaterial.new()
 	sm.shader = SH_ARCH_GLASS
 	if mname == "Mat_Int_GlassTint":
-		sm.set_shader_parameter("base_color", Color(0.16, 0.54, 0.82))
-		sm.set_shader_parameter("rim_color", Color(0.44, 0.86, 1.0))
-		sm.set_shader_parameter("base_alpha", 0.28)
-		sm.set_shader_parameter("rim_alpha", 0.56)
-		sm.set_shader_parameter("fresnel_power", 2.6)
-		sm.set_shader_parameter("spec_strength", 0.55)
+		sm.set_shader_parameter("base_color", Color(0.32, 0.62, 0.84))
+		sm.set_shader_parameter("rim_color", Color(0.70, 0.93, 1.0))
+		sm.set_shader_parameter("base_alpha", 0.36)
+		sm.set_shader_parameter("rim_alpha", 0.62)
+		sm.set_shader_parameter("fresnel_power", 2.4)
+		sm.set_shader_parameter("spec_strength", 0.68)
 		sm.set_shader_parameter("holo_scan", 0.0)
-		sm.set_shader_parameter("emit_boost", 1.02)
+		sm.set_shader_parameter("emit_boost", 1.24)
 	elif mname == "Mat_Int_HoloCyan":
 		sm.set_shader_parameter("base_color", Color(0.14, 0.86, 1.0))
 		sm.set_shader_parameter("rim_color", Color(0.62, 0.98, 1.0))
@@ -464,15 +499,15 @@ static func _get_arch_glass_mat(mname: String) -> ShaderMaterial:
 		sm.set_shader_parameter("holo_scan", 1.0)
 		sm.set_shader_parameter("emit_boost", 1.50)
 	else:
-		# Mat_Int_GlassClear — ultra-crisp S.P.D. turbolift & balustrade safety glass
-		sm.set_shader_parameter("base_color", Color(0.56, 0.84, 0.98))
-		sm.set_shader_parameter("rim_color", Color(0.78, 0.96, 1.0))
-		sm.set_shader_parameter("base_alpha", 0.13)
-		sm.set_shader_parameter("rim_alpha", 0.40)
-		sm.set_shader_parameter("fresnel_power", 2.9)
-		sm.set_shader_parameter("spec_strength", 0.50)
+		# Mat_Int_GlassClear — ultra-crisp S.P.D. turbolift & F4 panoramic balustrade safety glass (calibrated 1:1 to PBR sky-sheen luma!)
+		sm.set_shader_parameter("base_color", Color(0.70, 0.90, 0.99))
+		sm.set_shader_parameter("rim_color", Color(0.88, 0.97, 1.0))
+		sm.set_shader_parameter("base_alpha", 0.18)
+		sm.set_shader_parameter("rim_alpha", 0.44)
+		sm.set_shader_parameter("fresnel_power", 2.6)
+		sm.set_shader_parameter("spec_strength", 0.62)
 		sm.set_shader_parameter("holo_scan", 0.0)
-		sm.set_shader_parameter("emit_boost", 1.0)
+		sm.set_shader_parameter("emit_boost", 1.14)
 	_p7_mat_cache[key] = sm
 	return sm
 
@@ -532,8 +567,11 @@ static func _get_p7_ruby_dome_mat(mname: String) -> ShaderMaterial:
 
 
 static func _tune_p7_pbr_material(mname: String, st: StandardMaterial3D) -> void:
-	# 1. Unify Hero Suit `dekabase.glb` chest to rich 24K brushed metallic gold (kills neon lime-yellow mismatch!)
-	if mname == "Mat_Chest_GoldFoil_2K":
+	# 1. Unify Hero Suit `dekabase.glb` chest gold & v7.3 Bandai DX Satin-Matte Charcoal Black prow hood
+	if mname == "Mat_Chest_SatinBlack_ABS":
+		st.clearcoat_enabled = false
+		st.roughness = maxf(st.roughness, 0.40)
+	elif mname == "Mat_Chest_GoldFoil_2K":
 		st.albedo_color = Color(0.92, 0.68, 0.18)
 		st.metallic = 0.90; st.roughness = 0.24
 		st.emission_enabled = true; st.emission = Color(0.24, 0.14, 0.02); st.emission_energy_multiplier = 0.10
@@ -555,8 +593,42 @@ static func _tune_p7_pbr_material(mname: String, st: StandardMaterial3D) -> void
 	# 3. Glossy FRP clearcoat on S.P.D. royal blue trim & cockpit brushed steel
 	elif mname == "Mat_Anubicium_Blue" or mname == "Mat_Leg_RoyalTrimBlue" or mname == "Mat_Waist_DeepCobalt":
 		st.clearcoat_enabled = true; st.clearcoat = 0.72; st.clearcoat_roughness = 0.14
-	elif mname == "Mat_Opt_Deck_SWP34" or mname == "Mat_Opt_SilverDecals":
-		st.metallic = 0.48; st.roughness = 0.34
+	elif mname == "Mat_Opt_Deck_SWP34" or mname == "Mat_Opt_Deck_TN02" or mname == "Mat_F1_Tex_SuperMagDeck" or mname == "Mat_F1_Tex_TN02Deck":
+		st.metallic = 1.0; st.roughness = 1.0
+		st.normal_scale = 0.95
+		st.ao_enabled = true; st.ao_light_affect = 0.55
+		st.clearcoat_enabled = true; st.clearcoat = 0.16; st.clearcoat_roughness = 0.24
+	elif mname == "Mat_Opt_PoliceCrest" or mname == "Mat_F1_Tex_PoliceCrest":
+		st.metallic = 1.0; st.roughness = 1.0
+		st.normal_scale = 1.0
+		st.ao_enabled = true; st.ao_light_affect = 0.50
+		st.clearcoat_enabled = true; st.clearcoat = 0.62; st.clearcoat_roughness = 0.08
+	elif mname == "Mat_Opt_SilverDecals":
+		st.metallic = 0.42; st.roughness = 0.30
+	elif mname == "Mat_Opt_CaptainLeather" or mname == "Mat_F1_CaptainLeather":
+		st.metallic = 1.0; st.roughness = 1.0
+		st.normal_scale = 1.15
+		st.ao_enabled = true; st.ao_light_affect = 0.58
+		st.clearcoat_enabled = true; st.clearcoat = 0.18; st.clearcoat_roughness = 0.28
+	elif mname == "Mat_Opt_MachinedChrome" or mname == "Mat_F1_MachinedChrome":
+		st.metallic = 1.0; st.roughness = 1.0
+		st.normal_scale = 0.72
+		st.ao_enabled = true; st.ao_light_affect = 0.40
+		st.clearcoat_enabled = true; st.clearcoat = 0.28; st.clearcoat_roughness = 0.08
+	elif mname == "Mat_Opt_WallSteel" or mname == "Mat_Opt_WallSage" or mname == "Mat_Opt_AnodizedSilver" or mname == "Mat_Opt_ConsoleGunmetal" or mname == "Mat_Opt_FloorDeck" or mname == "Mat_F1_FloorDeck" or mname == "Mat_F1_WallSteel" or mname == "Mat_F1_AnodizedSilver" or mname == "Mat_F1_GunmetalDark" or mname == "Mat_F1_ConsoleSteel" or mname == "Mat_F1_CrawlerPearl":
+		st.metallic = 1.0; st.roughness = 1.0
+		st.normal_scale = 0.90
+		st.ao_enabled = true; st.ao_light_affect = 0.55
+		if mname == "Mat_F1_CrawlerPearl":
+			st.clearcoat_enabled = true; st.clearcoat = 0.30; st.clearcoat_roughness = 0.16
+	elif mname == "Mat_F1_RubyBall" or mname == "Mat_F1_AmberWindow":
+		st.clearcoat_enabled = true; st.clearcoat = 0.95; st.clearcoat_roughness = 0.05
+	elif mname == "Mat_Opt_CircuitGlow":
+		st.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+	elif mname.begins_with("Mat_F1_Tex_Wall") or mname == "Mat_F1_Tex_RearStatusBar" or mname == "Mat_F1_Tex_BriefTable":
+		st.metallic = 1.0; st.roughness = 1.0
+		st.normal_scale = 0.85
+		st.ao_enabled = true; st.ao_light_affect = 0.48
 	# 4. DekaMaster (#100) Hero PBR Realism (`ep44_30s.jpg`): Glossy metallic cobalt FRP helmet over satin spandex suit!
 	elif mname == "Mat_DekaMaster_HelmetFRP":
 		st.metallic = 0.62; st.roughness = 0.24
@@ -586,9 +658,27 @@ static func _tune_p7_pbr_material(mname: String, st: StandardMaterial3D) -> void
 		st.normal_scale = 1.0
 		st.ao_enabled = true; st.ao_light_affect = 0.45
 		st.clearcoat_enabled = true; st.clearcoat = 0.36; st.clearcoat_roughness = 0.16
+	elif mname.begins_with("Mat_DM_Baked_"):
+		# Pro Cycles CUDA 2K Baked Vehicle PBR: 1:1 packed ORM (Raytraced AO / Micro-Rough / Metal) + Bevel Normal + Gloss Clearcoat!
+		st.metallic = 1.0; st.roughness = 1.0
+		st.normal_scale = 1.0
+		st.ao_enabled = true; st.ao_light_affect = 0.65
+		st.clearcoat_enabled = true; st.clearcoat = 0.68; st.clearcoat_roughness = 0.08
+	elif mname.begins_with("Mat_DM_Crystal"):
+		# True 2-Layer Translucent Crystal Polycarbonate Siren / Glass Cover revealing internal 3D chrome reflectors!
+		st.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		st.cull_mode = BaseMaterial3D.CULL_BACK
+		st.roughness = 0.03
+		st.clearcoat_enabled = true; st.clearcoat = 1.0; st.clearcoat_roughness = 0.02
 	elif mname.begins_with("Mat_DM_Palette_"):
 		st.metallic = 1.0; st.roughness = 1.0
 		st.clearcoat_enabled = true; st.clearcoat = 0.48; st.clearcoat_roughness = 0.14
+	elif mname == "Mat_Pro_RubberTire":
+		st.metallic = 0.02; st.roughness = 0.88
+		st.clearcoat_enabled = false
+	elif mname.begins_with("Mat_DM0") and mname.find("Wheel") >= 0:
+		st.metallic = 1.0; st.roughness = 1.0
+		st.ao_enabled = true; st.ao_light_affect = 0.55
 	elif mname.begins_with("Mat_DM_"):
 		if mname.find("Tire") >= 0:
 			st.metallic = 0.02; st.roughness = 0.88
@@ -720,6 +810,38 @@ static func merge_primitives_by_material(parts: Array) -> ArrayMesh:
 	return out
 
 
+static func merge_placed_meshes_by_material(placements: Array) -> ArrayMesh:
+	## Wave 9 Zero-Visual-Loss Static Quadrant/Zone Merger: collapses N placed multi-surface Meshes
+	## sharing K Materials into ONE K-surface ArrayMesh so frustum & Embree occlusion culling work per chunk!
+	var groups: Array[Dictionary] = []
+	for p in placements:
+		var m: Mesh = p["mesh"]
+		var xf: Transform3D = p["xf"]
+		if m == null:
+			continue
+		for si in m.get_surface_count():
+			var mat: Material = m.surface_get_material(si)
+			var grp_idx := -1
+			for gi in groups.size():
+				if groups[gi]["mat"] == mat:
+					grp_idx = gi
+					break
+			if grp_idx == -1:
+				groups.append({"mat": mat, "items": [{"mesh": m, "si": si, "xf": xf}]})
+			else:
+				(groups[grp_idx]["items"] as Array).append({"mesh": m, "si": si, "xf": xf})
+	var out := ArrayMesh.new()
+	for grp in groups:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for item in grp["items"]:
+			st.append_from(item["mesh"] as Mesh, int(item["si"]), item["xf"] as Transform3D)
+		if grp["mat"] != null:
+			st.set_material(grp["mat"] as Material)
+		st.commit(out)
+	return out
+
+
 static func _rel_transform(node: Node3D, ancestor: Node3D) -> Transform3D:
 	var xf := Transform3D.IDENTITY
 	var cur: Node = node
@@ -730,7 +852,7 @@ static func _rel_transform(node: Node3D, ancestor: Node3D) -> Transform3D:
 	return xf
 
 
-static func build_merged_shadow_proxy(root: Node3D, exclude_names: Array[String] = []) -> MeshInstance3D:
+static func build_merged_shadow_proxy(root: Node3D, exclude_names: Array = []) -> MeshInstance3D:
 	## Pass 18 Zero-Visual-Loss 1-Draw Shadow Proxy:
 	## Collapses ALL opaque material surfaces of a multi-material static OR rigged (Skeleton3D) GLB
 	## into ONE single SHADOWS_ONLY draw call per directional split (-108..-290 shadow draws!)
@@ -1360,3 +1482,146 @@ static func merge_bone_attached_meshes_by_material(root: Node3D, skel: Skeleton3
 		_rebuild_mesh_keeping_surfaces(rec["mi"] as MeshInstance3D, rec["keep"] as Array[int])
 
 	return orig_surf_count - new_surf_count
+
+
+static func get_microflake_normal_128() -> Texture2D:
+	## 0-VRAM-Bloat Mipmapped Metallic Automotive Paint Micro-Flake Normal Map (256x256, ~65KB):
+	## Crisp subtle car-paint metallic sparkle under Clearcoat within <5m, averaging smoothly to flat (0.5,0.5,1.0) in far mips -> 0 shimmer!
+	const KEY := "__microflake_nrm_256__"
+	if _tex_cache.has(KEY):
+		return _tex_cache[KEY]
+	const N := 256
+	var data := PackedByteArray()
+	data.resize(N * N * 3)
+	var s: int = 20040519
+	for i in range(N * N):
+		s = (s * 1664525 + 1013904223) & 0x7FFFFFFF
+		var r1 := float((s >> 16) & 0xFF) / 255.0
+		s = (s * 1664525 + 1013904223) & 0x7FFFFFFF
+		var r2 := float((s >> 16) & 0xFF) / 255.0
+		var is_flake := 1.0 if r1 > 0.72 else 0.20
+		var nx := 0.5 + (r1 - 0.5) * 0.24 * is_flake
+		var ny := 0.5 + (r2 - 0.5) * 0.24 * is_flake
+		var idx := i * 3
+		data[idx] = clampi(int(round(nx * 255.0)), 0, 255)
+		data[idx + 1] = clampi(int(round(ny * 255.0)), 0, 255)
+		data[idx + 2] = 250
+	var img := Image.create_from_data(N, N, false, Image.FORMAT_RGB8, data)
+	img.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(img)
+	_tex_cache[KEY] = tex
+	return tex
+
+
+static func get_tight_oct_plane_mesh(size_m: Vector2, face_y: bool = true) -> ArrayMesh:
+	## Hardware Turing Fill-Rate Saver: Tight-Cut 8-Gon Convex Mesh (-35% wasted empty corner fragments vs QuadMesh/PlaneMesh!).
+	var key := "oct_%.2f_%.2f_%d" % [size_m.x, size_m.y, 1 if face_y else 0]
+	if _tex_cache.has(key):
+		return _tex_cache[key]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hx := size_m.x * 0.5
+	var hy := size_m.y * 0.5
+	var n_v := 8
+	var nrm := Vector3.UP if face_y else Vector3.BACK
+	for i in range(n_v):
+		var a0 := TAU * float(i) / float(n_v) + (PI / 8.0)
+		var a1 := TAU * float((i + 1) % n_v) / float(n_v) + (PI / 8.0)
+		var s_rad := 1.04
+		var c0 := cos(a0) * s_rad; var s0 := sin(a0) * s_rad
+		var c1 := cos(a1) * s_rad; var s1 := sin(a1) * s_rad
+		var p0 := Vector3(c0 * hx, 0.0, s0 * hy) if face_y else Vector3(c0 * hx, s0 * hy, 0.0)
+		var p1 := Vector3(c1 * hx, 0.0, s1 * hy) if face_y else Vector3(c1 * hx, s1 * hy, 0.0)
+		if face_y:
+			st.set_normal(nrm); st.set_uv(Vector2(0.5, 0.5)); st.add_vertex(Vector3.ZERO)
+			st.set_normal(nrm); st.set_uv(Vector2(0.5 + c1 * 0.5, 0.5 + s1 * 0.5)); st.add_vertex(p1)
+			st.set_normal(nrm); st.set_uv(Vector2(0.5 + c0 * 0.5, 0.5 + s0 * 0.5)); st.add_vertex(p0)
+		else:
+			st.set_normal(nrm); st.set_uv(Vector2(0.5, 0.5)); st.add_vertex(Vector3.ZERO)
+			st.set_normal(nrm); st.set_uv(Vector2(0.5 + c0 * 0.5, 0.5 + s0 * 0.5)); st.add_vertex(p0)
+			st.set_normal(nrm); st.set_uv(Vector2(0.5 + c1 * 0.5, 0.5 + s1 * 0.5)); st.add_vertex(p1)
+	var mesh := st.commit()
+	_tex_cache[key] = mesh
+	return mesh
+
+
+static func kelvin_to_blackbody(kelvin: float) -> Color:
+	## Planck Blackbody Thermal Radiation Curve (6500K electric white-blue -> 3000K molten yellow -> 1500K deep orange-red ember).
+	var k := clampf(kelvin, 1000.0, 9000.0) / 100.0
+	var r := 255.0
+	var g := 255.0
+	var b := 255.0
+	if k > 66.0:
+		r = clampf(329.698727446 * pow(k - 60.0, -0.1332047592), 0.0, 255.0)
+		g = clampf(288.1221695283 * pow(k - 60.0, -0.0755148492), 0.0, 255.0)
+	else:
+		g = clampf(99.4708025861 * log(k) - 161.1195681661, 0.0, 255.0)
+		if k <= 19.0:
+			b = 0.0
+		else:
+			b = clampf(138.5177312231 * log(k - 10.0) - 305.0447927307, 0.0, 255.0)
+	return Color(r / 255.0, g / 255.0, b / 255.0)
+
+
+static func collect_unique_shader_materials(root: Node, max_count: int = 12) -> Array[Material]:
+	var out: Array[Material] = []
+	var seen_shaders := {}
+	var stack: Array[Node] = [root]
+	while not stack.is_empty() and out.size() < max_count:
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D:
+			var mi := cur as MeshInstance3D
+			var mat := mi.material_override
+			if mat != null:
+				if mat is ShaderMaterial:
+					var sh: Shader = (mat as ShaderMaterial).shader
+					var key := sh.get_rid().get_id() if sh != null else mat.get_instance_id()
+					if not seen_shaders.has(key):
+						seen_shaders[key] = true
+						out.append(mat)
+			elif mi.mesh != null:
+				for si in mini(mi.mesh.get_surface_count(), 2):
+					var smat := mi.get_active_material(si)
+					if smat is ShaderMaterial:
+						var sh2: Shader = (smat as ShaderMaterial).shader
+						var key2 := sh2.get_rid().get_id() if sh2 != null else smat.get_instance_id()
+						if not seen_shaders.has(key2):
+							seen_shaders[key2] = true
+							out.append(smat)
+		for ch in cur.get_children():
+			stack.push_back(ch)
+	return out
+
+
+static func prewarm_vulkan_pso(anchor: Node, mats: Array) -> void:
+	## Vulkan Pipeline State Object (PSO) Pre-Warmer: draws 1 sub-millimeter oct-mesh array per key custom shader across 2 initial frames
+	## right inside the active camera frustum (1-2px micro scale, freed immediately!) so combat/hangar transitions have ZERO PSO stalls!
+	if anchor == null or not is_instance_valid(anchor) or mats.is_empty():
+		return
+	var vp := anchor.get_viewport()
+	if vp == null:
+		return
+	var p_root := Node3D.new()
+	p_root.name = "Vulkan_PSO_Prewarmer"
+	anchor.add_child(p_root)
+	var oct := get_tight_oct_plane_mesh(Vector2(0.012, 0.012), false)
+	for i in mats.size():
+		var mat = mats[i]
+		if not (mat is Material):
+			continue
+		var mi := MeshInstance3D.new()
+		mi.mesh = oct
+		mi.material_override = mat as Material
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		mi.position = Vector3(float(i % 6) * 0.018 - 0.045, float(i / 6) * 0.018 - 0.045, -0.85)
+		p_root.add_child(mi)
+	var tree := anchor.get_tree()
+	if tree != null:
+		for _f in range(2):
+			var cur_cam := vp.get_camera_3d()
+			if cur_cam != null and is_instance_valid(p_root):
+				p_root.global_transform = cur_cam.global_transform
+			await tree.process_frame
+	if is_instance_valid(p_root):
+		p_root.queue_free()

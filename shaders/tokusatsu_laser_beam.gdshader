@@ -14,10 +14,11 @@ uniform float alpha_scale = 0.94;
 uniform float braid_mode = 0.0; // 0.0 = Toei Optical Plasma Laser | 1.0 = Braided S.P.D. Catch-Rope Arrest Cable
 
 void fragment() {
-	float ndv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
+	float ndv = clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
 	float core_mask = pow(ndv, core_sharpness);
 	float halo_mask = pow(ndv, 0.85) * (1.0 - core_mask * 0.65);
-	float rim_mask = pow(1.0 - ndv, 2.2) * ndv * 3.2;
+	float om = 1.0 - ndv;
+	float rim_mask = (om * om) * ndv * 3.2;
 
 	float t = TIME * scroll_speed;
 	float end_fade = smoothstep(0.0, 0.025, UV.y) * smoothstep(1.0, 0.95, UV.y);
@@ -25,10 +26,14 @@ void fragment() {
 
 	if (braid_mode > 0.5) {
 		// Counter-wound twin helical energy braids + high-voltage electric spark rings (S.P.D. Catch-Rope!)
-		float b1 = pow(0.5 + 0.5 * sin(UV.x * 6.28318 * 2.0 + UV.y * stripe_freq - t * 1.4), 3.0);
-		float b2 = pow(0.5 + 0.5 * sin(UV.x * 6.28318 * 2.0 - UV.y * stripe_freq - t * 1.4), 3.0);
+		float s1 = 0.5 + 0.5 * sin(UV.x * 6.28318 * 2.0 + UV.y * stripe_freq - t * 1.4);
+		float s2 = 0.5 + 0.5 * sin(UV.x * 6.28318 * 2.0 - UV.y * stripe_freq - t * 1.4);
+		float b1 = s1 * s1 * s1;
+		float b2 = s2 * s2 * s2;
 		float weave = clamp(b1 + b2, 0.0, 1.0);
-		float spark_ring = pow(0.5 + 0.5 * sin(UV.y * 22.0 - t * 3.6), 8.0);
+		float sr = 0.5 + 0.5 * sin(UV.y * 22.0 - t * 3.6);
+		float sr2 = sr * sr; float sr4 = sr2 * sr2;
+		float spark_ring = sr4 * sr4;
 		vec3 rcol = mix(edge_color.rgb, core_color.rgb, clamp(weave * 0.78 + core_mask * 0.55 + spark_ring * 0.5, 0.0, 1.0));
 		float rint = (0.38 + 0.85 * weave + 0.65 * core_mask + 0.70 * spark_ring) * energy * pulse;
 		ALBEDO = rcol * rint;
@@ -37,7 +42,9 @@ void fragment() {
 		// Classic Toei Sentai optical-composited plasma beam: razor white-hot inner core + deep saturated chroma glow + plasma streaks!
 		float helix1 = 0.5 + 0.5 * sin(UV.x * 6.28318 * 3.0 + UV.y * stripe_freq - t * 2.6);
 		float helix2 = 0.5 + 0.5 * sin(UV.x * 6.28318 * 6.0 - UV.y * (stripe_freq * 1.7) - t * 4.2);
-		float surge = pow(0.5 + 0.5 * sin(UV.y * 18.0 - t * 4.8), 4.0);
+		float sg = 0.5 + 0.5 * sin(UV.y * 18.0 - t * 4.8);
+		float sg2 = sg * sg;
+		float surge = sg2 * sg2;
 		float crackle = smoothstep(0.66, 0.98, helix1 * 0.58 + helix2 * 0.42);
 
 		vec3 col = mix(edge_color.rgb, core_color.rgb, clamp(core_mask * 1.05 + crackle * 0.24 + surge * 0.16, 0.0, 1.0));

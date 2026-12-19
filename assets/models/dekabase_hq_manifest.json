@@ -12,30 +12,33 @@
       19.74
     ],
     "z": [
-      0.0,
+      -0.1,
       68.0
     ],
     "width_total_m": 51.56,
     "depth_total_m": 43.44,
-    "height_total_m": 68.0
+    "height_total_m": 68.1
   },
   "exports": {
     "lod0": {
       "path": "assets/models/dekabase_hq.glb",
       "meshes": [
         "AR_DekaBase_HQ_LowerPaws_LOD0",
+        "AR_DekaBase_HQ_FlankSlide_L_LOD0",
+        "AR_DekaBase_HQ_FlankSlide_R_LOD0",
+        "AR_DekaBase_HQ_LaunchCavern_LOD0",
         "AR_DekaBase_HQ_MidNoseAtrium_LOD0",
         "AR_DekaBase_HQ_SideWallsWings_LOD0",
         "AR_DekaBase_HQ_DogHeadRoof_LOD0",
         "AR_DekaBase_HQ_RearBulkhead_LOD0"
       ],
-      "tris": 56224,
-      "size_mb": 3.38
+      "tris": 70240,
+      "size_mb": 4.08
     },
     "lod1": {
       "path": "assets/models/dekabase_hq_lod1.glb",
-      "tris": 15738,
-      "size_mb": 1.38
+      "tris": 19658,
+      "size_mb": 1.63
     }
   },
   "inferred_parts": [

@@ -1,6 +1,6 @@
 {
   "asset": "AR_DekaBase_Crawler",
-  "category": "vehicle / mobile_fortress",
+  "category": "vehicle / articulated_mobile_fortress",
   "scale_unit": "1 unit = 1 meter (Blender Z-up -Y forward -> glTF +Y up)",
   "bounds_meters": {
     "x": [
@@ -19,30 +19,220 @@
     "length_total_m": 81.84,
     "height_total_m": 44.0
   },
+  "pivots": {
+    "CRWL_Pivot_Bay01_Lift": {
+      "blender_xyz": [
+        0.0,
+        -27.02,
+        4.4
+      ],
+      "godot_rot180_xyz": [
+        -0.0,
+        4.4,
+        -27.02
+      ]
+    },
+    "CRWL_Pivot_Bay01_Ramp": {
+      "blender_xyz": [
+        0.0,
+        -15.22,
+        4.4
+      ],
+      "godot_rot180_xyz": [
+        -0.0,
+        4.4,
+        -15.22
+      ]
+    },
+    "CRWL_Pivot_FrontRamp_L": {
+      "blender_xyz": [
+        11.5,
+        -37.82,
+        0.9
+      ],
+      "godot_rot180_xyz": [
+        -11.5,
+        0.9,
+        -37.82
+      ]
+    },
+    "CRWL_Pivot_FrontRamp_R": {
+      "blender_xyz": [
+        -11.5,
+        -37.82,
+        0.9
+      ],
+      "godot_rot180_xyz": [
+        11.5,
+        0.9,
+        -37.82
+      ]
+    },
+    "CRWL_Pivot_FrontWing_L": {
+      "blender_xyz": [
+        23.6,
+        -15.42,
+        0.0
+      ],
+      "godot_rot180_xyz": [
+        -23.6,
+        0.0,
+        -15.42
+      ]
+    },
+    "CRWL_Pivot_FrontWing_R": {
+      "blender_xyz": [
+        -23.6,
+        -15.42,
+        0.0
+      ],
+      "godot_rot180_xyz": [
+        23.6,
+        0.0,
+        -15.42
+      ]
+    },
+    "CRWL_Pivot_GreenTurret_L": {
+      "blender_xyz": [
+        11.4,
+        27.78,
+        24.6
+      ],
+      "godot_rot180_xyz": [
+        -11.4,
+        24.6,
+        27.78
+      ]
+    },
+    "CRWL_Pivot_GreenTurret_R": {
+      "blender_xyz": [
+        -11.4,
+        27.78,
+        24.6
+      ],
+      "godot_rot180_xyz": [
+        11.4,
+        24.6,
+        27.78
+      ]
+    },
+    "CRWL_Pivot_NoseCanopy": {
+      "blender_xyz": [
+        0.0,
+        -40.07,
+        15.05
+      ],
+      "godot_rot180_xyz": [
+        -0.0,
+        15.05,
+        -40.07
+      ]
+    },
+    "CRWL_Pivot_RearDoor_L": {
+      "blender_xyz": [
+        20.55,
+        37.98,
+        5.0
+      ],
+      "godot_rot180_xyz": [
+        -20.55,
+        5.0,
+        37.98
+      ]
+    },
+    "CRWL_Pivot_RearDoor_R": {
+      "blender_xyz": [
+        -20.55,
+        37.98,
+        5.0
+      ],
+      "godot_rot180_xyz": [
+        20.55,
+        5.0,
+        37.98
+      ]
+    },
+    "CRWL_Pivot_RearRamp_L": {
+      "blender_xyz": [
+        19.0,
+        21.78,
+        5.15
+      ],
+      "godot_rot180_xyz": [
+        -19.0,
+        5.15,
+        21.78
+      ]
+    },
+    "CRWL_Pivot_RearRamp_R": {
+      "blender_xyz": [
+        -19.0,
+        21.78,
+        5.15
+      ],
+      "godot_rot180_xyz": [
+        19.0,
+        5.15,
+        21.78
+      ]
+    },
+    "CRWL_Pivot_GreenTurretHead_L": {
+      "blender_xyz": [
+        11.4,
+        16.98,
+        31.8
+      ],
+      "godot_rot180_xyz": [
+        -11.4,
+        31.8,
+        16.98
+      ]
+    },
+    "CRWL_Pivot_GreenTurretHead_R": {
+      "blender_xyz": [
+        -11.4,
+        16.98,
+        31.8
+      ],
+      "godot_rot180_xyz": [
+        11.4,
+        31.8,
+        16.98
+      ]
+    }
+  },
   "exports": {
     "lod0": {
       "path": "assets/models/dekabase_crawler.glb",
-      "meshes": [
+      "nodes": [
         "AR_DekaBase_Crawler_FrontTorso_LOD0",
-        "AR_DekaBase_Crawler_FrontWingTreads_LOD0",
         "AR_DekaBase_Crawler_DogHeadRoof_LOD0",
         "AR_DekaBase_Crawler_MidWaist_LOD0",
         "AR_DekaBase_Crawler_RearHullsTreads_LOD0",
-        "AR_DekaBase_Crawler_GreenTurrets_LOD0"
+        "AR_DekaBase_Crawler_TurretBases_LOD0",
+        "CRWL_Pivot_Bay01_Lift",
+        "CRWL_Pivot_Bay01_Ramp",
+        "CRWL_Pivot_FrontRamp_L",
+        "CRWL_Pivot_FrontRamp_R",
+        "CRWL_Pivot_FrontWing_L",
+        "CRWL_Pivot_FrontWing_R",
+        "CRWL_Pivot_GreenTurret_L",
+        "CRWL_Pivot_GreenTurret_R",
+        "CRWL_Pivot_NoseCanopy",
+        "CRWL_Pivot_RearDoor_L",
+        "CRWL_Pivot_RearDoor_R",
+        "CRWL_Pivot_RearRamp_L",
+        "CRWL_Pivot_RearRamp_R",
+        "CRWL_Pivot_GreenTurretHead_L",
+        "CRWL_Pivot_GreenTurretHead_R"
       ],
-      "tris": 65290,
-      "size_mb": 3.9
+      "tris": 99500,
+      "size_mb": 5.84
     },
     "lod1": {
       "path": "assets/models/dekabase_crawler_lod1.glb",
-      "tris": 18276,
-      "size_mb": 1.5
+      "tris": 27806,
+      "size_mb": 2.16
     }
-  },
-  "references": [
-    "User uploaded 3D spatial blockout (references/crawler/user_crawler_ref.glb)",
-    "Pass 7 DekaBase HQ CAD modules (blender/dekabase_hq.blend)",
-    "Wotafa 1080p DX Crawler 360-deg review (wc_side34_1080p, wc_turret_1080p)",
-    "Bandai DX Crawler orthos (merc_b_06/07/08.jpg) & Toei Ep.49/Crawler HD frames (crwl_head_04, ep49 e_005)"
-  ]
+  }
 }

@@ -28,12 +28,18 @@ def _write_palettes_cli(spec_path):
         im_alb = Image.new("RGB", (W, W), (128, 128, 128))
         im_orm = Image.new("RGB", (W, W), (255, 128, 0))
         im_emi = Image.new("RGB", (W, W), (0, 0, 0)) if grp["is_emit"] else None
+        max_e = max((float(sw.get("emit_str", 1.0)) for sw in grp["swatches"]), default=1.0) if grp["is_emit"] else 1.0
+        max_e = max(0.001, max_e)
         for idx, sw in enumerate(grp["swatches"]):
             gx = (idx % 4) * CELL
             gy = (idx // 4) * CELL
             alb_rgb = tuple(_lin_to_srgb_u8(v) for v in sw["rgba"][:3])
             orm_rgb = (255, int(round(sw["rough"] * 255.0)), int(round(sw["met"] * 255.0)))
-            emi_rgb = tuple(_lin_to_srgb_u8(v) for v in sw["emit"][:3]) if grp["is_emit"] else None
+            if grp["is_emit"]:
+                e_scale = float(sw.get("emit_str", max_e)) / max_e
+                emi_rgb = tuple(_lin_to_srgb_u8(v * e_scale) for v in sw["emit"][:3])
+            else:
+                emi_rgb = None
             for py in range(gy, gy + CELL):
                 for px in range(gx, gx + CELL):
                     im_alb.putpixel((px, py), alb_rgb)
@@ -72,6 +78,9 @@ def batch_collection_flat_materials(col, prefix, tex_dir):
             seen.add(m.name)
             bsdf = next((n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
             if bsdf is None:
+                continue
+            # Never flatten transparent crystal glass (`Alpha < 0.99`) into opaque palette!
+            if "Alpha" in bsdf.inputs and float(bsdf.inputs["Alpha"].default_value) < 0.99:
                 continue
             rgba = list(bsdf.inputs["Base Color"].default_value)
             met = float(bsdf.inputs["Metallic"].default_value)

@@ -186,6 +186,7 @@ const MECHA_ROUTED_KEYS := {
 	"explosion_giant": true,
 	"boss_charge": true,
 	"dr_hybrid_fire": true,
+	"sword_slash_heavy": true,
 }
 
 # Minimum retrigger interval per key (seconds) to avoid sample stacking in 1v100 / salvos
@@ -341,6 +342,29 @@ func _ensure_bus(bus_name: String, send_to: String, vol_db: float) -> int:
 	return idx
 
 
+func apply_audio_settings(vol_master: float, vol_bgm: float, vol_sfx: float, vol_mecha: float, vol_voice: float, vol_ambience: float, mute_all: bool) -> void:
+	## Live 6-Bus Audio Mixer from Settings Menu (`0.0..1.0` linear -> calibrated dB with bus headroom trims!)
+	var buses := [
+		["Master", vol_master, 0.0],
+		["BGM", vol_bgm, -1.5],
+		["SFX", vol_sfx, -0.5],
+		["Mecha", vol_mecha, +0.5],
+		["Voice", vol_voice, +1.5],
+		["Ambience", vol_ambience, -2.5],
+	]
+	for b in buses:
+		var bname: String = str(b[0])
+		var lin: float = clampf(float(b[1]), 0.0, 1.0)
+		var trim_db: float = float(b[2])
+		var idx := AudioServer.get_bus_index(bname)
+		if idx < 0:
+			continue
+		var is_muted := mute_all or lin <= 0.005
+		AudioServer.set_bus_mute(idx, is_muted)
+		if not is_muted:
+			AudioServer.set_bus_volume_db(idx, linear_to_db(lin) + trim_db)
+
+
 func _create_players() -> void:
 	for i in SFX_POOL_SIZE:
 		var p := AudioStreamPlayer.new()
@@ -426,6 +450,10 @@ func _load_ogg(rel_path: String, loop: bool = false) -> AudioStream:
 		var abs_path := ProjectSettings.globalize_path(res_path)
 		if FileAccess.file_exists(abs_path):
 			stream = AudioStreamOggVorbis.load_from_file(abs_path)
+		elif FileAccess.file_exists(res_path):
+			var obuf := FileAccess.get_file_as_bytes(res_path)
+			if not obuf.is_empty():
+				stream = AudioStreamOggVorbis.load_from_buffer(obuf)
 	if stream == null:
 		_missing_paths.append(res_path)
 		push_warning("SpdSfxEngine: Missing film audio asset: %s" % res_path)
@@ -474,7 +502,11 @@ func _load_all_film_audio() -> void:
 	var robo_amb := _load_ogg("ambience/robo_gyro_loop.ogg", true)
 	if robo_amb != null:
 		_amb_robo_player.stream = robo_amb
-	_tf_klaxon_stream = _load_ogg("sfx/tf_hq_klaxon_loop.ogg", true)
+	var klax_base := _load_ogg("sfx/tf_hq_klaxon_loop.ogg", false)
+	if klax_base != null:
+		_tf_klaxon_stream = klax_base.duplicate() as AudioStream
+		if _tf_klaxon_stream is AudioStreamOggVorbis:
+			(_tf_klaxon_stream as AudioStreamOggVorbis).loop = true
 	if _tf_klaxon_stream != null and _tf_klaxon_player != null:
 		_tf_klaxon_player.stream = _tf_klaxon_stream
 
@@ -495,7 +527,7 @@ func _pick_variant(bank: Dictionary, key: String) -> AudioStream:
 	return arr[idx] as AudioStream
 
 
-func play_sfx(key: String, volume_db: float = -3.0, pitch_jitter: float = 0.04, base_pitch: float = 1.0) -> void:
+func play_sfx(key: String, volume_db: float = -3.0, pitch_jitter: float = 0.04, base_pitch: float = 1.0, force_mecha_bus: bool = false) -> void:
 	if _muted:
 		return
 	var stream := _pick_variant(_sfx_streams, key)
@@ -509,7 +541,7 @@ func play_sfx(key: String, volume_db: float = -3.0, pitch_jitter: float = 0.04, 
 		return
 	_last_play_ms[key] = now_ms
 
-	var use_mecha: bool = MECHA_ROUTED_KEYS.has(key)
+	var use_mecha: bool = force_mecha_bus or MECHA_ROUTED_KEYS.has(key)
 	var p: AudioStreamPlayer
 	if use_mecha and not _mecha_pool.is_empty():
 		p = _mecha_pool[_mecha_idx]
@@ -534,7 +566,7 @@ func play_sfx(key: String, volume_db: float = -3.0, pitch_jitter: float = 0.04, 
 
 
 func play_mecha_sfx(key: String, volume_db: float = -1.5, pitch_jitter: float = 0.035, base_pitch: float = 1.0) -> void:
-	play_sfx(key, volume_db, pitch_jitter, base_pitch)
+	play_sfx(key, volume_db, pitch_jitter, base_pitch, true)
 
 
 func play_transform_sfx(key: String, volume_db: float = -1.0, base_pitch: float = 1.0, use_sfx_bus: bool = false) -> void:
@@ -753,6 +785,9 @@ func toggle_bgm_enabled() -> bool:
 		_bgm_b.stop()
 	else:
 		var cur_deck := _bgm_a if _bgm_active_a else _bgm_b
+		var old_deck := _bgm_b if _bgm_active_a else _bgm_a
+		old_deck.stop()
+		_bgm_fade_t = 1.0
 		if cur_deck.stream != null:
 			cur_deck.volume_db = _bgm_base_db + _bgm_duck_db
 			cur_deck.play()
@@ -767,6 +802,7 @@ func update_mecha_physics(
 	turbo_active: bool,
 	inside_hq_or_bridge: bool,
 	reactor_proximity: float = 0.0,
+	patgyror_flight_spd: float = -1.0,
 ) -> void:
 	if _muted:
 		return
@@ -809,11 +845,16 @@ func update_mecha_physics(
 		elif _amb_treads_player.playing:
 			_amb_treads_player.stop()
 
-	# 3. Form 3 (DekaBase Robo 88.5m) Deep 12,600-Ton Anubicium Gyroscopic Reactor Resonance Loop!
+	# 3. Form 3 (DekaBase Robo 88.5m) Gyro Resonance OR Playable #02 Pat Gyror VTOL Turbine Jet Loop (100% real film OGG!)
 	var robo_active := (form == 2 and (is_piloted or inside_hq_or_bridge))
+	var pg_flying := patgyror_flight_spd >= 0.0
 	var want_robo_db := -48.0
 	var want_robo_p := 0.94
-	if robo_active:
+	if pg_flying:
+		var p_ratio := clampf(patgyror_flight_spd / 260.0, 0.0, 1.15)
+		want_robo_db = lerpf(-13.5, -5.2 if turbo_active else -8.0, clampf(p_ratio, 0.0, 1.0))
+		want_robo_p = lerpf(1.06, 1.50 if turbo_active else 1.32, clampf(p_ratio, 0.0, 1.0))
+	elif robo_active:
 		var r_spd := clampf(speed_kmh / 65.0, 0.0, 1.0)
 		want_robo_db = lerpf(-18.5, -10.5, r_spd)
 		want_robo_p = lerpf(0.92, 1.12, r_spd)

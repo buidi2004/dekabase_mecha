@@ -171,6 +171,8 @@ def main():
     arm_l_objs = by_bone.get("Bone_Forearm_L", []) + by_bone.get("Bone_Hand_L", [])
     arm_r_objs = by_bone.get("Bone_Forearm_R", []) + by_bone.get("Bone_Hand_R", [])
     chest_objs = by_bone.get("Bone_Torso_Upper", []) + by_bone.get("Bone_Chest_Hatch_L", []) + by_bone.get("Bone_Chest_Hatch_R", [])
+    leg_l_objs = by_bone.get("Bone_Leg_Lower_L", []) + by_bone.get("Bone_Foot_L", [])
+    leg_r_objs = by_bone.get("Bone_Leg_Lower_R", []) + by_bone.get("Bone_Foot_R", [])
 
     for act in actions:
         f0 = int(round(act.frame_range[0]))
@@ -213,15 +215,19 @@ def main():
                 if tm > worst_foot_tilt:
                     worst_foot_tilt = tm; worst_tilt_f = f
 
-            # Check TRUE triangle-mesh Forearm/Hand vs Chest/Torso hard collision on sampled key intervals
+            # Check TRUE triangle-mesh Forearm/Hand vs Chest/Torso AND Left-Leg vs Right-Leg hard collision on sampled key intervals
             if f in (f0, (f0 + f1) // 2, f1) or (f - f0) % 8 == 0:
                 bvh_ch = build_bone_group_bvh(chest_objs, deps, shrink_eps=0.25)
                 bvh_al = build_bone_group_bvh(arm_l_objs, deps, shrink_eps=0.25)
                 bvh_ar = build_bone_group_bvh(arm_r_objs, deps, shrink_eps=0.25)
+                bvh_ll = build_bone_group_bvh(leg_l_objs, deps, shrink_eps=0.25)
+                bvh_lr = build_bone_group_bvh(leg_r_objs, deps, shrink_eps=0.25)
                 if bvh_ch and bvh_al and bvh_ch.overlap(bvh_al):
                     bvh_hits.append((f, "ArmL_vs_Chest"))
                 if bvh_ch and bvh_ar and bvh_ch.overlap(bvh_ar):
                     bvh_hits.append((f, "ArmR_vs_Chest"))
+                if bvh_ll and bvh_lr and bvh_ll.overlap(bvh_lr):
+                    bvh_hits.append((f, "LegL_vs_LegR"))
 
         issues = []
         if worst_sink < -0.10:

@@ -439,10 +439,10 @@ def create_cockpit_materials():
             "Mat_Cockpit_GreebleCopper", (0.44, 0.20, 0.10),
             metallic=0.86, roughness=0.30, ao_dark=0.36, noise_scale=12.0, bump_strength=0.014,
         ),
-        # Physical opaque glossy plastic bat-handle toggles & caution triangle (ep49_110s!)
+        # Physical opaque deep-crimson glossy plastic bat-handle toggles & caution triangle (ep49_110s!)
         "toggle_red": _make_pbr(
-            "Mat_Toggle_GlossRed", (0.68, 0.016, 0.018),
-            metallic=0.02, roughness=0.16, coat=0.75, coat_rough=0.06, ao_dark=0.16, bump_strength=0.0,
+            "Mat_Toggle_GlossRed", (0.20, 0.003, 0.004),
+            metallic=0.00, roughness=0.25, coat=0.14, coat_rough=0.18, ao_dark=0.16, bump_strength=0.0,
         ),
         "toggle_white": _make_pbr(
             "Mat_Toggle_GlossWhite", (0.76, 0.78, 0.80),
@@ -451,6 +451,29 @@ def create_cockpit_materials():
         "yellow_caution": _make_pbr(
             "Mat_Yellow_Caution", (0.82, 0.60, 0.02),
             metallic=0.05, roughness=0.24, coat=0.40, ao_dark=0.15, bump_strength=0.0,
+        ),
+        "rubber_boot": _make_pbr(
+            "Mat_Cockpit_RubberBoot", (0.016, 0.018, 0.022),
+            metallic=0.0, roughness=0.78, coat=0.05, ao_dark=0.25, bump_strength=0.0,
+        ),
+        "ruby_ball": _make_pbr(
+            "Mat_Cockpit_RubyBall", (0.72, 0.016, 0.026),
+            metallic=0.02, roughness=0.06, coat=1.0, coat_rough=0.03,
+            emission_col=(0.82, 0.02, 0.025), emission_strength=0.65, ao_dark=0.0, bump_strength=0.0,
+        ),
+        "amber_window": _make_pbr(
+            "Mat_Cockpit_AmberWindow", (0.36, 0.11, 0.055),
+            metallic=0.0, roughness=0.08, coat=0.90, coat_rough=0.04,
+            emission_col=(0.45, 0.14, 0.06), emission_strength=0.25, ao_dark=0.0, bump_strength=0.0,
+        ),
+        "emerald_glass": _make_pbr(
+            "Mat_Cockpit_EmeraldGlass", (0.015, 0.42, 0.07),
+            metallic=0.0, roughness=0.05, coat=1.0, coat_rough=0.03,
+            emission_col=(0.03, 0.78, 0.16), emission_strength=1.15, ao_dark=0.0, bump_strength=0.0,
+        ),
+        "tex_tn02_deck": _make_tex_mat(
+            "Mat_Tex_TN02Deck", "../cockpit_form1/tex_f1_tn02_lever_deck.png",
+            metallic=0.08, roughness=0.38, coat=0.12, emission_strength=0.0,
         ),
 
         # --- Ranger Color Accents (Authentic non-neon painted studio gloss enamel — matches rkyv_wide_183s!) ---
@@ -544,10 +567,10 @@ def create_cockpit_materials():
         ),
         "glass_viewport": _make_viewport_glass(),
 
-        # --- 2K Film-Accurate Textured Materials (Pass 2 tuned!) ---
+        # --- 2K Film-Accurate Textured Materials (Pass 4 satin anti-glare POLICE crest!) ---
         "tex_police_crest": _make_tex_mat(
             "Mat_Tex_PoliceCrest", "tex_spd_police_crest.png",
-            metallic=0.12, roughness=0.38, coat=0.18, emission_strength=0.0, use_alpha=True,
+            metallic=0.10, roughness=0.46, coat=0.05, emission_strength=0.0, use_alpha=True,
         ),
         "tex_circuit_spd": _make_tex_mat(
             "Mat_Tex_Circuit_SPD", "tex_circuit_wall_spd.png",
@@ -661,9 +684,11 @@ def add_box(name, size_xyz, pos, mat, col, rot_deg=(0.0, 0.0, 0.0), bevel_w=0.01
 
 
 def add_cyl(name, radius, depth, pos, mat, col, rot_deg=(0.0, 0.0, 0.0), verts=16, bevel_w=0.005, r_top=None, scale_xyz=(1.0, 1.0, 1.0), seg=1):
-    # Smart radius-aware cylinder segment budget (cuts tiny pipe/screw/button tris 2-3x while staying silky smooth!)
+    # Smart radius-aware cylinder segment budget (always honors explicit hero verts >= 24!)
     r_eff = max(radius, r_top or 0.0)
-    if r_eff < 0.025:
+    if verts >= 24:
+        opt_verts = verts
+    elif r_eff < 0.025:
         opt_verts = min(verts, 8)
     elif r_eff < 0.075:
         opt_verts = min(verts, 10)
@@ -933,9 +958,12 @@ def _load_opt_image(filename: str, colorspace="sRGB"):
 
 
 def create_optimized_atlas_materials():
-    """Create the 9 ultra-lightweight glTF 2.0 / Godot 4.8 native PBR + Emissive Atlas materials
-    (ZERO ShaderNodeAmbientOcclusion, ZERO procedural Noise/Bump -> 60+ FPS Blender viewport + 11 draw calls in Godot!).
+    """Create Museum-Grade glTF 2.0 / Godot 4.8 native PBR + Normal + ORM + Split LED/CRT Atlas materials!
+    Replaces flat 64x64 color swatches with real 512px tiled Normal+ORM brushed steel, gunmetal,
+    anti-slip floor deck, pebbled stitched leather, and machined chrome while splitting Ceiling vs Console LEDs
+    and Overhead CRTs vs Starboard Status Board for authentic `VOLCANIC_DARK` (`ep16_49s.jpg`)!
     """
+    import cockpit_hero_props_lib as hero
     opt_mats = {}
 
     def new_clean_mat(name):
@@ -953,7 +981,30 @@ def create_optimized_atlas_materials():
         nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
         return m, nt, bsdf
 
-    # 1. Mat_Opt_PBR (ALL 21 solid metals/enamels/leather/plastics in 1 native glTF ORM draw call!)
+    # 0. World-Scale Tiled Normal+ORM Hero PBR Materials (Zero flat plastic look!)
+    opt_mats["Mat_Opt_WallSteel"] = hero.make_tiled_pbr_mat(
+        "Mat_Opt_WallSteel", "pbr_wall_steel", tint_rgb=(0.175, 0.235, 0.235), uv_scale=0.85, normal_str=0.80, coat=0.08,
+    )
+    opt_mats["Mat_Opt_WallSage"] = hero.make_tiled_pbr_mat(
+        "Mat_Opt_WallSage", "pbr_wall_steel", tint_rgb=(0.30, 0.37, 0.36), uv_scale=0.85, normal_str=0.72, coat=0.08,
+    )
+    opt_mats["Mat_Opt_AnodizedSilver"] = hero.make_tiled_pbr_mat(
+        "Mat_Opt_AnodizedSilver", "pbr_wall_steel", tint_rgb=(0.48, 0.54, 0.56), uv_scale=1.10, normal_str=0.68, coat=0.14,
+    )
+    opt_mats["Mat_Opt_ConsoleGunmetal"] = hero.make_tiled_pbr_mat(
+        "Mat_Opt_ConsoleGunmetal", "pbr_gunmetal", tint_rgb=(0.125, 0.155, 0.165), uv_scale=1.40, normal_str=0.85, coat=0.14,
+    )
+    opt_mats["Mat_Opt_FloorDeck"] = hero.make_tiled_pbr_mat(
+        "Mat_Opt_FloorDeck", "pbr_floor_deck", tint_rgb=(0.075, 0.095, 0.100), uv_scale=1.25, normal_str=0.95, coat=0.12, coat_rough=0.28,
+    )
+    opt_mats["Mat_Opt_CaptainLeather"] = hero.make_tiled_pbr_mat(
+        "Mat_Opt_CaptainLeather", "pbr_captain_leather", tint_rgb=(1.0, 1.0, 1.0), uv_scale=2.60, normal_str=1.05, coat=0.16, coat_rough=0.28,
+    )
+    opt_mats["Mat_Opt_MachinedChrome"] = hero.make_tiled_pbr_mat(
+        "Mat_Opt_MachinedChrome", "pbr_machined_chrome", tint_rgb=(0.78, 0.82, 0.86), uv_scale=2.20, normal_str=0.65, coat=0.20, coat_rough=0.08,
+    )
+
+    # 1. Mat_Opt_PBR (Compact painted trims, toggles, ruby/amber accents in 1 native glTF ORM draw call!)
     m, nt, bsdf = new_clean_mat("Mat_Opt_PBR")
     img_alb = _load_opt_image("atlas_cockpit_pbr_albedo.png", "sRGB")
     img_orm = _load_opt_image("atlas_cockpit_pbr_orm.png", "Non-Color")
@@ -972,72 +1023,87 @@ def create_optimized_atlas_materials():
     nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
     nt.links.new(sep.outputs["Blue"], bsdf.inputs["Metallic"])
     if "Coat Weight" in bsdf.inputs:
-        bsdf.inputs["Coat Weight"].default_value = 0.14
-        bsdf.inputs["Coat Roughness"].default_value = 0.22
+        bsdf.inputs["Coat Weight"].default_value = 0.24
+        bsdf.inputs["Coat Roughness"].default_value = 0.14
     opt_mats["Mat_Opt_PBR"] = m
 
-    # 2. Mat_Opt_LED (ALL 9 solid LED lights in 1 single draw call!)
-    m, nt, bsdf = new_clean_mat("Mat_Opt_LED")
+    # 2A & 2B. Split LED Atlas: `Mat_Opt_LED_Ceiling` (H-skylights -> 0.0 in VOLCANIC_DARK!) vs `Mat_Opt_LED_Console` (stays lit!)
     img_led = _load_opt_image("atlas_cockpit_led.png", "sRGB")
-    t_led = nt.nodes.new("ShaderNodeTexImage")
-    t_led.image = img_led
-    t_led.extension = "EXTEND"
-    t_led.location = (-260, 80)
-    bsdf.inputs["Metallic"].default_value = 0.0
-    bsdf.inputs["Roughness"].default_value = 0.16
-    nt.links.new(t_led.outputs["Color"], bsdf.inputs["Base Color"])
-    nt.links.new(t_led.outputs["Color"], bsdf.inputs["Emission Color"])
-    bsdf.inputs["Emission Strength"].default_value = 3.6
-    opt_mats["Mat_Opt_LED"] = m
+    for led_name, l_str in (("Mat_Opt_LED_Ceiling", 1.95), ("Mat_Opt_LED_Console", 1.65)):
+        m, nt, bsdf = new_clean_mat(led_name)
+        t_led = nt.nodes.new("ShaderNodeTexImage")
+        t_led.image = img_led
+        t_led.extension = "EXTEND"
+        t_led.location = (-260, 80)
+        bsdf.inputs["Metallic"].default_value = 0.0
+        bsdf.inputs["Roughness"].default_value = 0.12 if "Console" in led_name else 0.18
+        if "Console" in led_name and "Coat Weight" in bsdf.inputs:
+            bsdf.inputs["Coat Weight"].default_value = 0.85
+            bsdf.inputs["Coat Roughness"].default_value = 0.05
+        nt.links.new(t_led.outputs["Color"], bsdf.inputs["Base Color"])
+        nt.links.new(t_led.outputs["Color"], bsdf.inputs["Emission Color"])
+        bsdf.inputs["Emission Strength"].default_value = l_str
+        opt_mats[led_name] = m
 
-    # 3-5. Shared 2048x1024 Screen/Deck Atlas (1 texture in VRAM shared across 3 physics profiles!)
+    # 2C. Dedicated Deep Glossy Jewel / Acrylic Materials (ZERO marbled swatch noise, ZERO milky mint!)
+    for gname, gcol, gem_col, gem_str, gr in (
+        ("Mat_Opt_RubyAcrylic",  (0.36, 0.004, 0.008), (0.78, 0.008, 0.014), 0.38, 0.04),
+        ("Mat_Opt_AmberGlass",   (0.18, 0.045, 0.015), (0.32, 0.090, 0.025), 0.08, 0.08),
+        ("Mat_Opt_EmeraldGlass", (0.003, 0.22, 0.032), (0.008, 0.52, 0.070), 0.32, 0.04),
+    ):
+        m, nt, bsdf = new_clean_mat(gname)
+        bsdf.inputs["Base Color"].default_value = (*gcol, 1.0)
+        bsdf.inputs["Metallic"].default_value = 0.0
+        bsdf.inputs["Roughness"].default_value = gr
+        if "Coat Weight" in bsdf.inputs:
+            bsdf.inputs["Coat Weight"].default_value = 1.0
+            bsdf.inputs["Coat Roughness"].default_value = 0.03
+        bsdf.inputs["Emission Color"].default_value = (*gem_col, 1.0)
+        bsdf.inputs["Emission Strength"].default_value = gem_str
+        opt_mats[gname] = m
+
+    # 3A, 3B, 3C. Dedicated Hero Normal+ORM Console Decks & Embossed POLICE Shield Crest!
+    opt_mats["Mat_Opt_Deck_SWP34"] = hero.make_full_img_pbr_mat(
+        "Mat_Opt_Deck_SWP34",
+        os.path.join(TEX_DIR, "tex_swp34_console_panel.png"),
+        orm_path=os.path.join(TEX_DIR, "tex_swp34_console_panel_orm.png"),
+        normal_path=os.path.join(TEX_DIR, "tex_swp34_console_panel_normal.png"),
+        coat=0.14, normal_str=0.90,
+    )
+    opt_mats["Mat_Opt_Deck_TN02"] = hero.make_full_img_pbr_mat(
+        "Mat_Opt_Deck_TN02",
+        os.path.join(ROOT, "assets", "textures", "cockpit_form1", "tex_f1_tn02_lever_deck.png"),
+        orm_path=os.path.join(ROOT, "assets", "textures", "cockpit_form1", "tex_f1_tn02_lever_deck_orm.png"),
+        normal_path=os.path.join(ROOT, "assets", "textures", "cockpit_form1", "tex_f1_tn02_lever_deck_normal.png"),
+        coat=0.14, normal_str=0.85,
+    )
+    opt_mats["Mat_Opt_PoliceCrest"] = hero.make_full_img_pbr_mat(
+        "Mat_Opt_PoliceCrest",
+        os.path.join(TEX_DIR, "tex_spd_police_crest.png"),
+        orm_path=os.path.join(TEX_DIR, "tex_spd_police_crest_orm.png"),
+        normal_path=os.path.join(TEX_DIR, "tex_spd_police_crest_normal.png"),
+        coat=0.0, coat_rough=0.60, use_alpha=True, normal_str=0.95,
+    )
+
+    # 4-6. Shared 2048x1024 Screen Atlas split cleanly into OverheadCRTs, Screens_Room (Right Status), and Screens_Console!
     img_scr = _load_opt_image("atlas_cockpit_screens.png", "sRGB")
+    for s_name, e_str in (("Mat_Opt_OverheadCRTs", 1.10), ("Mat_Opt_Screens_Room", 1.55), ("Mat_Opt_Screens_Console", 1.25)):
+        m, nt, bsdf = new_clean_mat(s_name)
+        t = nt.nodes.new("ShaderNodeTexImage")
+        t.image = img_scr
+        t.extension = "EXTEND"
+        t.location = (-260, 80)
+        bsdf.inputs["Metallic"].default_value = 0.04
+        bsdf.inputs["Roughness"].default_value = 0.10 if s_name == "Mat_Opt_OverheadCRTs" else 0.14
+        if "Coat Weight" in bsdf.inputs:
+            bsdf.inputs["Coat Weight"].default_value = 0.85 if s_name == "Mat_Opt_OverheadCRTs" else 0.55
+            bsdf.inputs["Coat Roughness"].default_value = 0.05
+        nt.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
+        nt.links.new(t.outputs["Color"], bsdf.inputs["Emission Color"])
+        bsdf.inputs["Emission Strength"].default_value = e_str
+        opt_mats[s_name] = m
 
-    # 3. Mat_Opt_Deck_SWP34 (Metallic brushed aluminum console deck, emission=0.0)
-    m, nt, bsdf = new_clean_mat("Mat_Opt_Deck_SWP34")
-    t = nt.nodes.new("ShaderNodeTexImage")
-    t.image = img_scr
-    t.extension = "EXTEND"
-    t.location = (-260, 80)
-    bsdf.inputs["Metallic"].default_value = 0.24
-    bsdf.inputs["Roughness"].default_value = 0.46
-    if "Coat Weight" in bsdf.inputs:
-        bsdf.inputs["Coat Weight"].default_value = 0.08
-    nt.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
-    bsdf.inputs["Emission Strength"].default_value = 0.0
-    opt_mats["Mat_Opt_Deck_SWP34"] = m
-
-    # 4. Mat_Opt_Screens_Room (Overhead Monitors A/B + Right Status Column — stays lit in Battle Mode!)
-    m, nt, bsdf = new_clean_mat("Mat_Opt_Screens_Room")
-    t = nt.nodes.new("ShaderNodeTexImage")
-    t.image = img_scr
-    t.extension = "EXTEND"
-    t.location = (-260, 80)
-    bsdf.inputs["Metallic"].default_value = 0.04
-    bsdf.inputs["Roughness"].default_value = 0.14
-    if "Coat Weight" in bsdf.inputs:
-        bsdf.inputs["Coat Weight"].default_value = 0.55
-    nt.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
-    nt.links.new(t.outputs["Color"], bsdf.inputs["Emission Color"])
-    bsdf.inputs["Emission Strength"].default_value = 2.3
-    opt_mats["Mat_Opt_Screens_Room"] = m
-
-    # 5. Mat_Opt_Screens_Console (Numerals 1-5 + Rear Cyan/Amber — dims in Battle Mode!)
-    m, nt, bsdf = new_clean_mat("Mat_Opt_Screens_Console")
-    t = nt.nodes.new("ShaderNodeTexImage")
-    t.image = img_scr
-    t.extension = "EXTEND"
-    t.location = (-260, 80)
-    bsdf.inputs["Metallic"].default_value = 0.04
-    bsdf.inputs["Roughness"].default_value = 0.14
-    if "Coat Weight" in bsdf.inputs:
-        bsdf.inputs["Coat Weight"].default_value = 0.55
-    nt.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
-    nt.links.new(t.outputs["Color"], bsdf.inputs["Emission Color"])
-    bsdf.inputs["Emission Strength"].default_value = 2.2
-    opt_mats["Mat_Opt_Screens_Console"] = m
-
-    # 6. Mat_Opt_CircuitGlow (SPD + Rear '\___/' Circuit Frieze — Patrol white <-> Battle warm peach-apricot!)
+    # 7. Mat_Opt_CircuitGlow (SPD + Rear '\___/' Circuit Frieze — Patrol white <-> VOLCANIC_DARK warm peach-apricot!)
     m, nt, bsdf = new_clean_mat("Mat_Opt_CircuitGlow")
     img_cir = _load_opt_image("atlas_cockpit_circuit.png", "sRGB")
     t = nt.nodes.new("ShaderNodeTexImage")
@@ -1057,20 +1123,20 @@ def create_optimized_atlas_materials():
     nt.links.new(t.outputs["Color"], tint_mix.inputs["A"])
     nt.links.new(tint_mix.outputs["Result"], bsdf.inputs["Emission Color"])
     nt.links.new(t.outputs["Alpha"], bsdf.inputs["Alpha"])
-    bsdf.inputs["Emission Strength"].default_value = 4.6
+    bsdf.inputs["Emission Strength"].default_value = 1.15
     if hasattr(m, "blend_method"):
         m.blend_method = "BLEND"
     opt_mats["Mat_Opt_CircuitGlow"] = m
 
-    # 7. Mat_Opt_SilverDecals (Anubian POLICE crest + SPD* stencil — metallic alpha decal!)
+    # 8. Mat_Opt_SilverDecals (Pedestal SPD★ stencil — metallic alpha decal!)
     m, nt, bsdf = new_clean_mat("Mat_Opt_SilverDecals")
     img_dec = _load_opt_image("atlas_cockpit_decals.png", "sRGB")
     t = nt.nodes.new("ShaderNodeTexImage")
     t.image = img_dec
     t.extension = "EXTEND"
     t.location = (-260, 80)
-    bsdf.inputs["Metallic"].default_value = 0.22
-    bsdf.inputs["Roughness"].default_value = 0.34
+    bsdf.inputs["Metallic"].default_value = 0.36
+    bsdf.inputs["Roughness"].default_value = 0.30
     if "Coat Weight" in bsdf.inputs:
         bsdf.inputs["Coat Weight"].default_value = 0.16
     nt.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
@@ -1080,10 +1146,8 @@ def create_optimized_atlas_materials():
         m.blend_method = "BLEND"
     opt_mats["Mat_Opt_SilverDecals"] = m
 
-    # 8. Mat_Opt_ViewportGlass
+    # 9. Mat_Opt_ViewportGlass & Mat_Opt_FrontHUD
     opt_mats["Mat_Opt_ViewportGlass"] = _make_viewport_glass("Mat_Opt_ViewportGlass")
-
-    # 9. Mat_Opt_FrontHUD
     m, nt, bsdf = new_clean_mat("Mat_Opt_FrontHUD")
     img_hud = _load_opt_image("tex_front_hud_reticle_opt.png", "sRGB")
     t = nt.nodes.new("ShaderNodeTexImage")
@@ -1095,7 +1159,7 @@ def create_optimized_atlas_materials():
     nt.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
     nt.links.new(t.outputs["Color"], bsdf.inputs["Emission Color"])
     nt.links.new(t.outputs["Alpha"], bsdf.inputs["Alpha"])
-    bsdf.inputs["Emission Strength"].default_value = 3.6
+    bsdf.inputs["Emission Strength"].default_value = 3.4
     if hasattr(m, "blend_method"):
         m.blend_method = "BLEND"
     opt_mats["Mat_Opt_FrontHUD"] = m
@@ -1151,12 +1215,17 @@ def _purge_unused_reference_images():
                 pass
 
 
-def consolidate_atlased_glb(glb_path, export_groups: dict[str, list[str]], lod1_glb_path: str = None, activate_viewport_turbo: bool = True):
-    """Pass 4 Extreme-Performance Production Consolidator:
-    - Evaluates & bakes source meshes into 4 ultra-clean SM_Cockpit_* assemblies using ONLY 9 glTF-native Atlas materials!
-    - Cuts Godot draw calls ~9.2x (101 -> 11), triangles ~65% (39.2k -> ~13k), VRAM 67% (45.9 MB -> 15.2 MB)!
-    - Generates clean LOD1 (~50% tris) + simple COL_Collision proxies!
-    - Optionally switches active Blender viewport to the 4 fast meshes (60+ FPS!) while archiving source collections!
+def consolidate_atlased_glb(
+    glb_path,
+    export_groups: dict[str, list[str]],
+    lod1_glb_path: str = None,
+    activate_viewport_turbo: bool = True,
+    pivot_map: dict[str, Vector] = None,
+):
+    """Pass 5 Museum-Grade Production Consolidator:
+    - Evaluates & bakes source meshes into clean SM_Cockpit_* assemblies using tiled Normal+ORM PBR + split LED/CRT atlases!
+    - Supports per-node pivot origins (`pivot_map`) for animated desk hardware (LaunchStick, SWP34 Buttons/Toggles, RedAlert)!
+    - Exports WebP-compressed glTF 2.0 LOD0 + LOD1 + Collision Proxies!
     """
     os.makedirs(os.path.dirname(glb_path), exist_ok=True)
     man_path = os.path.join(OPT_TEX_DIR, "atlas_manifest.json")
@@ -1164,6 +1233,7 @@ def consolidate_atlased_glb(glb_path, export_groups: dict[str, list[str]], lod1_
         manifest = json.load(f)
 
     opt_mats = create_optimized_atlas_materials()
+    pivot_map = pivot_map or {}
 
     for cname in ("EXPORT_GLB", "COL_LOD1"):
         old_c = bpy.data.collections.get(cname)
@@ -1209,6 +1279,8 @@ def consolidate_atlased_glb(glb_path, export_groups: dict[str, list[str]], lod1_
         if not src_meshes:
             continue
 
+        piv_w = pivot_map.get(out_name, Vector((0.0, 0.0, 0.0)))
+        inv_piv = Matrix.Translation(-piv_w)
         temp_objs = []
         for idx, src in enumerate(src_meshes):
             eval_obj = src.evaluated_get(depsgraph)
@@ -1219,11 +1291,11 @@ def consolidate_atlased_glb(glb_path, export_groups: dict[str, list[str]], lod1_
 
             src_mat_names = [m.name if m else "" for m in (mesh_copy.materials if len(mesh_copy.materials) else src.data.materials)]
 
-            # Bake world transform + clean doubles + triangulate ngons + remap UVs & materials to Atlas!
+            # Bake world transform relative to node pivot + clean doubles + triangulate ngons + remap UVs & materials!
             bm = bmesh.new()
             bm.from_mesh(mesh_copy)
-            bmesh.ops.transform(bm, matrix=src.matrix_world, verts=bm.verts)
-            bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.00012)
+            bmesh.ops.transform(bm, matrix=inv_piv @ src.matrix_world, verts=bm.verts)
+            bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.00010)
             if not bm.loops.layers.uv:
                 _assign_box_uvs(bm, scale=1.0)
             ngons = [f for f in bm.faces if len(f.verts) > 4]
@@ -1251,7 +1323,6 @@ def consolidate_atlased_glb(glb_path, export_groups: dict[str, list[str]], lod1_
                 dv = v_top - v_bot
                 mode = entry["mode"]
                 if mode == "swatch":
-                    # Normalize per-face UVs into [0, 1] -> safe inner swatch rect (0 bleed, non-degenerate tangents!)
                     us = [l[uv_layer].uv.x for l in face.loops]
                     vs = [l[uv_layer].uv.y for l in face.loops]
                     umin, umax = min(us), max(us)
@@ -1267,6 +1338,9 @@ def consolidate_atlased_glb(glb_path, export_groups: dict[str, list[str]], lod1_
                         lu = max(0.0, min(1.0, l[uv_layer].uv.x))
                         lv = max(0.0, min(1.0, l[uv_layer].uv.y))
                         l[uv_layer].uv = (u0 + lu * du, v_bot + lv * dv)
+                elif mode == "tile":
+                    # Preserve world-scale Box UVs cleanly for seamlessly tileable Normal+ORM PBR!
+                    pass
 
             bm.to_mesh(mesh_copy)
             bm.free()
@@ -1298,6 +1372,9 @@ def consolidate_atlased_glb(glb_path, export_groups: dict[str, list[str]], lod1_
         merged = bpy.context.view_layer.objects.active
         merged.name = out_name
         merged.data.name = out_name + "_Mesh"
+        merged.location = piv_w
+        merged.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
+        merged.scale = Vector((1.0, 1.0, 1.0))
         assert len(merged.data.uv_layers) == 1 and merged.data.uv_layers[0].name == "UVMap", (
             f"UV layer mismatch on {out_name}: {[u.name for u in merged.data.uv_layers]}"
         )
@@ -1306,7 +1383,7 @@ def consolidate_atlased_glb(glb_path, export_groups: dict[str, list[str]], lod1_
             merged.data.materials.pop()
         exported_objs.append(merged)
 
-    # Export LOD0 GLB!
+    # Export LOD0 WebP GLB!
     bpy.ops.object.select_all(action="DESELECT")
     for obj in exported_objs:
         obj.select_set(True)
@@ -1319,11 +1396,12 @@ def consolidate_atlased_glb(glb_path, export_groups: dict[str, list[str]], lod1_
         export_materials="EXPORT",
         export_texcoords=True,
         export_normals=True,
-        export_image_format="AUTO",
+        export_image_format="WEBP",
+        export_image_quality=88,
     )
     bpy.ops.object.select_all(action="DESELECT")
 
-    # Build clean LOD1 (~45-50% tris, preserving UV seams & material boundaries) + optional LOD1 GLB!
+    # Build clean LOD1 (~46% tris, preserving UV seams & material boundaries) + optional LOD1 GLB!
     col_lod1 = get_col("COL_LOD1")
     lod1_objs = []
     for obj in exported_objs:
@@ -1331,8 +1409,9 @@ def consolidate_atlased_glb(glb_path, export_groups: dict[str, list[str]], lod1_
         lod_name = obj.name + "_LOD1"
         lod_mesh.name = lod_name + "_Mesh"
         lod_obj = bpy.data.objects.new(lod_name, lod_mesh)
+        lod_obj.location = obj.location.copy()
         col_lod1.objects.link(lod_obj)
-        if obj.name in ("SM_Cockpit_Static", "SM_Cockpit_CaptainChair"):
+        if obj.name in ("SM_Cockpit_Static", "SM_Cockpit_CaptainChair", "SM_Cockpit_RearPedestals", "SM_Cockpit_WingConsoles"):
             dec = lod_obj.modifiers.new("Decimate_LOD1", "DECIMATE")
             dec.decimate_type = "COLLAPSE"
             dec.ratio = 0.46
@@ -1358,7 +1437,8 @@ def consolidate_atlased_glb(glb_path, export_groups: dict[str, list[str]], lod1_
             export_materials="EXPORT",
             export_texcoords=True,
             export_normals=True,
-            export_image_format="AUTO",
+            export_image_format="WEBP",
+            export_image_quality=86,
         )
         bpy.ops.object.select_all(action="DESELECT")
     col_lod1.hide_viewport = True
@@ -1507,46 +1587,40 @@ def consolidate_and_export_glb(glb_path, export_groups: dict[str, list[str]], bu
 
 
 def add_greeble_alcove(prefix, center_pos, width, height, depth, normal_dir, mats, col):
-    """Build a film-accurate recessed industrial tech bay (exposed conduits, pipes, relays, gauges)
-    flanking the giant hexagonal POLICE crest on the rear wall (rkyv_wide_183s.jpg!).
+    """Build a film-accurate deep shadowed recessed industrial conduit bay (dark gunmetal framing,
+    pipes, relays — authentic `rkyv_wide_135s` & `ep49_66s`, ZERO bright silver rack or garish blue box!).
     """
     cx, cy, cz = center_pos
     sign = -1.0 if normal_dir == "-Y" else 1.0
-    # Dark recessed backing cavity
-    add_box(f"{prefix}_Back", (width, 0.04, height), (cx, cy - sign * depth * 0.5, cz), mats["wall_dark"], col, bevel_w=0.004)
-    # Perimeter metal frame strips
-    ft = 0.045
-    add_box(f"{prefix}_FrameT", (width + ft * 2, depth, ft), (cx, cy, cz + height * 0.5 + ft * 0.5), mats["wall_light"], col, bevel_w=0.008)
-    add_box(f"{prefix}_FrameB", (width + ft * 2, depth, ft), (cx, cy, cz - height * 0.5 - ft * 0.5), mats["wall_light"], col, bevel_w=0.008)
-    add_box(f"{prefix}_FrameL", (ft, depth - 0.002, height + 0.002), (cx - width * 0.5 - ft * 0.5, cy, cz), mats["wall_light"], col, bevel_w=0.008)
-    add_box(f"{prefix}_FrameR", (ft, depth - 0.002, height + 0.002), (cx + width * 0.5 + ft * 0.5, cy, cz), mats["wall_light"], col, bevel_w=0.008)
+    # Deep matte-black recessed backing cavity
+    add_box(f"{prefix}_Back", (width, 0.03, height), (cx, cy - sign * depth * 0.48, cz), mats["black_matte"], col, bevel_w=0.003)
+    # Dark gunmetal recessed channel bezel strips
+    ft = 0.036
+    add_box(f"{prefix}_FrameT", (width + ft * 2, depth, ft), (cx, cy, cz + height * 0.5 + ft * 0.5), mats["wall_dark"], col, bevel_w=0.005)
+    add_box(f"{prefix}_FrameB", (width + ft * 2, depth, ft), (cx, cy, cz - height * 0.5 - ft * 0.5), mats["wall_dark"], col, bevel_w=0.005)
+    add_box(f"{prefix}_FrameL", (ft, depth - 0.002, height + 0.002), (cx - width * 0.5 - ft * 0.5, cy, cz), mats["wall_dark"], col, bevel_w=0.005)
+    add_box(f"{prefix}_FrameR", (ft, depth - 0.002, height + 0.002), (cx + width * 0.5 + ft * 0.5, cy, cz), mats["wall_dark"], col, bevel_w=0.005)
 
-    # Horizontal conduit pipes inside bay
+    # Dark industrial horizontal conduit pipes & copper hydraulic line tucked deep inside shadow bay
     for k, rz in enumerate((-0.28, -0.05, 0.18, 0.34)):
-        r = 0.018 if k % 2 == 0 else 0.012
-        m = mats["chrome"] if k != 2 else mats["greeble_copper"]
+        r = 0.015 if k % 2 == 0 else 0.010
+        m = mats["console_body"] if k in (0, 3) else (mats["greeble_copper"] if k == 2 else mats["chrome"])
         add_cyl(
-            f"{prefix}_PipeH{k}", r, width * 0.92,
-            (cx, cy - sign * depth * 0.22, cz + rz * height),
-            m, col, rot_deg=(0.0, 90.0, 0.0), verts=14, bevel_w=0.002,
+            f"{prefix}_PipeH{k}", r, width * 0.94,
+            (cx, cy - sign * depth * 0.24, cz + rz * height),
+            m, col, rot_deg=(0.0, 90.0, 0.0), verts=10, bevel_w=0.001,
         )
-    # Relay boxes, valves & tiny blue/green sensor indicators inside bay
-    for k, rx in enumerate((-0.34, -0.08, 0.16, 0.36)):
-        bw = 0.14 if k % 2 == 0 else 0.10
-        bh = height * (0.44 if k % 2 == 0 else 0.32)
+    # Dark shadowed junction relays & manifold ribs
+    for k, rx in enumerate((-0.34, -0.10, 0.14, 0.36)):
+        bw = 0.12 if k % 2 == 0 else 0.085
+        bh = height * (0.48 if k % 2 == 0 else 0.36)
         add_box(
-            f"{prefix}_Relay{k}", (bw, depth * 0.55, bh),
-            (cx + rx * width, cy - sign * depth * 0.18, cz + (0.06 if k % 2 else -0.08) * height),
-            mats["wall_light"] if k % 2 == 0 else mats["console_body"], col, bevel_w=0.006,
+            f"{prefix}_Relay{k}", (bw, depth * 0.42, bh),
+            (cx + rx * width, cy - sign * depth * 0.22, cz + (0.05 if k % 2 else -0.06) * height),
+            mats["console_body"] if k % 2 == 0 else mats["wall_dark"], col, bevel_w=0.004,
         )
-    # Tiny glowing telemetry square inside greeble bay (seen on upper-right alcove in rkyv_wide_183s!)
-    add_box(
-        f"{prefix}_BlueNode", (0.11, 0.03, 0.09),
-        (cx - 0.04 * width, cy - sign * depth * 0.02, cz - 0.18 * height),
-        mats["trim_blue"], col, bevel_w=0.003,
-    )
     add_cyl(
-        f"{prefix}_Valve", 0.055, 0.04,
-        (cx + 0.28 * width, cy - sign * depth * 0.04, cz + 0.12 * height),
-        mats["chrome"], col, rot_deg=(90.0, 0.0, 0.0), verts=16, bevel_w=0.003,
+        f"{prefix}_Valve", 0.042, 0.026,
+        (cx + 0.28 * width, cy - sign * depth * 0.14, cz + 0.10 * height),
+        mats["console_body"], col, rot_deg=(90.0, 0.0, 0.0), verts=10, bevel_w=0.002,
     )

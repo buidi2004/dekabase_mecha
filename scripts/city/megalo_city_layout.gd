@@ -336,4 +336,32 @@ static func generate_building_parcels() -> Array[Dictionary]:
 			gz += 31.0
 		gx += 31.0
 
+	# === E. LOW-RISE TOKYO URBAN INFILL TIER (2F-5F shops/apartments closing sterile chessboard gaps between towers!) ===
+	var ix := -540.0
+	while ix <= 210.0:
+		var iz := -580.0
+		while iz <= 145.0:
+			var px := ix + rng.randf_range(-4.5, 4.5)
+			var pz := iz + rng.randf_range(-4.5, 4.5)
+			if not is_in_bay(px, pz) and not is_on_road_or_corridor(px, pz, 8.5):
+				var too_close := false
+				for ex in list:
+					var ep: Vector3 = ex["pos"]
+					if Vector2(px - ep.x, pz - ep.z).length() < 18.2:
+						too_close = true
+						break
+				if not too_close:
+					var bt_in: int = [3, 4, 2][rng.randi() % 3]
+					var sy_in := rng.randf_range(0.32, 0.56) if bt_in == 2 else (rng.randf_range(0.42, 0.72) if bt_in == 3 else rng.randf_range(0.55, 0.88))
+					list.append({
+						"type": bt_in,
+						"pos": Vector3(px, 0.0, pz),
+						"scale": Vector3(rng.randf_range(0.56, 0.72), sy_in, rng.randf_range(0.56, 0.72)),
+						"rot_y": float(rng.randi() % 4) * (PI * 0.5),
+						"col": false,
+						"infill": true,
+					})
+			iz += 24.0
+		ix += 24.0
+
 	return list

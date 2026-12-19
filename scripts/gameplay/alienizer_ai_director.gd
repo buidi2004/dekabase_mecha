@@ -192,6 +192,7 @@ class AlienizerUnit extends CharacterBody3D:
 	func contain_not_guilty() -> void:
 		if is_ko: return
 		hp = 0.0; is_ko = true
+		collision_layer = 0
 		if _judge_halo: _judge_halo.visible = false
 		if _telegraph_orb: _telegraph_orb.visible = false
 		if _hp_label: _hp_label.visible = false
@@ -223,11 +224,12 @@ class AlienizerUnit extends CharacterBody3D:
 		var killed := hp <= 0.0
 		if killed:
 			is_ko = true
+			collision_layer = 0
 			if _hp_label: _hp_label.visible = false
 			if _judge_halo: _judge_halo.visible = false
 			if _telegraph_orb: _telegraph_orb.visible = false
 			if director != null:
-				director._on_unit_killed(self, atk_name)
+				director._on_unit_killed(self, atk_name, false, amount)
 			var tw := create_tween()
 			tw.tween_property(_visual, "scale", Vector3(0.05, 0.05, 0.05), 0.32)
 			tw.tween_callback(queue_free)
@@ -256,6 +258,14 @@ class AlienizerUnit extends CharacterBody3D:
 			move_and_slide()
 			return
 		if director == null or director.player == null or not director.player.is_active:
+			if _telegraph_orb != null and _telegraph_orb.visible:
+				_telegraph_orb.visible = false
+			_telegraph_t = 0.0
+			if not is_on_floor():
+				velocity.x = 0.0
+				velocity.z = 0.0
+				velocity.y -= 24.0 * delta
+				move_and_slide()
 			return
 		var p_pos := director.player.global_position
 		var to_p := p_pos - global_position
@@ -442,7 +452,7 @@ func clear_all_enemies() -> void:
 		if is_instance_valid(u): u.queue_free()
 	_active_units.clear()
 	for b in _bolts:
-		if is_instance_valid(b["node"]): (b["node"] as Node).queue_free()
+		if is_instance_valid(b["node"]): _release_enemy_bolt(b["node"] as Node3D)
 	_bolts.clear()
 
 
@@ -524,7 +534,7 @@ func _spawn_wave_around(center_pos: Vector3, arches: Array) -> void:
 	for i in arches.size():
 		var ang := (float(i) / maxf(1.0, float(arches.size()))) * TAU + randf_range(-0.2, 0.2)
 		var rad := randf_range(8.0, 15.0)
-		var p := Vector3(clampf(center_pos.x + sin(ang) * rad, -42.0, 42.0), 0.05, clampf(center_pos.z + cos(ang) * rad, -52.0, -5.0))
+		var p := Vector3(clampf(center_pos.x + sin(ang) * rad, -42.0, 42.0), 0.05, clampf(center_pos.z + cos(ang) * rad, -52.0, -12.0))
 		_spawn_unit(int(arches[i]), p)
 
 
@@ -545,13 +555,36 @@ func can_melee_attack_now() -> bool:
 	return tel < 2 # Authentic Sentai stunt rule: max 2 enemies swing simultaneously!
 
 
+var _bolt_pool: Array[MeshInstance3D] = []
+
+func _acquire_enemy_bolt() -> MeshInstance3D:
+	if not _bolt_pool.is_empty():
+		var b: MeshInstance3D = _bolt_pool.pop_back()
+		if is_instance_valid(b):
+			b.material_override = _bolt_mat_red
+			b.visible = true
+			return b
+	var nb := MeshInstance3D.new()
+	nb.mesh = _bolt_mesh
+	nb.material_override = _bolt_mat_red
+	nb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	nb.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	add_child(nb)
+	return nb
+
+
+func _release_enemy_bolt(b: Node3D) -> void:
+	if b is MeshInstance3D and is_instance_valid(b):
+		b.visible = false
+		if _bolt_pool.size() < 32:
+			_bolt_pool.append(b as MeshInstance3D)
+		else:
+			b.queue_free()
+
+
 func spawn_enemy_laser(origin: Vector3, dir: Vector3, shooter: Node3D) -> void:
 	if sfx: sfx.play_sfx("laser_shot", -5.0)
-	var b := MeshInstance3D.new()
-	b.mesh = _bolt_mesh
-	b.material_override = _bolt_mat_red
-	b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(b)
+	var b := _acquire_enemy_bolt()
 	b.global_position = origin
 	b.look_at(origin + dir, Vector3.UP)
 	b.rotate_object_local(Vector3.RIGHT, PI * 0.5)
@@ -566,10 +599,10 @@ func _notify_captain_low_hp(cap: AlienizerUnit) -> void:
 	voice_line_triggered.emit(lic_lbl, "Tướng Alienizer đã suy yếu (<40% HP)! Bấm [J] JUDGEMENT TIME! để tuyên án tử hình 2× sát thương!")
 
 
-func _on_unit_killed(u: AlienizerUnit, atk_name: String, is_contained: bool = false) -> void:
+func _on_unit_killed(u: AlienizerUnit, atk_name: String, is_contained: bool = false, final_dmg: float = 0.0) -> void:
 	kills_done += 1
 	if not is_contained and sfx: sfx.play_sfx("explosion", -3.0)
-	enemy_damaged.emit(u, 0.0, atk_name, true)
+	enemy_damaged.emit(u, final_dmg, atk_name, true)
 	if mode == GameMode.EPISODE and episode_phase == 1:
 		if not _captain_spawned and kills_done >= 4:
 			_captain_spawned = true
@@ -679,23 +712,29 @@ func _physics_process(delta: float) -> void:
 			var arch := Archetype.CAPTAIN if (spawned_total > 0 and spawned_total % 25 == 0) else (Archetype.BATSUROID if spawned_total % 4 == 3 else Archetype.ANAROID)
 			var ang := randf() * TAU
 			var rad := randf_range(11.0, 18.0)
-			var sp := Vector3(clampf(base_p.x + sin(ang) * rad, -46.0, 46.0), 0.05, clampf(base_p.z + cos(ang) * rad, -54.0, -4.0))
+			var sp := Vector3(clampf(base_p.x + sin(ang) * rad, -95.0, 95.0), 0.05, clampf(base_p.z + cos(ang) * rad, -145.0, -14.0))
+			# Keep spawns strictly outside DekaBase HQ solid paw hull (`|x| < 27, z in [-26..+36]`)!
+			if absf(sp.x) < 27.0 and sp.z > -26.5 and sp.z < 36.0:
+				sp.z = -31.0 - randf_range(0.0, 8.0)
 			_spawn_unit(arch, sp)
 
 	# Step active Batsuroid & Reflected Laser Bolts in-place (zero per-tick Array allocations!)
 	var bi := _bolts.size() - 1
 	while bi >= 0:
+		if bi >= _bolts.size():
+			bi = _bolts.size() - 1
+			continue
 		var b: Dictionary = _bolts[bi]
 		var node := b["node"] as Node3D
 		if not is_instance_valid(node):
 			_bolts.remove_at(bi)
-			bi -= 1
+			bi = mini(bi - 1, _bolts.size() - 1)
 			continue
 		b["life"] = float(b["life"]) - delta
 		if float(b["life"]) <= 0.0:
-			node.queue_free()
+			_release_enemy_bolt(node)
 			_bolts.remove_at(bi)
-			bi -= 1
+			bi = mini(bi - 1, _bolts.size() - 1)
 			continue
 		var vel: Vector3 = b["vel"]
 		node.global_position += vel * delta
@@ -716,16 +755,23 @@ func _physics_process(delta: float) -> void:
 						node.rotate_object_local(Vector3.RIGHT, PI * 0.5)
 					else:
 						player.take_player_damage(32.0, node.global_position, "TIA LAZE BATSUROID")
-						node.queue_free()
+						_release_enemy_bolt(node)
 						consumed = true
 		else:
+			var hit_u: AlienizerUnit = null
+			var hit_pos := node.global_position
 			for u in _active_units:
-				if is_instance_valid(u) and not u.is_ko and node.global_position.distance_squared_to(u.global_position + Vector3(0.0, 1.2, 0.0)) < 1.96:
-					var def_lbl := "PHẢN ĐẠN LAZE D-MAGNUM #01!!" if (player != null and player.is_dekared()) else "PHẢN ĐẠN LAZE D-SWORD VEGA!!"
-					u.apply_hit(240.0, node.global_position, vel.normalized(), def_lbl)
-					node.queue_free()
-					consumed = true
+				if is_instance_valid(u) and not u.is_ko and hit_pos.distance_squared_to(u.global_position + Vector3(0.0, 1.2, 0.0)) < 1.96:
+					hit_u = u
 					break
-		if consumed:
+			if hit_u != null:
+				# Release & remove BEFORE apply_hit() so Phase-1 completion clear_all_enemies() can never double-pool or OOB!
+				_release_enemy_bolt(node)
+				_bolts.remove_at(bi)
+				var def_lbl := "PHẢN ĐẠN LAZE D-MAGNUM #01!!" if (player != null and player.is_dekared()) else "PHẢN ĐẠN LAZE D-SWORD VEGA!!"
+				hit_u.apply_hit(240.0, hit_pos, vel.normalized(), def_lbl)
+				bi = mini(bi - 1, _bolts.size() - 1)
+				continue
+		if consumed and bi < _bolts.size():
 			_bolts.remove_at(bi)
-		bi -= 1
+		bi = mini(bi - 1, _bolts.size() - 1)

@@ -105,6 +105,9 @@ var _vfx_scuffs: Array[Dictionary] = []
 var _scuff_pool: Array[MeshInstance3D] = []
 var _scuff_pool_idx := 0
 var _dragon_anim_cache: Dictionary = {}
+var _giant_knockback_vel := Vector3.ZERO
+var _giant_shove_dust_cd := 0.0
+var _trample_vy := 0.0
 
 
 func configure(p_preset: int, p_pos: Vector3, p_name: String = "") -> void:
@@ -124,6 +127,10 @@ func _ready() -> void:
 	add_to_group("training_dummies")
 	collision_layer = 4
 	collision_mask = 1
+	if preset == Preset.GIANT_MECHANOID:
+		safe_margin = 0.08
+		max_slides = 6
+		wall_min_slide_angle = deg_to_rad(10.0)
 
 	_flash_mat = StandardMaterial3D.new()
 	_flash_mat.albedo_color = Color(0.85, 0.42, 0.16)
@@ -245,7 +252,11 @@ func _build_giant_dragon_boss() -> void:
 	if _dragon_model != null:
 		_dragon_model.name = "DaijinryuuRig"
 		_visual_root.add_child(_dragon_model)
-		GlbLoaderUtil.build_merged_shadow_proxy(_dragon_model)
+		# Populate _body_meshes + _orig_mats so >150m behind-camera shadow frustum guard genuinely culls 65K-tri dragon shadows!
+		_body_meshes = GlbLoaderUtil.find_all_meshes(_dragon_model)
+		_orig_mats.clear()
+		for bmi in _body_meshes:
+			_orig_mats.append(bmi.material_override)
 		_dragon_loaded = true
 		_dragon_skel = GlbLoaderUtil.find_skeleton(_dragon_model)
 		_dragon_anim = GlbLoaderUtil.find_animation_player(_dragon_model)
@@ -331,7 +342,7 @@ func _build_dragon_fire_and_vfx_assets() -> void:
 	_fire_core_mat.set_shader_parameter("core_color", Color(1.0, 0.99, 0.84, 1.0))
 	_fire_core_mat.set_shader_parameter("mid_color",  Color(1.0, 0.54, 0.06, 1.0))
 	_fire_core_mat.set_shader_parameter("tip_color",  Color(1.0, 0.16, 0.02, 1.0))
-	_fire_core_mat.set_shader_parameter("hdr_energy", 8.2)
+	_fire_core_mat.set_shader_parameter("hdr_energy", 10.6)
 	_fire_core_mat.set_shader_parameter("flow_speed", 11.5)
 	_fire_core_mat.set_shader_parameter("billow_amp", 0.42)
 	_fire_core_mat.set_shader_parameter("fade_alpha", 0.0)
@@ -352,7 +363,7 @@ func _build_dragon_fire_and_vfx_assets() -> void:
 	_fire_outer_mat.set_shader_parameter("core_color", Color(1.0, 0.72, 0.16, 1.0))
 	_fire_outer_mat.set_shader_parameter("mid_color",  Color(1.0, 0.28, 0.02, 1.0))
 	_fire_outer_mat.set_shader_parameter("tip_color",  Color(0.76, 0.05, 0.01, 1.0))
-	_fire_outer_mat.set_shader_parameter("hdr_energy", 5.2)
+	_fire_outer_mat.set_shader_parameter("hdr_energy", 6.8)
 	_fire_outer_mat.set_shader_parameter("flow_speed", 8.2)
 	_fire_outer_mat.set_shader_parameter("billow_amp", 0.64)
 	_fire_outer_mat.set_shader_parameter("fade_alpha", 0.0)
@@ -383,7 +394,7 @@ func _build_dragon_fire_and_vfx_assets() -> void:
 	_fire_jaw_light = OmniLight3D.new()
 	_fire_jaw_light.light_color = Color(1.0, 0.50, 0.12)
 	_fire_jaw_light.light_energy = 0.0
-	_fire_jaw_light.omni_range = 135.0
+	_fire_jaw_light.omni_range = 78.0
 	_fire_jaw_light.omni_attenuation = 1.4
 	_fire_jaw_light.shadow_enabled = false
 	_fire_jaw_light.visible = false
@@ -392,7 +403,7 @@ func _build_dragon_fire_and_vfx_assets() -> void:
 	_fire_impact_light = OmniLight3D.new()
 	_fire_impact_light.light_color = Color(1.0, 0.38, 0.08)
 	_fire_impact_light.light_energy = 0.0
-	_fire_impact_light.omni_range = 125.0
+	_fire_impact_light.omni_range = 74.0
 	_fire_impact_light.omni_attenuation = 1.5
 	_fire_impact_light.shadow_enabled = false
 	_fire_impact_light.visible = false
@@ -442,10 +453,10 @@ func _build_dragon_fire_and_vfx_assets() -> void:
 	_vfx_mat_scuff.set_shader_parameter("fade_alpha", 0.98)
 	_vfx_mat_scuff.set_shader_parameter("seed_offset", 1.7)
 
-	# 4) Zero-Alloc GPU MultiMesh VFX Pools (collapses up to 148 Fire/Dust/Spark MeshInstances into 3 draw calls & 0 runtime add_child/queue_free!)
-	_mm_pyro = _make_vfx_multimesh(_vfx_mesh_puff, _vfx_mat_pyro, 64)
-	_mm_dust = _make_vfx_multimesh(_vfx_mesh_puff, _vfx_mat_dust, 32)
-	_mm_sparks = _make_vfx_multimesh(_vfx_mesh_spark, _vfx_mat_spark, 84)
+	# 4) Zero-Alloc GPU MultiMesh VFX Pools (collapses Fire/Dust/Spark MeshInstances into 3 draw calls & 0 runtime add_child/queue_free!)
+	_mm_pyro = _make_vfx_multimesh(_vfx_mesh_puff, _vfx_mat_pyro, 38)
+	_mm_dust = _make_vfx_multimesh(_vfx_mesh_puff, _vfx_mat_dust, 28)
+	_mm_sparks = _make_vfx_multimesh(_vfx_mesh_spark, _vfx_mat_spark, 56)
 	for _si in 14:
 		var sm := MeshInstance3D.new()
 		sm.mesh = _vfx_mesh_scuff; sm.material_override = _vfx_mat_scuff
@@ -560,6 +571,46 @@ func _build_billboard_hp_bar(pos: Vector3, bar_w: float, bar_h: float, fsize: in
 	_hp_bar_root.add_child(_hp_label)
 
 
+func get_titan_mass_tons() -> float:
+	return 11000.0 if preset == Preset.GIANT_MECHANOID else 0.09
+
+
+func get_titan_collision_radius() -> float:
+	return 18.0 if preset == Preset.GIANT_MECHANOID else 0.65
+
+
+func is_titan_active() -> bool:
+	return entity_enabled and not is_ko and preset == Preset.GIANT_MECHANOID
+
+
+func apply_giant_impulse(imp_vel: Vector3) -> void:
+	## Physical 11,000-ton Kaiju Knockback & Recoil Slide from giant robot blows, Crawler Turbo Ram, Landing Slams & Titan Collisions!
+	if not entity_enabled or is_ko or preset != Preset.GIANT_MECHANOID:
+		return
+	var flat := Vector3(imp_vel.x, 0.0, imp_vel.z)
+	if flat.length_squared() < 0.001:
+		return
+	_giant_knockback_vel += flat
+	if _giant_knockback_vel.length() > 36.0:
+		_giant_knockback_vel = _giant_knockback_vel.normalized() * 36.0
+	if _vfx_mesh_puff != null and flat.length() > 6.0 and _giant_shove_dust_cd <= 0.0:
+		_giant_shove_dust_cd = 0.18
+		_spawn_dragon_pyro_burst(global_position + Vector3(0.0, 12.0, 0.0), 3, 6, 0.55)
+
+
+func apply_trample_launch(push_vel: Vector3) -> void:
+	## Launch tiny 1.8m Alienizer Troopers cleanly out of giant robot footsteps & tracks!
+	if not entity_enabled or is_ko or preset != Preset.ALIENIZER_TROOPER:
+		return
+	velocity.x = push_vel.x
+	velocity.z = push_vel.z
+	_trample_vy = maxf(_trample_vy, clampf(push_vel.y, 4.5, 11.5))
+	_stagger_angle = deg_to_rad(28.0)
+	_flash_timer = 0.14
+	for mi in _body_meshes:
+		mi.material_override = _flash_mat
+
+
 func set_judged_guilty(on: bool) -> void:
 	judged_guilty = on
 	if _judge_halo != null:
@@ -596,6 +647,7 @@ func apply_hit(amount: float, hit_pos: Vector3, knock_dir: Vector3, attack_name:
 	var killed := hp <= 0.01
 	if killed:
 		is_ko = true
+		collision_layer = 0
 		judged_guilty = false
 		if _judge_halo != null: _judge_halo.visible = false
 		_respawn_timer = 4.0 if preset == Preset.ALIENIZER_TROOPER else 7.5
@@ -626,6 +678,7 @@ func set_entity_enabled(on: bool, enable_ai_on_enable: bool = false) -> void:
 	if not on:
 		combat_ai_enabled = false
 		_ai_charge_timer = 0.0
+		_clear_transient_vfx()
 		_set_fire_breath_visual(0.0, 0.0, Vector3.ZERO, Vector3.FORWARD)
 		if _ai_laser_sight != null:
 			_ai_laser_sight.visible = false
@@ -646,15 +699,47 @@ func respawn() -> void:
 	respawn_now()
 
 
+func _clear_transient_vfx() -> void:
+	for fb in _fireball_pool:
+		fb["active"] = false
+		var orb: Node3D = fb["orb"]
+		if is_instance_valid(orb):
+			orb.visible = false
+		var fl: OmniLight3D = fb["light"]
+		if is_instance_valid(fl):
+			fl.visible = false
+	for hs in _hit_spark_pool:
+		hs["t"] = 0.0
+		var mi: MeshInstance3D = hs["mi"]
+		if is_instance_valid(mi):
+			mi.visible = false
+	_vfx_pyro_list.clear()
+	_vfx_dust_list.clear()
+	_vfx_sparks.clear()
+	if _mm_pyro != null:
+		_mm_pyro.multimesh.visible_instance_count = 0
+		_mm_pyro.visible = false
+	if _mm_dust != null:
+		_mm_dust.multimesh.visible_instance_count = 0
+		_mm_dust.visible = false
+	if _mm_sparks != null:
+		_mm_sparks.multimesh.visible_instance_count = 0
+		_mm_sparks.visible = false
+
+
 func respawn_now() -> void:
 	is_ko = false
+	collision_layer = 4 if entity_enabled else 0
 	judged_guilty = false
+	_clear_transient_vfx()
 	if _judge_halo != null: _judge_halo.visible = false
 	hp = max_hp
 	_respawn_timer = 0.0
 	_stagger_angle = 0.0
 	_qa_pose_locked = false
 	velocity = Vector3.ZERO
+	_giant_knockback_vel = Vector3.ZERO
+	_trample_vy = 0.0
 	global_position = spawn_pos
 	_visual_root.rotation = Vector3.ZERO
 	_visual_root.position = Vector3.ZERO
@@ -666,7 +751,8 @@ func respawn_now() -> void:
 		_enter_boss_state(BossState.IDLE, 1.4)
 		_set_fire_breath_visual(0.0, 0.0, Vector3.ZERO, Vector3.FORWARD)
 	for i in _body_meshes.size():
-		_body_meshes[i].material_override = _orig_mats[i]
+		if i < _orig_mats.size():
+			_body_meshes[i].material_override = _orig_mats[i]
 	_update_hp_label()
 
 
@@ -721,10 +807,13 @@ func _spawn_damage_popup(amount: float, hit_pos: Vector3, attack_name: String) -
 
 var _vfx_mesh_hit_sph: SphereMesh
 var _boss_shadows_on: bool = true
+var _hit_spark_pool: Array[Dictionary] = []
+var _hit_spark_cursor := 0
+var _fireball_pool: Array[Dictionary] = []
+var _fireball_cursor := 0
 
-func _spawn_hit_spark(hit_pos: Vector3) -> void:
-	if preset == Preset.GIANT_MECHANOID and _vfx_mesh_puff != null:
-		_spawn_dragon_pyro_burst(hit_pos, 4, 10, 0.62)
+func _ensure_hit_spark_pool() -> void:
+	if not _hit_spark_pool.is_empty() or get_parent() == null:
 		return
 	if _vfx_mesh_hit_sph == null:
 		_vfx_mesh_hit_sph = SphereMesh.new()
@@ -732,21 +821,39 @@ func _spawn_hit_spark(hit_pos: Vector3) -> void:
 		_vfx_mesh_hit_sph.height = 0.44
 		_vfx_mesh_hit_sph.radial_segments = 14
 		_vfx_mesh_hit_sph.rings = 8
-	var mi := MeshInstance3D.new()
-	mi.mesh = _vfx_mesh_hit_sph
-	mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var m := ShaderMaterial.new(); m.shader = SH_SPARK
-	m.set_shader_parameter("core_color", Color(0.95, 0.99, 1.0, 1.0))
-	m.set_shader_parameter("tail_color", Color(0.22, 0.88, 1.0, 1.0))
-	m.set_shader_parameter("hdr_energy", 9.5); m.set_shader_parameter("radial_fresnel", 2.4); m.set_shader_parameter("fade_alpha", 1.0)
-	mi.material_override = m
-	get_parent().add_child(mi)
+	for _i in 6:
+		var mi := MeshInstance3D.new()
+		mi.mesh = _vfx_mesh_hit_sph
+		mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var m := ShaderMaterial.new(); m.shader = SH_SPARK
+		m.set_shader_parameter("core_color", Color(0.95, 0.99, 1.0, 1.0))
+		m.set_shader_parameter("tail_color", Color(0.22, 0.88, 1.0, 1.0))
+		m.set_shader_parameter("hdr_energy", 9.5); m.set_shader_parameter("radial_fresnel", 2.4); m.set_shader_parameter("fade_alpha", 0.0)
+		mi.material_override = m
+		mi.visible = false
+		get_parent().add_child(mi)
+		_hit_spark_pool.append({"mi": mi, "mat": m, "t": 0.0})
+
+
+func _spawn_hit_spark(hit_pos: Vector3) -> void:
+	if preset == Preset.GIANT_MECHANOID and _vfx_mesh_puff != null:
+		_spawn_dragon_pyro_burst(hit_pos, 4, 10, 0.62)
+		return
+	_ensure_hit_spark_pool()
+	if _hit_spark_pool.is_empty():
+		return
+	var entry: Dictionary = _hit_spark_pool[_hit_spark_cursor]
+	_hit_spark_cursor = (_hit_spark_cursor + 1) % _hit_spark_pool.size()
+	var mi: MeshInstance3D = entry["mi"]
+	var m: ShaderMaterial = entry["mat"]
+	if not is_instance_valid(mi):
+		return
 	mi.global_position = hit_pos
-	var tw := mi.create_tween()
-	tw.tween_property(mi, "scale", Vector3.ONE * 2.6, 0.22).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_method(func(v: float) -> void: m.set_shader_parameter("fade_alpha", v), 1.0, 0.0, 0.22)
-	tw.tween_callback(mi.queue_free)
+	mi.scale = Vector3.ONE
+	m.set_shader_parameter("fade_alpha", 1.0)
+	mi.visible = true
+	entry["t"] = 0.22
 
 
 func _physics_process(delta: float) -> void:
@@ -757,19 +864,57 @@ func _physics_process(delta: float) -> void:
 		_flash_timer -= delta
 		if _flash_timer <= 0.0:
 			for i in _body_meshes.size():
-				_body_meshes[i].material_override = _orig_mats[i]
+				if i < _orig_mats.size():
+					_body_meshes[i].material_override = _orig_mats[i]
 
 	if preset == Preset.GIANT_MECHANOID:
 		_step_dragon_vfx_pools(delta)
+	for hs in _hit_spark_pool:
+		var rem: float = float(hs["t"])
+		if rem > 0.0:
+			rem -= delta
+			hs["t"] = rem
+			var mi: MeshInstance3D = hs["mi"]
+			if not is_instance_valid(mi):
+				continue
+			if rem <= 0.0:
+				mi.visible = false
+			else:
+				var f := 1.0 - clampf(rem / 0.22, 0.0, 1.0)
+				mi.scale = Vector3.ONE * lerpf(1.0, 2.6, 1.0 - (1.0 - f) * (1.0 - f))
+				(hs["mat"] as ShaderMaterial).set_shader_parameter("fade_alpha", 1.0 - f)
+	for fb in _fireball_pool:
+		if not bool(fb["active"]):
+			continue
+		var orb: Node3D = fb["orb"]
+		if not is_instance_valid(orb):
+			fb["active"] = false
+			continue
+		var nt: float = float(fb["t"]) + delta
+		fb["t"] = nt
+		var frac := clampf(nt / 0.62, 0.0, 1.0)
+		orb.global_position = (fb["p0"] as Vector3).lerp(fb["p1"] as Vector3, frac)
+		if frac >= 1.0:
+			fb["active"] = false
+			orb.visible = false
+			(fb["light"] as OmniLight3D).visible = false
+			var impact_p: Vector3 = fb["p1"] as Vector3
+			_spawn_dragon_pyro_burst(impact_p, 8, 16, 1.35)
+			if is_instance_valid(target_mecha):
+				var t_flat := Vector2(target_mecha.global_position.x - impact_p.x, target_mecha.global_position.z - impact_p.z)
+				if t_flat.length() <= 64.0:
+					boss_fired_plasma.emit(850.0, fb["p0"] as Vector3)
 
 	if is_ko:
+		var prev_sec := ceili(_respawn_timer)
 		_respawn_timer -= delta
 		if _ai_laser_sight: _ai_laser_sight.visible = false
 		_set_fire_breath_visual(0.0, 0.0, Vector3.ZERO, Vector3.FORWARD)
 		if _ai_charge_timer > 0.0:
 			_ai_charge_timer = 0.0
 			boss_attack_warning.emit(false, 0.0)
-		_update_hp_label()
+		if ceili(_respawn_timer) != prev_sec:
+			_update_hp_label()
 		if _respawn_timer <= 0.0:
 			respawn_now()
 		return
@@ -795,6 +940,18 @@ func _physics_process(delta: float) -> void:
 			_step_dragon_boss_ai(delta)
 		else:
 			_refresh_locked_fire_breath(delta)
+		var ai_vx := velocity.x
+		var ai_vz := velocity.z
+		if _giant_knockback_vel.length() > 0.25:
+			_giant_knockback_vel *= exp(-delta * 2.5)
+			_giant_shove_dust_cd -= delta
+			if _giant_shove_dust_cd <= 0.0 and _vfx_mesh_puff != null:
+				_giant_shove_dust_cd = 0.18
+				_spawn_dragon_pyro_burst(global_position + Vector3(0.0, 4.5, 0.0), 2, 4, 0.45)
+		else:
+			_giant_knockback_vel = Vector3.ZERO
+		velocity.x = ai_vx + _giant_knockback_vel.x
+		velocity.z = ai_vz + _giant_knockback_vel.z
 		velocity.y = 0.0
 		if velocity.length_squared() > 0.0004:
 			move_and_slide()
@@ -803,23 +960,33 @@ func _physics_process(delta: float) -> void:
 			global_position.x = clampf(global_position.x, -46.0, 46.0)
 			global_position.z = clampf(global_position.z, -395.0, -56.0)
 		if boss_state != BossState.WALK_STOMP:
-			velocity.x = lerpf(velocity.x, 0.0, clampf(delta * 5.0, 0.0, 1.0))
-			velocity.z = lerpf(velocity.z, 0.0, clampf(delta * 5.0, 0.0, 1.0))
+			velocity.x = lerpf(ai_vx, 0.0, clampf(delta * 5.0, 0.0, 1.0))
+			velocity.z = lerpf(ai_vz, 0.0, clampf(delta * 5.0, 0.0, 1.0))
+		else:
+			velocity.x = ai_vx
+			velocity.z = ai_vz
 		return
 
-	# Trooper dummy: drift back to arena slot & decay stagger
+	# Trooper dummy: drift back to arena slot, trample arc & decay stagger
 	var to_home := spawn_pos - global_position
 	to_home.y = 0.0
-	if to_home.length() > 0.35 and velocity.length() < 0.8:
+	if to_home.length() > 0.35 and velocity.length() < 0.8 and _trample_vy == 0.0:
 		velocity += to_home.normalized() * 1.8 * delta
 	_stagger_angle = lerpf(_stagger_angle, 0.0, clampf(delta * 8.0, 0.0, 1.0))
 	_visual_root.rotation.x = _stagger_angle
-	velocity.x = lerpf(velocity.x, 0.0, clampf(delta * 6.5, 0.0, 1.0))
-	velocity.z = lerpf(velocity.z, 0.0, clampf(delta * 6.5, 0.0, 1.0))
-	velocity.y = 0.0
-	if velocity.length_squared() > 0.0004:
+	var tramp_air := (_trample_vy != 0.0 or global_position.y > spawn_pos.y + 0.02)
+	velocity.x = lerpf(velocity.x, 0.0, clampf(delta * (1.8 if tramp_air else 6.5), 0.0, 1.0))
+	velocity.z = lerpf(velocity.z, 0.0, clampf(delta * (1.8 if tramp_air else 6.5), 0.0, 1.0))
+	if tramp_air:
+		_trample_vy -= 24.0 * delta
+		velocity.y = _trample_vy
+	else:
+		velocity.y = 0.0
+	if velocity.length_squared() > 0.0004 or tramp_air:
 		move_and_slide()
-		global_position.y = spawn_pos.y
+		if global_position.y <= spawn_pos.y + 0.02 and _trample_vy <= 0.0:
+			global_position.y = spawn_pos.y
+			_trample_vy = 0.0
 
 
 func _enter_boss_state(new_st: int, dur: float) -> void:
@@ -942,7 +1109,8 @@ func _step_dragon_boss_ai(delta: float) -> void:
 			var mp := _get_dragon_muzzle_pose()
 			var origin: Vector3 = mp["origin"]
 			var jaw_dir: Vector3 = mp["dir"]
-			var tgt_chest := tgt_pos + Vector3(0.0, 44.0, 0.0)
+			var aim_h := _get_target_aim_heights()
+			var tgt_chest := tgt_pos + Vector3(0.0, aim_h.x, 0.0)
 			var beam_len := _compute_clamped_fire_len(origin, tgt_chest, clampf(origin.distance_to(tgt_chest) + 14.0, 62.0, 195.0))
 			if _state_timer < 0.78:
 				# Charge inhale telegraph
@@ -975,15 +1143,18 @@ func _step_dragon_boss_ai(delta: float) -> void:
 				if _fire_puff_cd <= 0.0:
 					_fire_puff_cd = 0.055
 					_emit_fire_breath_stream_vfx(origin, aim_dir, beam_len)
-				# Two sizzling damage pulses during the sweeping fire pass!
+				# Two sizzling damage pulses during the sweeping fire pass (requires frontal cone — flanking behind dodges!)
+				var to_t_flat := Vector3(tgt_pos.x - global_position.x, 0.0, tgt_pos.z - global_position.z)
+				var dragon_fwd := Vector3(-global_transform.basis.z.x, 0.0, -global_transform.basis.z.z).normalized()
+				var in_fire_cone := (to_t_flat.length_squared() < 4.0) or (dragon_fwd.dot(to_t_flat.normalized()) > 0.35)
 				if _fire_hit_stage == 0 and _state_timer >= 1.18:
 					_fire_hit_stage = 1
-					if dist < 245.0:
+					if dist < 245.0 and in_fire_cone:
 						boss_fired_plasma.emit(480.0, origin)
 						_spawn_dragon_pyro_burst(tgt_chest, 6, 12, 1.15)
 				elif _fire_hit_stage == 1 and _state_timer >= 1.92:
 					_fire_hit_stage = 2
-					if dist < 245.0:
+					if dist < 245.0 and in_fire_cone:
 						boss_fired_plasma.emit(480.0, origin)
 						_spawn_dragon_pyro_burst(tgt_chest, 6, 12, 1.15)
 			else:
@@ -996,7 +1167,7 @@ func _step_dragon_boss_ai(delta: float) -> void:
 			_turn_toward_target(tgt_pos, 3.0, delta)
 			var mp2 := _get_dragon_muzzle_pose()
 			var origin2: Vector3 = mp2["origin"]
-			var tgt_c2 := tgt_pos + Vector3(0.0, 44.0, 0.0)
+			var tgt_c2 := tgt_pos + Vector3(0.0, _get_target_aim_heights().x, 0.0)
 			if _state_timer < 0.70:
 				_ai_charge_timer = maxf(0.0, 0.70 - _state_timer)
 				boss_attack_warning.emit(true, _ai_charge_timer)
@@ -1083,14 +1254,22 @@ func _set_fire_breath_visual(fire_amt: float, throat_amt: float, origin: Vector3
 	_fire_impact_light.visible = (i_en > 0.02)
 
 
+func _get_target_aim_heights() -> Vector2:
+	## Returns Vector2(chest_y, shield_fwd_dist) tuned for 45m Dekaranger Robo vs 88.5m DekaBase Robo!
+	if is_instance_valid(target_mecha) and target_mecha is DekarangerRoboController:
+		return Vector2(24.0, 18.0)
+	return Vector2(44.0, 32.0)
+
+
 func _is_target_guarding() -> bool:
 	return is_instance_valid(target_mecha) and bool(target_mecha.get("_guard_active"))
 
 
 func _compute_clamped_fire_len(origin: Vector3, fallback_tgt: Vector3, requested_len: float) -> float:
-	## Stops roaring fire breath cleanly at DekaBase Robo's Hex Anubicium Kinetic Guard face (never pierces shield!)
+	## Stops roaring fire breath cleanly at Mecha's Kinetic Guard face (45m & 88.5m accurate — never pierces shield!)
 	if _is_target_guarding():
-		var sh_pos: Vector3 = target_mecha.global_position - target_mecha.global_transform.basis.z * 32.0 + Vector3(0.0, 46.0, 0.0)
+		var ah := _get_target_aim_heights()
+		var sh_pos: Vector3 = target_mecha.global_position - target_mecha.global_transform.basis.z * ah.y + Vector3(0.0, ah.x + 2.0, 0.0)
 		return maxf(18.0, minf(requested_len, origin.distance_to(sh_pos)))
 	return clampf(requested_len, 24.0, maxf(68.0, origin.distance_to(fallback_tgt) + 8.0))
 
@@ -1106,7 +1285,7 @@ func _emit_fire_breath_stream_vfx(origin: Vector3, aim_dir: Vector3, beam_len: f
 	# Spawn organic turbulent flame puffs cleanly into GPU MultiMesh pool (0 scene-tree allocs!)
 	var fracs: Array[float] = [0.34, 0.66, 0.94]
 	for frac: float in fracs:
-		if _vfx_pyro_list.size() >= 64:
+		if _vfx_pyro_list.size() >= 38:
 			break
 		var spread: float = (2.2 + frac * 10.5)
 		var off: Vector3 = side_a * randf_range(-spread, spread) + up_a * randf_range(-spread * 0.85, spread * 0.72)
@@ -1124,7 +1303,7 @@ func _emit_fire_breath_stream_vfx(origin: Vector3, aim_dir: Vector3, beam_len: f
 		})
 
 	for _k in 6:
-		if _vfx_sparks.size() >= 84:
+		if _vfx_sparks.size() >= 56:
 			break
 		var d_along := randf_range(0.08, 0.98)
 		var sp_off := side_a * randf_range(-8.5, 8.5) + up_a * randf_range(-7.5, 7.5)
@@ -1150,7 +1329,7 @@ func _trigger_dragon_footstep(is_left: bool, intensity: float = 1.15) -> void:
 	var crater_w := foot_w + fwd_b * 7.5
 	var out_side := right_b * (-1.0 if is_left else 1.0)
 	for i in pc:
-		if _vfx_dust_list.size() >= 32:
+		if _vfx_dust_list.size() >= 28:
 			break
 		var u_arc := float(i) / float(max(1, pc - 1))
 		var theta := lerpf(-1.95, 1.95, u_arc) + randf_range(-0.14, 0.14)
@@ -1184,7 +1363,7 @@ func _spawn_dragon_pyro_burst(center_w: Vector3, puff_n: int, spark_n: int, sc_m
 	if _mm_pyro == null:
 		return
 	for _i in puff_n:
-		if _vfx_pyro_list.size() >= 64:
+		if _vfx_pyro_list.size() >= 38:
 			break
 		var off := Vector3(randf_range(-5.5, 5.5), randf_range(-4.0, 5.5), randf_range(-5.5, 5.5)) * sc_mult
 		var s0 := randf_range(0.75, 1.30) * sc_mult
@@ -1195,48 +1374,66 @@ func _spawn_dragon_pyro_burst(center_w: Vector3, puff_n: int, spark_n: int, sc_m
 		})
 
 	for _k in spark_n:
-		if _vfx_sparks.size() >= 84:
+		if _vfx_sparks.size() >= 56:
 			break
 		var spos := center_w + Vector3(randf_range(-6.0, 6.0), randf_range(-4.0, 6.0), randf_range(-6.0, 6.0)) * sc_mult
 		var sv := Vector3(randf_range(-48.0, 48.0), randf_range(14.0, 56.0), randf_range(-48.0, 48.0)) * sc_mult
 		_vfx_sparks.append({"pos": spos, "vel": sv, "age": 0.0, "life": randf_range(0.45, 0.85)})
 
 
+func _ensure_fireball_pool() -> void:
+	if not _fireball_pool.is_empty() or get_parent() == null:
+		return
+	var sp := SphereMesh.new(); sp.radius = 5.4; sp.height = 10.8; sp.radial_segments = 16; sp.rings = 10
+	var sp2 := SphereMesh.new(); sp2.radius = 7.4; sp2.height = 14.8; sp2.radial_segments = 14; sp2.rings = 8
+	# Dedicated always-visible fireball core material (never zeroed by breath-idle _fire_throat_mat fade_alpha=0.0!)
+	var fb_core_mat := ShaderMaterial.new()
+	fb_core_mat.shader = SH_SPARK
+	fb_core_mat.set_shader_parameter("core_color", Color(1.0, 0.99, 0.80, 1.0))
+	fb_core_mat.set_shader_parameter("tail_color", Color(1.0, 0.36, 0.02, 1.0))
+	fb_core_mat.set_shader_parameter("hdr_energy", 5.8)
+	fb_core_mat.set_shader_parameter("radial_fresnel", 2.4)
+	fb_core_mat.set_shader_parameter("fade_alpha", 1.0)
+	for _i in 3:
+		var orb := Node3D.new()
+		orb.visible = false
+		get_parent().add_child(orb)
+		var core_mi := MeshInstance3D.new()
+		core_mi.mesh = sp; core_mi.material_override = fb_core_mat
+		core_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		core_mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		orb.add_child(core_mi)
+		var pyro_mi := MeshInstance3D.new()
+		pyro_mi.mesh = sp2; pyro_mi.material_override = _vfx_mat_pyro
+		pyro_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pyro_mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		orb.add_child(pyro_mi)
+		var fl := OmniLight3D.new()
+		fl.light_color = Color(1.0, 0.48, 0.10); fl.light_energy = 11.0; fl.omni_range = 48.0; fl.shadow_enabled = false
+		fl.visible = false
+		orb.add_child(fl)
+		_fireball_pool.append({"orb": orb, "light": fl, "active": false, "t": 0.0, "p0": Vector3.ZERO, "p1": Vector3.ZERO})
+
+
 func _fire_dragon_magma_fireball(origin: Vector3, tgt: Vector3) -> void:
 	if not entity_enabled or get_parent() == null:
 		return
-	var orb := Node3D.new()
-	get_parent().add_child(orb)
+	_ensure_fireball_pool()
+	if _fireball_pool.is_empty():
+		return
+	var fb: Dictionary = _fireball_pool[_fireball_cursor]
+	_fireball_cursor = (_fireball_cursor + 1) % _fireball_pool.size()
+	var orb: Node3D = fb["orb"]
+	if not is_instance_valid(orb):
+		return
 	orb.global_position = origin
-
-	var core_mi := MeshInstance3D.new()
-	var sp := SphereMesh.new(); sp.radius = 5.4; sp.height = 10.8; sp.radial_segments = 16; sp.rings = 10
-	core_mi.mesh = sp; core_mi.material_override = _fire_throat_mat
-	core_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	core_mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-	orb.add_child(core_mi)
-
-	var pyro_mi := MeshInstance3D.new()
-	var sp2 := SphereMesh.new(); sp2.radius = 7.4; sp2.height = 14.8; sp2.radial_segments = 14; sp2.rings = 8
-	pyro_mi.mesh = sp2; pyro_mi.material_override = _vfx_mat_pyro
-	pyro_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	pyro_mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-	orb.add_child(pyro_mi)
-
-	var fl := OmniLight3D.new()
-	fl.light_color = Color(1.0, 0.48, 0.10); fl.light_energy = 11.0; fl.omni_range = 95.0; fl.shadow_enabled = false
-	orb.add_child(fl)
-
+	orb.visible = true
+	(fb["light"] as OmniLight3D).visible = true
+	fb["active"] = true
+	fb["t"] = 0.0
+	fb["p0"] = origin
+	fb["p1"] = tgt
 	_spawn_dragon_pyro_burst(origin, 4, 8, 0.9)
-	var tw := orb.create_tween()
-	tw.tween_property(orb, "global_position", tgt, 0.62)
-	tw.tween_callback(func():
-		if is_instance_valid(self):
-			_spawn_dragon_pyro_burst(tgt, 8, 16, 1.35)
-			boss_fired_plasma.emit(850.0, origin)
-		if is_instance_valid(orb):
-			orb.queue_free()
-	)
 
 
 func _step_puff_multimesh(list: Array[Dictionary], mmi: MultiMeshInstance3D, delta: float) -> void:
@@ -1322,7 +1519,8 @@ func _refresh_locked_fire_breath(delta: float) -> void:
 		var aim_dir: Vector3 = mp["dir"]
 		var clamped_len := _fire_beam_len
 		if is_instance_valid(target_mecha):
-			var tgt_pt := (target_mecha.global_position - target_mecha.global_transform.basis.z * 30.0 + Vector3(0.0, 46.0, 0.0)) if _is_target_guarding() else (target_mecha.global_position + Vector3(0.0, 44.0, 0.0))
+			var ah_l := _get_target_aim_heights()
+			var tgt_pt := (target_mecha.global_position - target_mecha.global_transform.basis.z * ah_l.y + Vector3(0.0, ah_l.x + 2.0, 0.0)) if _is_target_guarding() else (target_mecha.global_position + Vector3(0.0, ah_l.x, 0.0))
 			aim_dir = aim_dir.lerp((tgt_pt - origin).normalized(), 0.78).normalized()
 			clamped_len = _compute_clamped_fire_len(origin, tgt_pt, _fire_beam_len)
 		_set_fire_breath_visual(_fire_active_amt, 1.0, origin, aim_dir, clamped_len)
@@ -1362,7 +1560,8 @@ func qa_set_dragon_showcase(anim_prefix: String, seek_s: float, with_fire: bool,
 		var aim_dir: Vector3 = mp["dir"]
 		var clamped_len := beam_len
 		if is_instance_valid(target_mecha):
-			var tgt_pt := (target_mecha.global_position - target_mecha.global_transform.basis.z * 30.0 + Vector3(0.0, 46.0, 0.0)) if _is_target_guarding() else (target_mecha.global_position + Vector3(0.0, 44.0, 0.0))
+			var ah_l := _get_target_aim_heights()
+			var tgt_pt := (target_mecha.global_position - target_mecha.global_transform.basis.z * ah_l.y + Vector3(0.0, ah_l.x + 2.0, 0.0)) if _is_target_guarding() else (target_mecha.global_position + Vector3(0.0, ah_l.x, 0.0))
 			aim_dir = aim_dir.lerp((tgt_pt - origin).normalized(), 0.78).normalized()
 			clamped_len = _compute_clamped_fire_len(origin, tgt_pt, beam_len)
 		_set_fire_breath_visual(1.0, 1.0, origin, aim_dir, clamped_len)

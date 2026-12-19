@@ -26,8 +26,9 @@ void fragment() {
 	// Pass 8 Toei Vacuum-Formed Concave Diamond-Facet 24K Gold Glint (`tb_03.jpg` / `ref_suit_front.png`)
 	vec2 df = abs(f - vec2(0.5));
 	float diamond = clamp(1.0 - (df.x + df.y) * 1.45, 0.0, 1.0);
-	float ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
-	float facet_glint = pow(diamond, 2.2) * (0.28 + 0.55 * pow(1.0 - ndv, 2.0));
+	float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float om = 1.0 - ndv;
+	float facet_glint = (diamond * diamond) * (0.28 + 0.55 * (om * om));
 
 	vec3 col_cyan = vec3(0.08, 0.72, 1.00);
 	vec3 col_gold = vec3(0.96, 0.70, 0.12);

@@ -48,25 +48,17 @@ def pil_box_to_uv(px0, py0, px1, py1, w, h, pad_px=0.0):
     return [round(u0, 6), round(v_bot, 6), round(u1, 6), round(v_top, 6)]
 
 
-# Exact linear PBR definitions matching Pass 3.5 blender_cockpit_lib.py (AgX calibrated!)
-# Format: mat_name -> (linear_rgb, metallic, roughness, grain_amp)
+# Compact Accent PBR swatch definitions (hero metals/walls/floor/leather/chrome now use full Tiled Normal+ORM maps!)
 SOLID_PBR_DEFS = [
-    ("Mat_Cockpit_WallSteel",     (0.125, 0.185, 0.192), 0.34, 0.40, 0.012),
-    ("Mat_Cockpit_WallLight",     (0.250, 0.310, 0.320), 0.32, 0.36, 0.010),
-    ("Mat_Cockpit_WallDark",      (0.042, 0.054, 0.060), 0.58, 0.38, 0.008),
-    ("Mat_Cockpit_WallSage",      (0.320, 0.380, 0.375), 0.24, 0.42, 0.010),
-    ("Mat_Cockpit_ConsoleBody",   (0.058, 0.078, 0.086), 0.42, 0.35, 0.008),
-    ("Mat_Cockpit_ConsoleDeck",   (0.280, 0.320, 0.340), 0.32, 0.44, 0.010),
-    ("Mat_Cockpit_FloorDeck",     (0.036, 0.046, 0.050), 0.46, 0.42, 0.012),
-    ("Mat_Cockpit_PlaqueWhite",   (0.420, 0.470, 0.500), 0.24, 0.32, 0.008),
-    ("Mat_Cockpit_Chrome",        (0.760, 0.800, 0.840), 0.95, 0.16, 0.006),
-    ("Mat_Cockpit_BlackMatte",    (0.010, 0.012, 0.015), 0.18, 0.36, 0.004),
-    ("Mat_Cockpit_ChairLeather",  (0.008, 0.010, 0.012), 0.02, 0.40, 0.005),
-    ("Mat_Cockpit_DoorRed",       (0.480, 0.012, 0.016), 0.18, 0.30, 0.006),
-    ("Mat_Cockpit_GreebleCopper", (0.440, 0.200, 0.100), 0.86, 0.30, 0.010),
-    ("Mat_Toggle_GlossRed",       (0.680, 0.016, 0.018), 0.02, 0.16, 0.000),
-    ("Mat_Toggle_GlossWhite",     (0.760, 0.780, 0.800), 0.02, 0.18, 0.000),
-    ("Mat_Yellow_Caution",        (0.820, 0.600, 0.020), 0.05, 0.24, 0.000),
+    ("Mat_Cockpit_BlackMatte",    (0.004, 0.005, 0.007), 0.02, 0.24, 0.002),
+    ("Mat_Cockpit_RubberBoot",    (0.012, 0.014, 0.017), 0.00, 0.78, 0.004),
+    ("Mat_Cockpit_DoorRed",       (0.440, 0.010, 0.014), 0.16, 0.30, 0.006),
+    ("Mat_Cockpit_GreebleCopper", (0.440, 0.200, 0.100), 0.86, 0.28, 0.010),
+    ("Mat_Cockpit_RubyBall",      (0.720, 0.016, 0.026), 0.02, 0.08, 0.000),
+    ("Mat_Cockpit_AmberWindow",   (0.440, 0.145, 0.082), 0.00, 0.09, 0.000),
+    ("Mat_Toggle_GlossRed",       (0.220, 0.003, 0.004), 0.00, 0.22, 0.000),
+    ("Mat_Toggle_GlossWhite",     (0.760, 0.780, 0.800), 0.00, 0.26, 0.000),
+    ("Mat_Yellow_Caution",        (0.800, 0.620, 0.025), 0.04, 0.28, 0.000),
     ("Mat_Trim_1_Red",            (0.620, 0.015, 0.020), 0.22, 0.20, 0.000),
     ("Mat_Trim_2_Blue",           (0.018, 0.160, 0.680), 0.22, 0.20, 0.000),
     ("Mat_Trim_3_Green",          (0.018, 0.480, 0.110), 0.22, 0.20, 0.000),
@@ -74,18 +66,32 @@ SOLID_PBR_DEFS = [
     ("Mat_Trim_5_Pink",           (0.760, 0.110, 0.340), 0.22, 0.20, 0.000),
 ]
 
-# Solid Emissive LED definitions (pre-scaled relative to base Patrol strength = 3.6 so all share 1 draw call!)
-# Format: mat_name -> (linear_em_rgb, relative_patrol_weight)
+# World-scale Tiled Normal+ORM PBR surfaces (preserves real world-scale Box UVs -> zero plastic flat swatches!)
+TILED_PBR_MAP = {
+    "Mat_Cockpit_WallSteel":    ("Mat_Opt_WallSteel",       0.85),
+    "Mat_Cockpit_WallSage":     ("Mat_Opt_WallSage",        0.85),
+    "Mat_Cockpit_WallLight":    ("Mat_Opt_AnodizedSilver",  1.10),
+    "Mat_Cockpit_PlaqueWhite":  ("Mat_Opt_AnodizedSilver",  1.10),
+    "Mat_Cockpit_ConsoleDeck":  ("Mat_Opt_AnodizedSilver",  1.25),
+    "Mat_Cockpit_WallDark":     ("Mat_Opt_ConsoleGunmetal", 1.50),
+    "Mat_Cockpit_ConsoleBody":  ("Mat_Opt_ConsoleGunmetal", 1.35),
+    "Mat_Cockpit_FloorDeck":    ("Mat_Opt_FloorDeck",       1.25),
+    "Mat_Cockpit_ChairLeather": ("Mat_Opt_CaptainLeather",  2.60),
+    "Mat_Cockpit_Chrome":       ("Mat_Opt_MachinedChrome",  2.20),
+}
+
+# Split Emissive LEDs into TWO distinct materials so `VOLCANIC_DARK` turns Ceiling 'H' 100% OFF
+# while keeping Console Buttons, Emerald Jewel & Ruby License LED crisp and readable!
 SOLID_LED_DEFS = [
-    ("Mat_LED_Ceiling_H",     (0.84, 0.96, 1.00), 3.2 / 3.6),
-    ("Mat_LED_WaffleCorner",  (0.84, 0.96, 1.00), 3.4 / 3.6),
-    ("Mat_LED_Ceiling_Strip", (0.82, 0.97, 1.00), 3.6 / 3.6),
-    ("Mat_LED_Crest_Halo",    (0.82, 0.96, 1.00), 1.8 / 3.6),
-    ("Mat_LED_ButtonRed",     (1.00, 0.025, 0.012), 2.8 / 3.6),
-    ("Mat_LED_ButtonOrange",  (1.00, 0.28, 0.012), 1.9 / 3.6),
-    ("Mat_LED_ButtonGreen",   (0.06, 1.00, 0.28),  3.2 / 3.6),
-    ("Mat_LED_ButtonWhite",   (0.88, 0.94, 0.96),  1.4 / 3.6),
-    ("Mat_LED_AmberLouver",   (1.00, 0.40, 0.02),  0.8 / 3.6),
+    ("Mat_LED_Ceiling_H",     (0.84, 0.96, 1.00), 3.2 / 3.6, "Mat_Opt_LED_Ceiling"),
+    ("Mat_LED_WaffleCorner",  (0.84, 0.96, 1.00), 3.4 / 3.6, "Mat_Opt_LED_Ceiling"),
+    ("Mat_LED_Ceiling_Strip", (0.82, 0.97, 1.00), 3.6 / 3.6, "Mat_Opt_LED_Ceiling"),
+    ("Mat_LED_Crest_Halo",    (0.82, 0.96, 1.00), 1.8 / 3.6, "Mat_Opt_LED_Ceiling"),
+    ("Mat_LED_ButtonRed",     (0.92, 0.018, 0.018), 2.2 / 3.6, "Mat_Opt_LED_Console"),
+    ("Mat_LED_ButtonOrange",  (1.00, 0.28, 0.012), 1.9 / 3.6, "Mat_Opt_LED_Console"),
+    ("Mat_LED_ButtonGreen",   (0.06, 0.96, 0.26),  2.8 / 3.6, "Mat_Opt_LED_Console"),
+    ("Mat_LED_ButtonWhite",   (0.88, 0.94, 0.96),  1.4 / 3.6, "Mat_Opt_LED_Console"),
+    ("Mat_LED_AmberLouver",   (1.00, 0.40, 0.02),  0.8 / 3.6, "Mat_Opt_LED_Console"),
 ]
 
 
@@ -117,6 +123,24 @@ def build_pbr_atlases(manifest):
             "uv": pil_box_to_uv(x0, y0, x1, y1, W, H, pad_px=10.0),
         }
 
+    # Register full world-scale Tiled Normal+ORM PBR surfaces (zero flat-swatch squashing!)
+    for src_m, (opt_m, uv_sc) in TILED_PBR_MAP.items():
+        manifest[src_m] = {
+            "opt_mat": opt_m,
+            "mode": "tile",
+            "uv_scale": uv_sc,
+            "uv": [0.0, 0.0, 1.0, 1.0],
+        }
+
+    # Dedicated pure glossy acrylic/glass materials for Ruby Ball/LED & Emerald Jewel (ZERO marbled swatch noise!)
+    manifest["Mat_Cockpit_RubyBall"] = {"opt_mat": "Mat_Opt_RubyAcrylic", "mode": "passthrough", "uv": [0.0, 0.0, 1.0, 1.0]}
+    manifest["Mat_Cockpit_AmberWindow"] = {"opt_mat": "Mat_Opt_AmberGlass", "mode": "passthrough", "uv": [0.0, 0.0, 1.0, 1.0]}
+    manifest["Mat_Cockpit_EmeraldGlass"] = {"opt_mat": "Mat_Opt_EmeraldGlass", "mode": "passthrough", "uv": [0.0, 0.0, 1.0, 1.0]}
+    # Dedicated hero normal+ORM passthrough deck & TN02 lever plate
+    manifest["Mat_Tex_SWP34Deck"] = {"opt_mat": "Mat_Opt_Deck_SWP34", "mode": "passthrough", "uv": [0.0, 0.0, 1.0, 1.0]}
+    manifest["Mat_Tex_TN02Deck"]  = {"opt_mat": "Mat_Opt_Deck_TN02",  "mode": "passthrough", "uv": [0.0, 0.0, 1.0, 1.0]}
+    manifest["Mat_Tex_PoliceCrest"] = {"opt_mat": "Mat_Opt_PoliceCrest", "mode": "passthrough", "uv": [0.0, 0.0, 1.0, 1.0]}
+
     Image.fromarray(albedo, "RGB").save(os.path.join(OPT_DIR, "atlas_cockpit_pbr_albedo.png"), optimize=True)
     Image.fromarray(orm, "RGB").save(os.path.join(OPT_DIR, "atlas_cockpit_pbr_orm.png"), optimize=True)
 
@@ -127,7 +151,7 @@ def build_led_atlas(manifest):
     cw, ch = W // cols, H // rows  # 64x64 per LED cell
     led_arr = np.zeros((H, W, 3), dtype=np.uint8)
 
-    for idx, (mname, lin_rgb, rel_w) in enumerate(SOLID_LED_DEFS):
+    for idx, (mname, lin_rgb, rel_w, opt_mat) in enumerate(SOLID_LED_DEFS):
         r_i, c_i = divmod(idx, cols)
         x0, y0 = c_i * cw, r_i * ch
         x1, y1 = x0 + cw, y0 + ch
@@ -135,7 +159,7 @@ def build_led_atlas(manifest):
             led_arr[y0:y1, x0:x1, ch_i] = lin_to_srgb_u8(lin_rgb[ch_i] * rel_w)
 
         manifest[mname] = {
-            "opt_mat": "Mat_Opt_LED",
+            "opt_mat": opt_mat,
             "mode": "swatch",
             "uv": pil_box_to_uv(x0, y0, x1, y1, W, H, pad_px=10.0),
         }
@@ -147,12 +171,12 @@ def build_screens_atlas(manifest):
     W, H = 2048, 1024
     canvas = Image.new("RGB", (W, H), (4, 6, 8))
 
-    # (src_mat_name, src_filename, opt_mat_name, (x0, y0, x1, y1))
+    # Separate Overhead CRTs (`Mat_Opt_OverheadCRTs`) vs Starboard Multi-Color Status Rack (`Mat_Opt_Screens_Room`)
+    # so Godot binds curved-glass CRT scanline/Fresnel/RGB-glitch directly to all 4 overhead pods!
     placements = [
-        ("Mat_Tex_SWP34Deck",     "tex_swp34_console_panel.png", "Mat_Opt_Deck_SWP34",      (0,    0,   1360, 560)),
         ("Mat_Tex_RightStatus",   "tex_right_wall_status.png",   "Mat_Opt_Screens_Room",    (1376, 0,   2048, 696)),
-        ("Mat_Tex_OverheadMonA",  "tex_overhead_mon_a.png",      "Mat_Opt_Screens_Room",    (0,    576, 768,  816)),
-        ("Mat_Tex_OverheadMonB",  "tex_overhead_mon_b.png",      "Mat_Opt_Screens_Room",    (784,  576, 1360, 792)),
+        ("Mat_Tex_OverheadMonA",  "tex_overhead_mon_a.png",      "Mat_Opt_OverheadCRTs",    (0,    0,   1344, 420)),
+        ("Mat_Tex_OverheadMonB",  "tex_overhead_mon_b.png",      "Mat_Opt_OverheadCRTs",    (0,    440, 1344, 816)),
         ("Mat_Tex_Num1_Red",      "tex_num_1_red.png",           "Mat_Opt_Screens_Console", (0,    832, 192,  1024)),
         ("Mat_Tex_Num2_Blue",     "tex_num_2_blue.png",          "Mat_Opt_Screens_Console", (208,  832, 400,  1024)),
         ("Mat_Tex_Num3_Green",    "tex_num_3_green.png",         "Mat_Opt_Screens_Console", (416,  832, 608,  1024)),
@@ -201,8 +225,7 @@ def build_decals_atlas(manifest):
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
 
     placements = [
-        ("Mat_Tex_PoliceCrest", "tex_spd_police_crest.png",     (0,   0,   512, 512)),
-        ("Mat_Tex_PedestalSPD", "tex_pedestal_spd_stencil.png", (528, 128, 1008, 334)),
+        ("Mat_Tex_PedestalSPD", "tex_pedestal_spd_stencil.png", (16, 128, 1008, 384)),
     ]
     for mname, fname, (x0, y0, x1, y1) in placements:
         src = Image.open(os.path.join(SRC_DIR, fname)).convert("RGBA")

@@ -203,6 +203,11 @@ func _nap_font(p: String) -> Font:
 	var ff := FontFile.new()
 	if ff.load_dynamic_font(p) == OK:
 		return ff
+	if FileAccess.file_exists(p):
+		var fb := FileAccess.get_file_as_bytes(p)
+		if not fb.is_empty():
+			ff.data = fb
+			return ff
 	return ThemeDB.fallback_font
 
 
@@ -638,7 +643,7 @@ func _tao_dekabase() -> void:
 
 	# Ưu tiên nạp file Blender `.glb` (nạp thẳng bằng GLTFDocument runtime — không cần mở Editor import!)
 	var glb_abs := ProjectSettings.globalize_path(GLB_PATH)
-	if FileAccess.file_exists(glb_abs):
+	if FileAccess.file_exists(glb_abs) or FileAccess.file_exists(GLB_PATH) or ResourceLoader.exists(GLB_PATH):
 		var inst: Node = null
 		if ResourceLoader.exists(GLB_PATH):
 			var packed := load(GLB_PATH) as PackedScene
@@ -647,7 +652,13 @@ func _tao_dekabase() -> void:
 		if inst == null:
 			var doc := GLTFDocument.new()
 			var state := GLTFState.new()
-			if doc.append_from_file(glb_abs, state) == OK:
+			var ok_glb := false
+			if FileAccess.file_exists(glb_abs):
+				ok_glb = (doc.append_from_file(glb_abs, state) == OK)
+			elif FileAccess.file_exists(GLB_PATH):
+				var gb := FileAccess.get_file_as_bytes(GLB_PATH)
+				ok_glb = (not gb.is_empty()) and (doc.append_from_buffer(gb, "res://assets/models/", state) == OK)
+			if ok_glb:
 				inst = doc.generate_scene(state)
 		if inst != null and inst is Node3D:
 			# Blender xuất mặt trước -Y thành +Z trong glTF (+Y Up); xoay 180° quanh Y để mặt trước nhìn về -Z chuẩn camera Godot!
@@ -2281,36 +2292,40 @@ func _process(dt: float) -> void:
 	for i in _patrol_sirens.size():
 		_patrol_sirens[i].emission_energy_multiplier = 1.5 + 4.5 * (pulse if i == 0 else (1.0 - pulse))
 
-	# Cập nhật ánh sáng, màn hình & Hệ thống Loa Phát Thanh Sơ Tán bên trong Phòng Chỉ Huy
-	var pwr := clampf(0.38 + 0.62 * _volcanic_t + (0.25 if transforming else 0.0), 0.0, 1.0)
-	for sm in _bridge_screen_mats:
-		sm.set_shader_parameter("alert_level", _alert_level)
-		sm.set_shader_parameter("power_level", pwr)
-	_mat_bridge_strobe.set_shader_parameter("emission_energy", 0.35 + _alert_level * (2.8 + 5.8 * pulse))
-	if _alert_level > 0.25:
-		_mat_pa_led.set_shader_parameter("albedo_color", Color(1.0, 0.28, 0.16))
-		_mat_pa_led.set_shader_parameter("emission_color", Color(1.0, 0.32, 0.14))
-		_mat_pa_led.set_shader_parameter("emission_energy", 2.0 + 4.0 * pulse)
-	else:
-		_mat_pa_led.set_shader_parameter("albedo_color", Color(0.12, 0.75, 1.0))
-		_mat_pa_led.set_shader_parameter("emission_color", Color(0.14, 0.82, 1.0))
-		_mat_pa_led.set_shader_parameter("emission_energy", 1.8)
+	# Cập nhật ánh sáng, màn hình & Hệ thống Loa Phát Thanh Sơ Tán bên trong Phòng Chỉ Huy (skip khi ẩn!)
+	if _bridge_room != null and _bridge_room.visible:
+		var pwr := clampf(0.38 + 0.62 * _volcanic_t + (0.25 if transforming else 0.0), 0.0, 1.0)
+		for sm in _bridge_screen_mats:
+			sm.set_shader_parameter("alert_level", _alert_level)
+			sm.set_shader_parameter("power_level", pwr)
+		_mat_bridge_strobe.set_shader_parameter("emission_energy", 0.35 + _alert_level * (2.8 + 5.8 * pulse))
+		if _alert_level > 0.25:
+			_mat_pa_led.set_shader_parameter("albedo_color", Color(1.0, 0.28, 0.16))
+			_mat_pa_led.set_shader_parameter("emission_color", Color(1.0, 0.32, 0.14))
+			_mat_pa_led.set_shader_parameter("emission_energy", 2.0 + 4.0 * pulse)
+		else:
+			_mat_pa_led.set_shader_parameter("albedo_color", Color(0.12, 0.75, 1.0))
+			_mat_pa_led.set_shader_parameter("emission_color", Color(0.14, 0.82, 1.0))
+			_mat_pa_led.set_shader_parameter("emission_energy", 1.8)
 
-	var show_waves := _alert_level > 0.35
-	for wn in _pa_wave_nodes:
-		wn.visible = show_waves
-		if show_waves:
-			var sc := 0.85 + 0.32 * pulse
-			wn.scale = Vector3(sc, sc, 1.0)
-	for lb in _lbl_wall_evac:
-		lb.text = "KHẨN CẤP · SƠ TÁN · REFUGE O.K." if show_waves else "SƠ TÁN NHÂN VIÊN · REFUGE O.K."
-		lb.modulate = Color(1.0, 0.45, 0.26) if show_waves else Color(0.35, 0.98, 0.62)
+		var show_waves := _alert_level > 0.35
+		for wn in _pa_wave_nodes:
+			wn.visible = show_waves
+			if show_waves:
+				var sc := 0.85 + 0.32 * pulse
+				wn.scale = Vector3(sc, sc, 1.0)
+		var want_evac_txt := "KHẨN CẤP · SƠ TÁN · REFUGE O.K." if show_waves else "SƠ TÁN NHÂN VIÊN · REFUGE O.K."
+		var want_evac_col := Color(1.0, 0.45, 0.26) if show_waves else Color(0.35, 0.98, 0.62)
+		for lb in _lbl_wall_evac:
+			if lb.text != want_evac_txt:
+				lb.text = want_evac_txt
+				lb.modulate = want_evac_col
 
-	if is_instance_valid(_bridge_light_main):
-		_bridge_light_main.light_energy = lerpf(2.6, 0.85, _alert_level)
-		_bridge_light_rear.light_energy = lerpf(1.9, 0.75, _alert_level)
-		_bridge_light_alert_l.light_energy = _alert_level * (1.8 + 4.2 * pulse)
-		_bridge_light_alert_r.light_energy = _alert_level * (1.8 + 4.2 * (1.0 - pulse))
+		if is_instance_valid(_bridge_light_main):
+			_bridge_light_main.light_energy = lerpf(2.6, 0.85, _alert_level)
+			_bridge_light_rear.light_energy = lerpf(1.9, 0.75, _alert_level)
+			_bridge_light_alert_l.light_energy = _alert_level * (1.8 + 4.2 * pulse)
+			_bridge_light_alert_r.light_energy = _alert_level * (1.8 + 4.2 * (1.0 - pulse))
 
 	# Thanh thông báo Loa Phát Thanh Sơ Tán / Volcanic Buster
 	if _panel_alert:
@@ -2372,7 +2387,7 @@ func _process(dt: float) -> void:
 			if _glb_crawler_node: _glb_crawler_node.visible = false
 		var in_hq_now := _commander.hq_interior != null and _commander.hq_interior.is_player_inside_hq(_commander._player.global_position)
 		var py := _commander._player.global_position.y
-		var enclosed_f3 := in_hq_now and py > 24.5 and py < 37.5
+		var enclosed_f3 := in_hq_now and (py < -4.0 or (py > 9.5 and py < 37.5))
 		if _env_viewer != null and _env_viewer.ssr_enabled != in_hq_now:
 			_env_viewer.ssr_enabled = in_hq_now
 		if _sun_viewer != null and _sun_viewer.shadow_enabled == enclosed_f3:
@@ -2605,7 +2620,7 @@ func _cap_nhat_viewer_lasers() -> void:
 	var show_eye := robo_on and _active_laser_mode == "eye"
 
 	if show_volc:
-		var mv := _get_viewer_muzzle("Bone_Muzzle_Volcanic", Vector3(0.0, 63.5, -16.0), Vector3(0.0, 0.0, -1.0))
+		var mv := _get_viewer_muzzle("Bone_Muzzle_Volcanic", Vector3(0.0, 60.88, -17.4), Vector3(0.0, 0.0, -1.0))
 		var sp: Vector3 = mv[0]; var dv: Vector3 = mv[1]
 		_orient_viewer_beam(_v_beam_volc_core, sp, dv, 220.0, 1.0 + 0.12 * sin(_time_s * 36.0))
 		_orient_viewer_beam(_v_beam_volc_outer, sp, dv, 220.0, 1.12 + 0.16 * cos(_time_s * 28.0))
@@ -2628,8 +2643,8 @@ func _cap_nhat_viewer_lasers() -> void:
 			sr.visible = false
 
 	if show_knee:
-		var ml := _get_viewer_muzzle("Bone_Muzzle_Knee_L", Vector3(-13.25, 33.51, -14.55), Vector3(0.0, 0.0, -1.0))
-		var mr := _get_viewer_muzzle("Bone_Muzzle_Knee_R", Vector3(13.25, 33.51, -14.55), Vector3(0.0, 0.0, -1.0))
+		var ml := _get_viewer_muzzle("Bone_Muzzle_Knee_L", Vector3(-10.22, 26.78, -17.60), Vector3(0.0, 0.0, -1.0))
+		var mr := _get_viewer_muzzle("Bone_Muzzle_Knee_R", Vector3( 10.22, 26.78, -17.60), Vector3(0.0, 0.0, -1.0))
 		_orient_viewer_beam(_v_beam_knee_l, ml[0], ml[1], 190.0, 1.0 + 0.12 * sin(_time_s * 42.0))
 		_orient_viewer_beam(_v_beam_knee_r, mr[0], mr[1], 190.0, 1.0 + 0.12 * cos(_time_s * 42.0))
 	else:

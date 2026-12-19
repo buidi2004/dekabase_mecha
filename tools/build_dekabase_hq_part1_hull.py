@@ -253,6 +253,24 @@ def create_hq_materials():
         "Mat_Plaza_Concrete", (0.28, 0.31, 0.35),
         metallic=0.02, roughness=0.82, ao_dark=0.42, noise_scale=0.14, rough_var=0.10, bump_strength=0.06,
     )
+    # Film-authentic warm amber runway threshold studs (`lfel_side_06.jpg`, `lfel_009.jpg`) & deep pitch-black cavern void
+    mats["amber_runway"] = lib._make_pbr_mat(
+        "Mat_HQ_AmberRunway", (1.0, 0.42, 0.04),
+        metallic=0.04, roughness=0.10, coat=0.7,
+        emission_col=(1.0, 0.44, 0.04), emission_strength=7.80,
+        ao_dark=0.0, rough_var=0.0, bump_strength=0.0,
+    )
+    mats["cavern_void"] = lib._make_pbr_mat(
+        "Mat_HQ_CavernVoid", (0.010, 0.012, 0.018),
+        metallic=0.0, roughness=0.95, coat=0.0,
+        ao_dark=0.0, rough_var=0.0, bump_strength=0.0,
+    )
+    mats["tunnel_fluor"] = lib._make_pbr_mat(
+        "Mat_HQ_TunnelFluor", (0.94, 0.97, 1.0),
+        metallic=0.0, roughness=0.12, coat=0.3,
+        emission_col=(0.94, 0.97, 1.0), emission_strength=2.10,
+        ao_dark=0.0, rough_var=0.0, bump_strength=0.0,
+    )
 
     for m in mats.values():
         m.use_fake_user = True
@@ -406,7 +424,7 @@ def add_hollow_ring_extrude(name, outer_xy, inner_xy, height, loc, mat, col, bev
     return add_hollow_loft(name, [(-hz, outer_xy), (+hz, outer_xy)], [(-hz, inner_xy), (+hz, inner_xy)], loc, mat, col, bevel_w=bevel_w, bevel_seg=bevel_seg)
 
 
-def build_lower_paws_and_treads(mats, col):
+def build_lower_paws_and_treads(mats, col, col_slide_l=None, col_slide_r=None, col_cavern=None):
     # Hollow Central Launch Bay Canyon back wall (Y=-11.0m) with wide 3.00m x 2.95m open Personnel Airlock Portal!
     lib.add_box("HQ_CenterCanyon_CoreWall_L", (3.1, 0.60, 25.4), (+3.05, -10.90, 12.70), mats["dark"], col, bevel_w=0.06, bevel_seg=1)
     lib.add_box("HQ_CenterCanyon_CoreWall_R", (3.1, 0.60, 25.4), (-3.05, -10.90, 12.70), mats["dark"], col, bevel_w=0.06, bevel_seg=1)
@@ -421,24 +439,110 @@ def build_lower_paws_and_treads(mats, col):
         lib.add_box(f"HQ_CenterCanyon_Lamp_{li}", (2.4, 0.55, 0.22), (0.0, -13.5 - li * 2.2, 10.6), mats["brow_cream"], col, bevel_w=0.02, bevel_seg=1)
 
     for tag, sx in (("R", -1.0), ("L", 1.0)):
-        # 1. STOCKY WIDE LOWER PAW SHELL — 100% Pass 7 exterior silhouette, EXPANDED hollow cavity X in [-15.4..+15.4m]!
-        paw_yz = [
+        col_slide = (col_slide_l if tag == "L" else col_slide_r) or col
+        col_cav = col_cavern or col
+
+        # 1. STOCKY WIDE LOWER PAW SHELL — 100% Pass 7 exterior silhouette when closed, split cleanly along canonical
+        #    40-deg rear front-paw slope (`lfel_side_04..06.jpg`) so the entire lower flank + diagonal S.P.D + red turbine
+        #    slides rearward +18.5m to reveal DekaBase HQ's integrated 11.7m x 12.2m Launch Cavern!
+        paw_front_outer_yz = [
             (-22.2,  0.0),   # Bold forward ground plinth (matches B9 Side = 35.4m!)
-            (+13.2,  0.0),   # Rear monolith flush base
-            (+13.2, 25.4),   # Upper waist rear
+            (-14.4,  0.0),   # Front slanted cavern threshold sill (lfel_side_06!)
+            (-10.8, 16.5),   # Tall slanted ~77-deg cavern arch brow reaching right under wing pod (lfel_side_06!)
+            (-11.0, 25.4),   # Meets upper lintel cleanly
             (-15.2, 25.4),   # Mezzanine upper face
             (-15.2, 22.4),   # Paw shelf step
             (-17.8, 22.4),   # Upper paw cornice
             (-17.8, 11.8),   # Base of upper yellow-bar bay
             (-22.2,  6.5),   # Bold 41-deg flared sloped skirt!
         ]
-        # Outer solid paw armor wall (2.10m thick: X in [15.40 .. 17.50] -> preserves 100% of flanks, turbines & treads
-        # while expanding F1/F2 interior from 20m -> 30.8m wide!)
         lib.add_extruded_poly(
-            f"HQ_Paw_OuterShell_{tag}", paw_yz, 2.10,
+            f"HQ_Paw_OuterFront_{tag}", paw_front_outer_yz, 2.10,
             (sx * 16.45, 0.0, 0.0), mats["white"], col,
-            plane="YZ", bevel_w=0.22, bevel_seg=2,
+            plane="YZ", bevel_w=0.18, bevel_seg=2,
         )
+        # Canonical lower front-paw vertical sapphire window plinth (`lfel_side_06.jpg`, `lfel_011.jpg`!)
+        lib.add_box(f"HQ_Paw_LowGlassFrame_{tag}", (0.28, 6.2, 4.4), (sx * 17.52, -18.2, 3.1), mats["black"], col, bevel_w=0.05, bevel_seg=1)
+        lib.add_box(f"HQ_Paw_LowGlassPane_{tag}",  (0.16, 5.6, 3.7), (sx * 17.60, -18.2, 3.1), mats["glass"], col, bevel_w=0.02, bevel_seg=1)
+        for pmi in range(4):
+            pmy = -20.2 + pmi * 1.32
+            lib.add_box(f"HQ_Paw_LowGlassMul_{tag}_{pmi}", (0.22, 0.14, 3.85), (sx * 17.64, pmy, 3.1), mats["silver_arch"], col, bevel_w=0.01, bevel_seg=1)
+        # Fixed upper lintel band above sliding flank (Z = 20.55..25.4m, Y = -11.2..+13.2m)
+        lib.add_box(
+            f"HQ_Paw_OuterTopLintel_{tag}", (2.10, 24.4, 4.85),
+            (sx * 16.45, +1.0, 22.975), mats["white"], col,
+            bevel_w=0.14, bevel_seg=1,
+        )
+        # Sliding lower outer flank wall (seals flush with HQ_Paw_OuterFront at slide=0; glides rearward +18.5m to open bay!)
+        flank_slide_yz = [
+            (-14.35,  0.0),
+            (+13.20,  0.0),
+            (+13.20, 20.55),
+            (-13.85, 20.55),
+            (-13.85, 13.50),
+            (-11.40, 13.50),
+        ]
+        lib.add_extruded_poly(
+            f"HQ_Flank_SlideWall_{tag}", flank_slide_yz, 2.04,
+            (sx * 16.48, 0.0, 0.0), mats["white"], col_slide,
+            plane="YZ", bevel_w=0.14, bevel_seg=2,
+        )
+        # Mechanical Sliding Door Hardware on Moving Flank (`lfel_side_04..08`: 40-deg armored jamb, 4 chrome lock pins, inner waffle ribs, top/bottom roller bogies!)
+        lib.add_box(f"HQ_Flank_InnerWaffleBack_{tag}", (0.28, 22.0, 15.6), (sx * 15.42, +0.2, 8.25), mats["dark"], col_slide, bevel_w=0.04, bevel_seg=1)
+        for fwri, fwry in enumerate((-9.5, -5.0, -0.5, +4.0, +8.5)):
+            lib.add_box(f"HQ_Flank_InnerRibV_{tag}_{fwri}", (0.24, 0.45, 15.2), (sx * 15.26, fwry, 8.25), mats["silver_arch"], col_slide, bevel_w=0.03, bevel_seg=1)
+        for fwrz in (3.2, 8.2, 13.2):
+            lib.add_box(f"HQ_Flank_InnerRibH_{tag}_{int(fwrz)}", (0.24, 21.6, 0.42), (sx * 15.26, +0.2, fwrz), mats["silver_arch"], col_slide, bevel_w=0.03, bevel_seg=1)
+        # 40-deg Slanted Armored Leading Jamb & 4 Chrome Hydraulic Locking Bolt Pins along the breakaway seam!
+        p_j0 = Vector((sx * 16.45, -14.20, 0.4))
+        p_j1 = Vector((sx * 16.45, -11.40, 13.4))
+        dj = p_j1 - p_j0
+        ang_j = math.degrees(math.atan2(dj.y, dj.z))
+        lib.add_box(f"HQ_Flank_LeadJamb_{tag}", (1.92, 0.36, dj.length - 0.2), tuple((p_j0 + p_j1) * 0.5), mats["dark"], col_slide, rot_deg=(-ang_j, 0.0, 0.0), bevel_w=0.04, bevel_seg=1)
+        for lpi in range(4):
+            f_lp = 0.16 + lpi * 0.22
+            lp_pos = p_j0.lerp(p_j1, f_lp) + Vector((0.0, -0.22, 0.0))
+            lib.add_cyl(f"HQ_Flank_LockPin_{tag}_{lpi}", 0.22, 0.56, tuple(lp_pos), mats["chrome"], col_slide, rot_deg=(90.0, 0.0, 0.0), verts=14, bevel_w=0.03)
+        # Top & Bottom Articulated Wheeled Roller Bogie Carriages recessed strictly at floor trench (`Z=0.22`) & top lintel (`Z=16.38`)!
+        for bgy in (-11.6, -3.5, +5.5):
+            for bgz in (0.22, 16.38):
+                lib.add_box(f"HQ_Flank_Bogie_{tag}_{int(bgy)}_{int(bgz*10)}", (0.48, 1.40, 0.34), (sx * 15.56, bgy, bgz), mats["dark"], col_slide, bevel_w=0.03, bevel_seg=1)
+                lib.add_cyl(f"HQ_Flank_BogieWheel_{tag}_{int(bgy)}_{int(bgz*10)}", 0.18, 0.54, (sx * 15.56, bgy, bgz), mats["chrome"], col_slide, rot_deg=(0.0, 90.0, 0.0), verts=12)
+
+        # DEEP 5.4M-WIDE SHADOWED RIBBED LAUNCH CAVERN (`lfel_side_05..06`, `lfel_010` 1:1 — 100% CLEAR OPEN PORTAL!)
+        lib.add_box(f"HQ_Cavern_BackWall_{tag}",   (0.32, 25.4, 17.2), (sx * 12.10, -0.5,  8.50), mats["cavern_void"], col_cav, bevel_w=0.02, bevel_seg=1)
+        lib.add_box(f"HQ_Cavern_FrontWall_{tag}",  (5.40, 0.36, 17.0), (sx * 14.80, -13.1, 8.50), mats["dark"],        col_cav, bevel_w=0.04, bevel_seg=1)
+        lib.add_box(f"HQ_Cavern_RearWall_{tag}",   (5.40, 0.36, 17.0), (sx * 14.80, +12.0, 8.50), mats["dark"],        col_cav, bevel_w=0.04, bevel_seg=1)
+        lib.add_box(f"HQ_Cavern_UpperWall_{tag}",  (0.42, 25.4,  4.4), (sx * 15.20, -0.4, 18.55), mats["cavern_void"], col_cav, bevel_w=0.03, bevel_seg=1)
+        lib.add_box(f"HQ_Cavern_UpperFascia_{tag}",(2.05, 25.0,  4.0), (sx * 16.35, -0.4, 18.60), mats["black"],       col_cav, bevel_w=0.06, bevel_seg=1)
+        lib.add_box(f"HQ_Cavern_Ceiling_{tag}",    (5.50, 25.4,  0.65),(sx * 14.85, -0.5, 16.65), mats["black"],       col_cav, bevel_w=0.05, bevel_seg=1)
+        lib.add_box(f"HQ_Cavern_FloorDeck_{tag}",  (5.60, 25.4,  0.18),(sx * 14.90, -0.5,  0.09), mats["dark"],        col_cav, bevel_w=0.02, bevel_seg=1)
+        # 5 Deep Receding Structural Portal Arch Ribs curving 5m inside the shadowed cavern (`lfel_side_06`)
+        for rbi, rby in enumerate((-11.8, -8.2, -4.6, -1.0, +2.6)):
+            lib.add_box(f"HQ_Cavern_CeilRib_{tag}_{rbi}", (5.10, 0.52, 0.62), (sx * 14.80, rby, 16.05), mats["dark"], col_cav, bevel_w=0.04, bevel_seg=1)
+            lib.add_box(f"HQ_Cavern_BackRib_{tag}_{rbi}", (0.55, 0.56, 16.0), (sx * 12.45, rby,  8.10), mats["dark"], col_cav, bevel_w=0.04, bevel_seg=1)
+        # Twin Heavy Double-Rail Chrome I-Tracks + 18-Tooth Steel Drive Gear Rack RECESSED FLUSH in floor sill trench (`Z=0.14`) & under top lintel (`Z=16.48`) — 0 bars crossing portal!
+        for rz in (0.14, 16.48):
+            lib.add_box(f"HQ_Cavern_TrackHousing_{tag}_{int(rz*10)}", (0.50, 25.2, 0.24), (sx * 15.85, -0.5, rz), mats["dark"],   col_cav, bevel_w=0.02, bevel_seg=1)
+            lib.add_box(f"HQ_Cavern_SlideRailA_{tag}_{int(rz*10)}",   (0.20, 25.0, 0.08), (sx * 15.65, -0.5, rz + 0.07), mats["chrome"], col_cav, bevel_w=0.01, bevel_seg=1)
+            lib.add_box(f"HQ_Cavern_SlideRailB_{tag}_{int(rz*10)}",   (0.20, 25.0, 0.08), (sx * 15.65, -0.5, rz - 0.07), mats["chrome"], col_cav, bevel_w=0.01, bevel_seg=1)
+            for gti in range(18):
+                gty = -12.0 + gti * 1.32
+                lib.add_box(f"HQ_Cavern_GearTooth_{tag}_{int(rz*10)}_{gti}", (0.24, 0.50, 0.10), (sx * 15.96, gty, rz), mats["silver_arch"], col_cav, bevel_w=0.01, bevel_seg=1)
+        # Dual Rear Hydraulic Slide Actuator Cylinders tucked strictly INSIDE the rear slide pocket (`Y = +3.2..+11.6`, 100% clear of open portal!)
+        for hcz in (2.2, 14.8):
+            lib.add_cyl(f"HQ_Cavern_HydrBarrel_{tag}_{int(hcz)}", 0.34, 6.2, (sx * 14.65, +8.4, hcz), mats["dark"],   col_cav, rot_deg=(90.0, 0.0, 0.0), verts=14, bevel_w=0.04)
+            lib.add_cyl(f"HQ_Cavern_HydrRod_{tag}_{int(hcz)}",    0.18, 4.2, (sx * 14.65, +4.4, hcz), mats["chrome"], col_cav, rot_deg=(90.0, 0.0, 0.0), verts=12)
+        # 8 SLEEK RECESSED WARM-ORANGE AMBER RUNWAY THRESHOLD STUDS + BEVELED SILL RAMP (`lfel_side_06.jpg`, `lfel_009.jpg` 1:1!)
+        lib.add_box(f"HQ_Cavern_SillCurb_{tag}", (0.82, 13.8, 0.22), (sx * 17.18, -7.2, 0.11), mats["black"], col_cav, bevel_w=0.03, bevel_seg=1)
+        lib.add_box(f"HQ_Cavern_SillLip_{tag}",  (0.50, 13.6, 0.10), (sx * 17.64, -7.2, 0.12), mats["silver_arch"], col_cav, rot_deg=(0.0, sx * 10.0, 0.0), bevel_w=0.02, bevel_seg=1)
+        for ai in range(8):
+            ay = -13.1 + ai * 1.64
+            lib.add_box(f"HQ_Cavern_AmberHousing_{tag}_{ai}", (0.34, 0.72, 0.12), (sx * 17.30, ay, 0.24), mats["dark"],         col_cav, bevel_w=0.02, bevel_seg=1)
+            lib.add_box(f"HQ_Cavern_AmberSill_{tag}_{ai}",    (0.26, 0.56, 0.16), (sx * 17.36, ay, 0.30), mats["amber_runway"], col_cav, bevel_w=0.03, bevel_seg=1)
+        for bi, by in enumerate((-10.4, -4.4)):
+            lib.add_cyl(f"HQ_Cavern_RedBeacon_{tag}_{bi}", 0.36, 0.44, (sx * 16.45, by, 15.95), mats["siren_core"], col_cav, verts=14, bevel_w=0.05)
+
         # Rear closing slab behind expanded interior core (Y in [+12.0 .. +13.2], X in [2.5 .. 15.5])
         lib.add_box(f"HQ_Paw_RearShell_{tag}", (13.0, 1.2, 25.4), (sx * 9.0, +12.6, 12.7), mats["white"], col, bevel_w=0.14, bevel_seg=1)
 
@@ -584,6 +688,7 @@ def build_lower_paws_and_treads(mats, col):
             lib.add_box(f"HQ_Mezz_SideWrapMul_{tag}_{mi}", (0.16, 0.14, 3.5), (sx * 17.84, -14.0 + mi * 1.4, 23.4), mats["silver"], col, bevel_w=0.02, bevel_seg=1)
 
         # 7. LOWER OUTER FLANK — TRAPEZOIDAL VERTICAL-MULLION WINDOW + DIAGONAL 'S.P.D' + GRID-LINED SHROUD (crwl_008 1:1!)
+        #    Assigned to `col_slide` so the entire lower flank + tread + circular red turbine slides rearward as 1 crisp unit!
         win_pts = [
             (sx * 17.62, -13.6, 13.8),
             (sx * 17.62,  -6.6, 13.8),
@@ -594,22 +699,22 @@ def build_lower_paws_and_treads(mats, col):
             win_pts = list(reversed(win_pts))
         add_quad_prism_uv(
             f"HQ_Flank_LowerGlass_{tag}", win_pts, (-sx * 0.35, 0.0, 0.0),
-            mats["glass"], col, uv_coords=[(0, 0), (1, 0), (1, 1), (0, 1)],
+            mats["glass"], col_slide, uv_coords=[(0, 0), (1, 0), (1, 1), (0, 1)],
         )
-        lib.add_box(f"HQ_Flank_WinTop_{tag}",   (0.46, 12.8, 0.54), (sx * 17.58, -7.5, 20.45), mats["black"], col, bevel_w=0.05, bevel_seg=1)
-        lib.add_box(f"HQ_Flank_WinBot_{tag}",   (0.46,  7.6, 0.54), (sx * 17.58, -10.1, 13.55), mats["black"], col, bevel_w=0.05, bevel_seg=1)
-        lib.add_box(f"HQ_Flank_WinFront_{tag}", (0.46, 0.54, 7.2),  (sx * 17.58, -13.85, 17.00), mats["black"], col, bevel_w=0.05, bevel_seg=1)
+        lib.add_box(f"HQ_Flank_WinTop_{tag}",   (0.46, 12.8, 0.54), (sx * 17.58, -7.5, 20.45), mats["black"], col_slide, bevel_w=0.05, bevel_seg=1)
+        lib.add_box(f"HQ_Flank_WinBot_{tag}",   (0.46,  7.6, 0.54), (sx * 17.58, -10.1, 13.55), mats["black"], col_slide, bevel_w=0.05, bevel_seg=1)
+        lib.add_box(f"HQ_Flank_WinFront_{tag}", (0.46, 0.54, 7.2),  (sx * 17.58, -13.85, 17.00), mats["black"], col_slide, bevel_w=0.05, bevel_seg=1)
         p_w0 = Vector((sx * 17.58, -6.6, 13.6))
         p_w1 = Vector((sx * 17.58, -1.3, 20.3))
         dw_v = p_w1 - p_w0
         ang_w = math.degrees(math.atan2(dw_v.z, dw_v.y))
-        lib.add_box(f"HQ_Flank_WinDiagFrame_{tag}", (0.48, dw_v.length + 0.5, 0.54), tuple((p_w0 + p_w1) * 0.5), mats["black"], col, rot_deg=(ang_w, 0.0, 0.0), bevel_w=0.04, bevel_seg=1)
+        lib.add_box(f"HQ_Flank_WinDiagFrame_{tag}", (0.48, dw_v.length + 0.5, 0.54), tuple((p_w0 + p_w1) * 0.5), mats["black"], col_slide, rot_deg=(ang_w, 0.0, 0.0), bevel_w=0.04, bevel_seg=1)
         # 7 razor-straight vertical thin silver mullions (zero distortion!)
         for mi in range(7):
             my = -12.3 + mi * 1.54
             z_bot = 13.8 if my <= -6.6 else 13.8 + (my + 6.6) * (6.4 / 5.2)
             mh = max(0.8, 20.2 - z_bot)
-            lib.add_box(f"HQ_Flank_VertMullion_{tag}_{mi}", (0.16, 0.14, mh), (sx * 17.68, my, z_bot + mh * 0.5), mats["silver"], col, bevel_w=0.02, bevel_seg=1)
+            lib.add_box(f"HQ_Flank_VertMullion_{tag}_{mi}", (0.16, 0.14, mh), (sx * 17.68, my, z_bot + mh * 0.5), mats["silver"], col_slide, bevel_w=0.02, bevel_seg=1)
 
         # Diagonal recessed pale-grey S.P.D corridor & crisp 3D stencil quad (crwl_008 exact!)
         u_dir = Vector((0.0, 0.62, 0.785)).normalized()
@@ -624,7 +729,7 @@ def build_lower_paws_and_treads(mats, col):
                      c_spd - u_dir * half_u + v_dir * half_v, c_spd + u_dir * half_u + v_dir * half_v]
         add_quad_prism_uv(
             f"HQ_Flank_SPD_Decal_{tag}", q_spd, (-sx * 0.06, 0.0, 0.0),
-            mats["spd_stencil"], col, uv_coords=[(0, 0), (1, 0), (1, 1), (0, 1)],
+            mats["spd_stencil"], col_slide, uv_coords=[(0, 0), (1, 0), (1, 1), (0, 1)],
         )
 
         # Dark charcoal curved crawler tread & turbine sub-frame (X = sx*[17.5 .. 21.6])
@@ -635,45 +740,45 @@ def build_lower_paws_and_treads(mats, col):
         ]
         lib.add_extruded_poly(
             f"HQ_Tread_DarkHousing_{tag}", tread_yz, 4.1,
-            (sx * 19.55, 0.0, 0.0), mats["black"], col,
+            (sx * 19.55, 0.0, 0.0), mats["black"], col_slide,
             plane="YZ", bevel_w=0.22, bevel_seg=2,
         )
         # Fine diagonal silver architectural panel grid lines on dark turbine shroud (crwl_008 micro-detail!)
         for gi in range(3):
             p_g0 = (sx * 21.62, -2.4 + gi * 1.4, 8.2)
             p_g1 = (sx * 21.62, +3.6 + gi * 1.4, 15.8)
-            add_beam_between(f"HQ_Tread_SilverGrid_{tag}_{gi}", p_g0, p_g1, 0.08, 0.08, mats["silver_arch"], col)
-        lib.add_box(f"HQ_Tread_RubberBelt_{tag}", (3.0, 28.5, 1.30), (sx * 19.5, -4.0, 0.65), mats["rubber"], col, bevel_w=0.14, bevel_seg=1)
+            add_beam_between(f"HQ_Tread_SilverGrid_{tag}_{gi}", p_g0, p_g1, 0.08, 0.08, mats["silver_arch"], col_slide)
+        lib.add_box(f"HQ_Tread_RubberBelt_{tag}", (3.0, 28.5, 1.30), (sx * 19.5, -4.0, 0.65), mats["rubber"], col_slide, bevel_w=0.14, bevel_seg=1)
 
         # FACETED METALLIC-SILVER / CONCRETE 3-BAY ARMORED FENDER BUMPERS (reaches X=±21.8m -> B9=43.6m vs 43.1m!)
         front_fend_yz = [(-20.8, 0.2), (-13.6, 0.2), (-13.6, 6.8), (-18.0, 6.8), (-20.8, 4.2)]
-        lib.add_extruded_poly(f"HQ_Tread_FrontBumper_{tag}", front_fend_yz, 3.8, (sx * 19.9, 0.0, 0.0), mats["silver_arch"], col, plane="YZ", bevel_w=0.22, bevel_seg=2)
+        lib.add_extruded_poly(f"HQ_Tread_FrontBumper_{tag}", front_fend_yz, 3.8, (sx * 19.9, 0.0, 0.0), mats["silver_arch"], col_slide, plane="YZ", bevel_w=0.22, bevel_seg=2)
         for ri in range(3):
-            lib.add_box(f"HQ_Tread_FrontBumperRib_{tag}_{ri}", (0.26, 0.30, 5.6), (sx * 21.82, -19.0 + ri * 2.0, 3.3), mats["dark"], col, bevel_w=0.03, bevel_seg=1)
+            lib.add_box(f"HQ_Tread_FrontBumperRib_{tag}_{ri}", (0.26, 0.30, 5.6), (sx * 21.82, -19.0 + ri * 2.0, 3.3), mats["dark"], col_slide, bevel_w=0.03, bevel_seg=1)
 
         side_fend_yz = [(-12.2, 0.3), (+4.0, 0.3), (+4.0, 5.0), (+0.6, 6.2), (-10.4, 7.0), (-12.2, 5.4)]
-        lib.add_extruded_poly(f"HQ_Tread_SideFender_{tag}", side_fend_yz, 4.0, (sx * 19.8, 0.0, 0.0), mats["white_alt"], col, plane="YZ", bevel_w=0.22, bevel_seg=2)
+        lib.add_extruded_poly(f"HQ_Tread_SideFender_{tag}", side_fend_yz, 4.0, (sx * 19.8, 0.0, 0.0), mats["white_alt"], col_slide, plane="YZ", bevel_w=0.22, bevel_seg=2)
         for bi in range(4):
             by = -10.4 + bi * 4.5
             bh = 6.2 if bi < 3 else 4.8
-            lib.add_box(f"HQ_Tread_SideFenderSeam_{tag}_{bi}", (0.28, 0.34, bh), (sx * 21.82, by, 0.5 + bh * 0.5), mats["dark"], col, bevel_w=0.03, bevel_seg=1)
-        lib.add_box(f"HQ_Tread_ToeRail_{tag}", (4.2, 18.0, 0.58), (sx * 19.9, -3.5, 0.29), mats["dark"], col, bevel_w=0.05, bevel_seg=1)
+            lib.add_box(f"HQ_Tread_SideFenderSeam_{tag}_{bi}", (0.28, 0.34, bh), (sx * 21.82, by, 0.5 + bh * 0.5), mats["dark"], col_slide, bevel_w=0.03, bevel_seg=1)
+        lib.add_box(f"HQ_Tread_ToeRail_{tag}", (4.2, 18.0, 0.58), (sx * 19.9, -3.5, 0.29), mats["dark"], col_slide, bevel_w=0.05, bevel_seg=1)
 
         # 8. GIANT 8-SPOKE BRUSHED-SILVER TURBINE & TRUE CURVED OPTICAL RUBY DOME (X_tip=±23.8m -> B7=47.6m vs 47.2m!)
         hub_y, hub_z = +5.4, 12.4
-        lib.add_cyl(f"HQ_Turbine_BlackOuter_{tag}", 6.65, 4.2, (sx * 20.2, hub_y, hub_z), mats["black"], col, rot_deg=(0.0, 90.0, 0.0), verts=36, bevel_w=0.24)
-        lib.add_cyl(f"HQ_Turbine_SilverRing_{tag}", 6.12, 4.5, (sx * 20.35, hub_y, hub_z), mats["silver"], col, rot_deg=(0.0, 90.0, 0.0), verts=36, bevel_w=0.20)
+        lib.add_cyl(f"HQ_Turbine_BlackOuter_{tag}", 6.65, 4.2, (sx * 20.2, hub_y, hub_z), mats["black"], col_slide, rot_deg=(0.0, 90.0, 0.0), verts=36, bevel_w=0.24)
+        lib.add_cyl(f"HQ_Turbine_SilverRing_{tag}", 6.12, 4.5, (sx * 20.35, hub_y, hub_z), mats["silver"], col_slide, rot_deg=(0.0, 90.0, 0.0), verts=36, bevel_w=0.20)
         for si in range(8):
             ang = math.radians(si * 45.0 + 22.5)
             sy = hub_y + math.cos(ang) * 5.08
             sz = hub_z + math.sin(ang) * 5.08
-            lib.add_box(f"HQ_Turbine_SpokeCavity_{tag}_{si}", (0.68, 1.98, 1.00), (sx * 22.46, sy, sz), mats["dark"], col, rot_deg=(math.degrees(ang), 0.0, 0.0), bevel_w=0.05, bevel_seg=1)
+            lib.add_box(f"HQ_Turbine_SpokeCavity_{tag}_{si}", (0.68, 1.98, 1.00), (sx * 22.46, sy, sz), mats["dark"], col_slide, rot_deg=(math.degrees(ang), 0.0, 0.0), bevel_w=0.05, bevel_seg=1)
             # Micro bevel bolt boss between each pair of spokes on outer silver ring (crwl_008!)
             ang_b = math.radians(si * 45.0)
-            lib.add_cyl(f"HQ_Turbine_RimBolt_{tag}_{si}", 0.24, 0.22, (sx * 22.66, hub_y + math.cos(ang_b) * 5.32, hub_z + math.sin(ang_b) * 5.32), mats["silver_arch"], col, rot_deg=(0.0, 90.0, 0.0), verts=10, bevel_w=0.03)
-        lib.add_cyl(f"HQ_Turbine_Reflector_{tag}", 4.25, 0.45, (sx * 22.28, hub_y, hub_z), mats["ruby_bowl"], col, rot_deg=(0.0, 90.0, 0.0), verts=32, bevel_w=0.04)
+            lib.add_cyl(f"HQ_Turbine_RimBolt_{tag}_{si}", 0.24, 0.22, (sx * 22.66, hub_y + math.cos(ang_b) * 5.32, hub_z + math.sin(ang_b) * 5.32), mats["silver_arch"], col_slide, rot_deg=(0.0, 90.0, 0.0), verts=10, bevel_w=0.03)
+        lib.add_cyl(f"HQ_Turbine_Reflector_{tag}", 4.25, 0.45, (sx * 22.28, hub_y, hub_z), mats["ruby_bowl"], col_slide, rot_deg=(0.0, 90.0, 0.0), verts=32, bevel_w=0.04)
         for bi, by_off in enumerate((-1.62, 0.0, +1.62)):
-            lib.add_cyl(f"HQ_Turbine_LampBulb_{tag}_{bi}", 0.58, 0.68, (sx * 22.50, hub_y + by_off, hub_z), mats["siren_core"], col, rot_deg=(0.0, 90.0, 0.0), verts=18, bevel_w=0.10)
+            lib.add_cyl(f"HQ_Turbine_LampBulb_{tag}_{bi}", 0.58, 0.68, (sx * 22.50, hub_y + by_off, hub_z), mats["siren_core"], col_slide, rot_deg=(0.0, 90.0, 0.0), verts=18, bevel_w=0.10)
 
         # Smooth 5-ring convex optical hemisphere ruby dome protruding cleanly to X = ±24.0m
         bm_d = bmesh.new()
@@ -689,13 +794,13 @@ def build_lower_paws_and_treads(mats, col):
                 bm_d.faces.new((r0[k], r0[kn], r1[kn], r1[k]) if sx > 0 else (r0[kn], r0[k], r1[k], r1[kn]))
         bm_d.faces.new(rings_d[-1] if sx > 0 else list(reversed(rings_d[-1])))
         bm_d.faces.new(list(reversed(rings_d[0])) if sx > 0 else rings_d[0])
-        lib._finish_mesh_obj(f"HQ_Turbine_RubyDome_{tag}", bm_d, (sx * 22.38, hub_y, hub_z), (0, 0, 0), mats["siren"], col, bevel_w=0.0, smooth=True)
+        lib._finish_mesh_obj(f"HQ_Turbine_RubyDome_{tag}", bm_d, (sx * 22.38, hub_y, hub_z), (0, 0, 0), mats["siren"], col_slide, bevel_w=0.0, smooth=True)
 
         # 4 stepped chrome/silver hydraulic brace pipes w/ machined collar rings proudly visible (crwl_008!)
         for pi in range(4):
             p_start = (sx * 21.75, -2.0 + pi * 1.04, 5.8 + pi * 0.62)
             p_end   = (sx * 21.75, +1.0 + pi * 1.00, 9.2 + pi * 0.62)
-            lib.add_piston(f"HQ_Turbine_Pipe_{tag}_{pi}", p_start, p_end, 0.56, 0.35, mats["silver_arch"], mats["chrome"], col)
+            lib.add_piston(f"HQ_Turbine_Pipe_{tag}_{pi}", p_start, p_end, 0.56, 0.35, mats["silver_arch"], mats["chrome"], col_slide)
 
 
 # =============================================================================
@@ -870,10 +975,13 @@ def main():
     col_ref = lib.get_col("00_References")
     col_hq = lib.get_col("01_DekaBase_HQ")
     col_paws = lib.get_col("01_HQ_LowerPaws_Treads", parent=col_hq)
+    col_slide_l = lib.get_col("01B_HQ_FlankSlide_L", parent=col_hq)
+    col_slide_r = lib.get_col("01C_HQ_FlankSlide_R", parent=col_hq)
+    col_cavern = lib.get_col("01D_HQ_LaunchCavern", parent=col_hq)
     col_nose = lib.get_col("02_HQ_MidNose_Atrium", parent=col_hq)
 
     load_reference_planes(col_ref)
-    build_lower_paws_and_treads(mats, col_paws)
+    build_lower_paws_and_treads(mats, col_paws, col_slide_l, col_slide_r, col_cavern)
     build_mid_nose_and_sloped_atrium(mats, col_nose)
 
     bpy.ops.wm.save_as_mainfile(filepath=BLEND_OUT)

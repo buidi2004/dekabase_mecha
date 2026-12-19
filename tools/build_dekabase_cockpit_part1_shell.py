@@ -93,8 +93,9 @@ def build_floor_and_walls(mats, col):
                 mats["chrome"], col, rot_deg=(0.0, 0.0, sx * ang), bevel_w=0.003, seg=1,
             )
 
-    # 3. Rear Wall Main Shell (Y = +3.20m) + Smooth Light-Sage Trapezoidal Lower Armor (rkyv_wide_135s & 183s!)
-    lib.add_box("Wall_Rear_Outer", (HALF_W * 2 + 0.4, 0.22, CEIL_H + 0.10), (0.0, HALF_D + 0.11, CEIL_H * 0.5 + 0.05), mats["wall_steel"], col, bevel_w=0.010, seg=1)
+    # 3. Rear Wall Main Shell (pushed back to Y = +3.27m so 7cm deep recessed industrial greeble bays sit visibly IN FRONT of rear shell
+    #    AND strictly BEHIND the `\___/` circuit frieze at Y = +3.16m — ZERO buried pipes, ZERO clipping!)
+    lib.add_box("Wall_Rear_Outer", (HALF_W * 2 + 0.4, 0.22, CEIL_H + 0.10), (0.0, HALF_D + 0.18, CEIL_H * 0.5 + 0.05), mats["wall_steel"], col, bevel_w=0.010, seg=1)
     lib.add_box("Wall_Rear_Baseboard", (5.2, 0.08, 0.14), (0.0, HALF_D - 0.03, FLOOR_Z + STEP_Z + 0.07), mats["wall_dark"], col, bevel_w=0.006, seg=1)
 
     # Smooth light-sage trapezoidal lower wall armor panels flanking center command alcove (60-deg chamfered inner shoulders!)
@@ -117,12 +118,18 @@ def build_floor_and_walls(mats, col):
     for ax in (-0.38, 0.0, +0.38):
         lib.add_box(f"Wall_Rear_AlcovePanel_{ax:+.2f}", (0.32, 0.035, 0.84), (ax, HALF_D - 0.038, FLOOR_Z + STEP_Z + 0.52), mats["console_body"], col, bevel_w=0.006, seg=1)
 
-    # CONTINUOUS 26cm-TALL DARK MECHANICAL GREEBLE SUB-BAND DIRECTLY BELOW REAR CIRCUIT FRIEZE (rkyv_wide_135s & 183s!)
-    lib.add_greeble_alcove("Greeble_RearSubL", (-1.82, HALF_D - 0.02, 1.62), 1.32, 0.26, 0.09, "-Y", mats, col)
-    lib.add_greeble_alcove("Greeble_RearSubR", (+1.82, HALF_D - 0.02, 1.62), 1.32, 0.26, 0.09, "-Y", mats, col)
-    # Upper recessed mechanical service alcoves flanking the giant hexagonal crest (Z = 2.42m!)
-    lib.add_greeble_alcove("Greeble_RearUpL", (-1.78, HALF_D - 0.02, 2.42), 1.32, 0.44, 0.11, "-Y", mats, col)
-    lib.add_greeble_alcove("Greeble_RearUpR", (+1.78, HALF_D - 0.02, 2.42), 1.32, 0.44, 0.11, "-Y", mats, col)
+    # CONTINUOUS FULL-SPAN DARK MECHANICAL GREEBLE CONDUIT BAY RECESSED CLEANLY BEHIND '\___/' FRIEZE (`rkyv_wide_135s` & `ep49_66s`!)
+    # Recessed at Y = HALF_D - 0.004 w/ solid dark backing plates (visible cleanly ABOVE & BELOW '\___/', ZERO red backlight bleed!)
+    lib.add_greeble_alcove("Greeble_RearSubL",    (-1.82, HALF_D - 0.004, 1.56), 1.38, 0.28, 0.064, "-Y", mats, col)
+    lib.add_greeble_alcove("Greeble_RearSubR",    (+1.82, HALF_D - 0.004, 1.56), 1.38, 0.28, 0.064, "-Y", mats, col)
+    lib.add_greeble_alcove("Greeble_RearMidL",    (-0.92, HALF_D - 0.004, 1.52), 0.54, 0.34, 0.064, "-Y", mats, col)
+    lib.add_greeble_alcove("Greeble_RearMidR",    (+0.92, HALF_D - 0.004, 1.52), 0.54, 0.34, 0.064, "-Y", mats, col)
+    lib.add_greeble_alcove("Greeble_RearCradleC", ( 0.00, HALF_D - 0.002, 1.64), 1.18, 0.14, 0.058, "-Y", mats, col)
+    # Upper recessed mechanical service alcoves flanking the giant hexagonal crest (Z = 2.42m!) w/ dark sealed backing plates!
+    for gx_u, g_tag in ((-1.78, "L"), (+1.78, "R")):
+        lib.add_box(f"Greeble_RearUpBack_{g_tag}", (1.42, 0.03, 0.48), (gx_u, HALF_D + 0.048, 2.42), mats["wall_dark"], col, bevel_w=0.003, seg=1)
+    lib.add_greeble_alcove("Greeble_RearUpL", (-1.78, HALF_D - 0.004, 2.42), 1.36, 0.44, 0.075, "-Y", mats, col)
+    lib.add_greeble_alcove("Greeble_RearUpR", (+1.78, HALF_D - 0.004, 2.42), 1.36, 0.44, 0.075, "-Y", mats, col)
 
     # 4. Two 45-degree Chamfered Rear Corner Bulkheads ((±2.50, +3.20) -> (±3.60, +2.10))
     cham_len = math.hypot(HALF_W - CHAM_X, HALF_D - CHAM_Y)
@@ -249,34 +256,25 @@ def build_ceiling_and_monitors(mats, col):
         vent_z = CEIL_H - dz * 0.46 - 0.016
         lib.add_perforated_vent_plate(f"Ceil_PerfVent_{tag}", (vent_x, +0.32, vent_z), (0.0, sx * soffit_ang, 0.0), 0.78, 0.66, mats, col)
 
-        # NEW REAR-CORNER 5x3 WAFFLE-GRID FLUORESCENT DIFFUSERS (seen in rkyv_wide_183s top-right & ep16_49s corners!)
-        waf_x = sx * (SPINE_HW + dx * 0.55)
-        waf_z = CEIL_H - dz * 0.55 - 0.014
-        lib.add_waffle_diffuser(f"Ceil_WaffleRear_{tag}", (waf_x, +2.25, waf_z), (0.0, sx * soffit_ang, -sx * 24.0), 0.42, 0.54, mats, col)
+        # Clean flush-tucked 5x3 waffle corner diffuser sitting smoothly inside 18.7-deg soffit (ZERO protruding edge or orphaned cove stub!)
+        waf_x = sx * (SPINE_HW + dx * 0.50)
+        waf_z = CEIL_H - dz * 0.50 + 0.008
+        lib.add_waffle_diffuser(f"Ceil_WaffleRear_{tag}", (waf_x, +2.38, waf_z), (0.0, sx * soffit_ang, -sx * 16.0), 0.34, 0.42, mats, col)
 
-        # Angled Rear Cove Light Bars framing top flanks of the Giant POLICE Crest (visible subtly in ep16_49s!)
-        lib.add_box(
-            f"Ceil_RearCoveBar_{tag}",
-            (0.92, 0.075, 0.024),
-            (sx * 1.48, +2.68, CEIL_H - 0.14),
-            mats["led_waffle"], col, rot_deg=(-18.0, sx * 14.0, -sx * 22.0), bevel_w=0.003, seg=1,
-        )
-
-    # 5. OVERHEAD MONITOR PODS — FLUSH WEDGE MOUNTS (ZERO FLOATING STICK LEGS!) + SWAPPED RR_PodA GREEN RING 'O'!
-    # NOTE: FR_PodB sits forward (Y=-1.55) so Hero34's top-right stays 100% open teal ceiling + fluorescent rail!
-    # NOTE: RR_PodA sits at (+1.24, +1.28) with tex_mon_a & flip_u=True -> Green Ring 'O' glows on its left/inner edge (exact uvfa_101s & ep16_49s!)
+    # 5. SYMMETRIC 4-CRT OVERHEAD WEDGE PODS — DEEP FLUSH CEILING SOFFIT SHROUDS (ZERO FLOATING GAP, 100% SYMMETRICAL `ep16_49s`!)
     pod_specs = [
-        ("OverheadMon_FL_PodA", (-1.82, -0.35, 2.86), (-24.0,  24.0,  26.0), 0.96, 0.34, mats["tex_mon_a"], False),
-        ("OverheadMon_RL_PodB", (-1.24, +1.28, 2.94), (-24.0,  22.0,  18.0), 0.86, 0.32, mats["tex_mon_b"], False),
-        ("OverheadMon_RR_PodA", (+1.24, +1.28, 2.94), (-24.0, -22.0, -18.0), 0.92, 0.33, mats["tex_mon_a"], True),
-        ("OverheadMon_FR_PodB", (+1.92, -1.62, 2.85), (-24.0, -24.0, -26.0), 0.82, 0.30, mats["tex_mon_b"], True),
+        ("OverheadMon_FL_PodA", (-1.76, -0.62, 2.84), (-22.0,  20.0,  22.0), 0.90, 0.32, mats["tex_mon_a"], False),
+        ("OverheadMon_RL_PodB", (-1.24, +1.28, 2.94), (-22.0,  20.0,  18.0), 0.86, 0.32, mats["tex_mon_b"], False),
+        ("OverheadMon_RR_PodA", (+1.24, +1.28, 2.94), (-22.0, -20.0, -18.0), 0.86, 0.32, mats["tex_mon_a"], True),
+        ("OverheadMon_FR_PodB", (+1.76, -0.62, 2.84), (-22.0, -20.0, -22.0), 0.90, 0.32, mats["tex_mon_b"], True),
     ]
+    col_crts = lib.get_col("02B_Overhead_CRTs")
     for pname, pos, rot_deg, pw, ph, tmat, flip_u in pod_specs:
         housing = lib.add_box(f"{pname}_Box", (pw + 0.07, 0.16, ph + 0.07), pos, mats["black_matte"], col, rot_deg=rot_deg, bevel_w=0.009, seg=1)
-        scr = lib.add_uv_quad(f"{pname}_Screen", pw, ph, (0.0, -0.083, 0.0), tmat, col, normal_dir="-Y", flip_u=flip_u)
+        scr = lib.add_uv_quad(f"{pname}_Screen", pw, ph, (0.0, -0.083, 0.0), tmat, col_crts, normal_dir="-Y", flip_u=flip_u)
         scr.parent = housing
-        # Compact flush angled wedge ceiling mount housing (replaces ugly stick-legs!)
-        wedge = lib.add_box(f"{pname}_WedgeMount", (pw * 0.84, 0.22, 0.24), (0.0, 0.06, ph * 0.5 + 0.11), mats["wall_dark"], col, bevel_w=0.008, seg=1)
+        # Deep angled dark metallic ceiling-integration shroud reaching solidly into the 18.7-deg soffit (ZERO detached gap!)
+        wedge = lib.add_box(f"{pname}_WedgeMount", (pw * 0.92, 0.28, 0.42), (0.0, 0.08, ph * 0.5 + 0.18), mats["wall_dark"], col, bevel_w=0.008, seg=1)
         wedge.parent = housing
 
 
@@ -293,11 +291,13 @@ def build_emblem_and_circuitry(mats, col):
     # Backlit luminous halo behind plaque (dimmed cleanly to 0 in Battle Mode)
     hex_halo = [(x * 1.035, y * 1.035) for x, y in hex_pts]
     lib.add_prism_extrude("Crest_Hex_HaloGlow", hex_halo, 0.045, "Y", (0.0, HALF_D - 0.028, crest_z), mats["led_crest_halo"], col, bevel_w=0.004, seg=1)
-    # Wide 10cm chamfered silver outer hexagonal bevel frame (rkyv_wide_135s & 183s!)
+    # Wide 10cm chamfered silver outer hexagonal bevel frame + recessed dark chamfer ring + medium-steel inner hex (`DekaBaseRobo_Cockpit.png`!)
     lib.add_prism_extrude("Crest_Hex_Plaque", hex_pts, 0.11, "Y", (0.0, crest_y, crest_z), mats["plaque_white"], col, bevel_w=0.036, seg=2)
-    # Recessed dark charcoal inner hexagon field
-    hex_in = [(x * 0.84, y * 0.84) for x, y in hex_pts]
-    lib.add_prism_extrude("Crest_Hex_InnerField", hex_in, 0.022, "Y", (0.0, crest_y - 0.056, crest_z), mats["wall_dark"], col, bevel_w=0.005, seg=1)
+    hex_groove = [(x * 0.88, y * 0.88) for x, y in hex_pts]
+    lib.add_prism_extrude("Crest_Hex_InnerGroove", hex_groove, 0.026, "Y", (0.0, crest_y - 0.052, crest_z), mats["wall_dark"], col, bevel_w=0.004, seg=1)
+    # Light-steel inner hexagon field so the black POLICE shield outline POPS crisply just like `DekaBaseRobo_Cockpit.png`!
+    hex_in = [(x * 0.83, y * 0.83) for x, y in hex_pts]
+    lib.add_prism_extrude("Crest_Hex_InnerField", hex_in, 0.022, "Y", (0.0, crest_y - 0.059, crest_z), mats["wall_light"], col, bevel_w=0.006, seg=1)
     # SIGNATURE GLOWING WHITE HORIZONTAL CHIN SLIT LIGHT right beneath shield point (raised +5cm to peek cleanly over #1!)
     lib.add_box("Crest_Chin_LightSlit", (0.72, 0.032, 0.042), (0.0, crest_y - 0.068, crest_z - 0.59), mats["led_ceiling_strip"], col, bevel_w=0.003, seg=1)
 
@@ -312,8 +312,8 @@ def build_emblem_and_circuitry(mats, col):
     lib.add_prism_extrude("Crest_Shield_3DBacking", shield_pts, 0.038, "Y", (0.0, crest_y - 0.072, crest_z + 0.02), mats["wall_dark"], col, bevel_w=0.007, seg=1)
     lib.add_uv_quad("Crest_Shield_Decal", 1.21, 1.21, (0.0, crest_y - 0.094, crest_z + 0.02), mats["tex_police_crest"], col, normal_dir="-Y")
 
-    # 2. CONTINUOUS '\___/' GLOWING WHITE CIRCUIT FRIEZE CRADLE (exact elevated heights: Side Z=2.32m, Rear Z=1.93m -> Cradle Z=1.36m!)
-    band_h = 0.31
+    # 2. CONTINUOUS SEAMLESS MITERED '\___/' GLOWING WHITE CIRCUIT FRIEZE CRADLE (`band_h=0.35m` matching rkyv_wide_135s/183s!)
+    band_h = 0.35
 
     def add_sculpted_circuit(name, p0, p1, tex_mat, normal_inward, tile_world=True):
         v0, v1 = Vector(p0), Vector(p1)
@@ -333,28 +333,59 @@ def build_emblem_and_circuitry(mats, col):
         ))
         rot_deg = tuple(math.degrees(a) for a in basis.to_euler("XYZ"))
         u_sc = max(0.32, length / 2.05) if tile_world else 1.0
-        # Sculpted 1.8cm-proud beveled cool-steel trim channel matching wall tone (rkyv_wide_135s!)
-        chan = lib.add_box(f"{name}_Molding", (length + 0.03, 0.018, band_h + 0.024), mid + n * 0.004, mats["wall_steel"], col, rot_deg=rot_deg, bevel_w=0.0, seg=1)
-        q = lib.add_uv_quad_tiled(f"{name}_Glow", length, band_h, (0.0, -0.012, 0.0), tex_mat, col, normal_dir="-Y", u_scale=u_sc)
+        # Authentic `rkyv_wide_135s.jpg` / `DekaBaseRobo_Cockpit.png` wide beveled satin-silver channel rail + dark recessed lip!
+        chan = lib.add_box(f"{name}_SilverRail", (length + 0.012, 0.018, band_h + 0.078), mid + n * 0.003, mats["wall_light"], col, rot_deg=rot_deg, bevel_w=0.005, seg=2)
+        recess = lib.add_box(f"{name}_Molding", (length + 0.006, 0.010, band_h + 0.022), (0.0, -0.007, 0.0), mats["wall_dark"], col, bevel_w=0.002, seg=1)
+        recess.parent = chan
+        q = lib.add_uv_quad_tiled(f"{name}_Glow", length + 0.008, band_h, (0.0, -0.014, 0.0), tex_mat, col, normal_dir="-Y", u_scale=u_sc)
         q.parent = chan
         return chan
+
+    def add_rear_glow_only(name, p0, p1, tex_mat, y_off=-0.052):
+        v0, v1 = Vector(p0), Vector(p1)
+        mid = (v0 + v1) * 0.5
+        d_vec = v1 - v0
+        length = d_vec.length
+        ux = d_vec.normalized()
+        uy = Vector((0.0, 1.0, 0.0))
+        uz = ux.cross(uy).normalized()
+        ux = uy.cross(uz).normalized()
+        basis = Matrix((
+            (ux.x, uy.x, uz.x, 0.0),
+            (ux.y, uy.y, uz.y, 0.0),
+            (ux.z, uy.z, uz.z, 0.0),
+            (0.0,  0.0,  0.0,  1.0),
+        ))
+        rot_deg = tuple(math.degrees(a) for a in basis.to_euler("XYZ"))
+        u_sc = max(0.32, length / 2.05)
+        return lib.add_uv_quad_tiled(f"{name}_Glow", length + 0.006, band_h, (mid.x, HALF_D + y_off, mid.z), tex_mat, col, rot_deg=rot_deg, normal_dir="-Y", u_scale=u_sc)
+
+    def miter_cradle_poly(half_h):
+        # Mathematically exact constant-thickness miter polygon along rear `\___/` (k = (1 - 0.6441) / 0.7649 = 0.4653)!
+        k = 0.4653 * half_h
+        top = [(-CHAM_X, 1.93 + half_h), (-1.14 + k, 1.93 + half_h), (-0.66 + k, 1.36 + half_h),
+               (+0.66 - k, 1.36 + half_h), (+1.14 - k, 1.93 + half_h), (+CHAM_X, 1.93 + half_h)]
+        bot = [(+CHAM_X, 1.93 - half_h), (+1.14 + k, 1.93 - half_h), (+0.66 + k, 1.36 - half_h),
+               (-0.66 - k, 1.36 - half_h), (-1.14 - k, 1.93 - half_h), (-CHAM_X, 1.93 - half_h)]
+        return top + bot
 
     # A) LEFT WALL (X = -3.58m, Z = 2.32m): Front jog -> Bold Hollow 'SPD' over corrugated silver door -> Corner drop!
     add_sculpted_circuit("Circuit_Left_FrontJog", (-HALF_W + 0.02, -2.70, 2.04), (-HALF_W + 0.02, -1.25, 2.32), mats["tex_circuit_rear"], (+1, 0, 0), tile_world=True)
     add_sculpted_circuit("Circuit_Left_SPD",      (-HALF_W + 0.02, -1.25, 2.32), (-HALF_W + 0.02, +1.68, 2.32), mats["tex_circuit_spd"],  (+1, 0, 0), tile_world=False)
-    add_sculpted_circuit("Circuit_Left_RearStub", (-HALF_W + 0.0208, +1.679, 2.32), (-HALF_W + 0.0208, +2.08, 2.32), mats["tex_circuit_rear"], (+1, 0, 0), tile_world=True)
+    add_sculpted_circuit("Circuit_Left_RearStub", (-HALF_W + 0.022, +1.68, 2.32), (-HALF_W + 0.022, +2.08, 2.32), mats["tex_circuit_rear"], (+1, 0, 0), tile_world=True)
     # 45-degree rear-left corner drop down to Z = 1.93m!
     add_sculpted_circuit("Circuit_CornerRL_Drop", (-HALF_W + 0.05, +2.08, 2.32), (-CHAM_X, HALF_D - 0.04, 1.93), mats["tex_circuit_rear"], (+0.707, -0.707, 0), tile_world=True)
 
-    # B) REAR WALL (Y = +3.16m): 100% SYMMETRIC CONTINUOUS '\___/' CRADLE WRAPPING UNDER HEX CREST (ep16_49s & rkyv_wide_135s!)
-    add_sculpted_circuit("Circuit_Rear_LeftOuter", (-CHAM_X, HALF_D - 0.04, 1.93), (-1.14, HALF_D - 0.04, 1.93), mats["tex_circuit_rear"], (0, -1, 0), tile_world=True)
-    add_sculpted_circuit("Circuit_Rear_LeftDrop",  (-1.14,   HALF_D - 0.04, 1.93), (-0.66, HALF_D - 0.04, 1.36), mats["tex_circuit_rear"], (0, -1, 0), tile_world=True)
-    # NEW CONTINUOUS BOTTOM CRADLE CONNECTOR UNDER THE HEXAGON + CENTER VERTICAL GLOW NODE!
-    add_sculpted_circuit("Circuit_Rear_CradleBot", (-0.66,   HALF_D - 0.04, 1.36), (+0.66, HALF_D - 0.04, 1.36), mats["tex_circuit_rear"], (0, -1, 0), tile_world=True)
-    lib.add_box("Circuit_Rear_CenterNodeL", (0.042, 0.022, 0.22), (-0.045, HALF_D - 0.056, 1.54), mats["led_ceiling_strip"], col, bevel_w=0.002, seg=1)
-    lib.add_box("Circuit_Rear_CenterNodeR", (0.042, 0.022, 0.22), (+0.045, HALF_D - 0.056, 1.54), mats["led_ceiling_strip"], col, bevel_w=0.002, seg=1)
-    add_sculpted_circuit("Circuit_Rear_RightRise", (+0.66,   HALF_D - 0.04, 1.36), (+1.14, HALF_D - 0.04, 1.93), mats["tex_circuit_rear"], (0, -1, 0), tile_world=True)
-    add_sculpted_circuit("Circuit_Rear_RightOuter",(+1.14,   HALF_D - 0.04, 1.93), (+CHAM_X, HALF_D - 0.04, 1.93), mats["tex_circuit_rear"], (0, -1, 0), tile_world=True)
+    # B) REAR WALL (Y = +3.16m): SINGLE SEAMLESS MITERED '\___/' SILVER CHANNEL RAIL + DARK RECESS + FLUSH CIRCUIT QUADS (0 PROTRUDING CORNERS!)
+    lib.add_prism_extrude("Circuit_Rear_UnifiedSilverRail", miter_cradle_poly((band_h + 0.074) * 0.5), 0.018, "Y", (0.0, HALF_D - 0.036, 0.0), mats["wall_light"], col, bevel_w=0.004, seg=2)
+    lib.add_prism_extrude("Circuit_Rear_UnifiedDarkChannel", miter_cradle_poly((band_h + 0.018) * 0.5), 0.010, "Y", (0.0, HALF_D - 0.044, 0.0), mats["wall_dark"], col, bevel_w=0.002, seg=1)
+    add_rear_glow_only("Circuit_Rear_LeftOuter", (-CHAM_X, 0.0, 1.93), (-1.14, 0.0, 1.93), mats["tex_circuit_rear"], y_off=-0.052)
+    add_rear_glow_only("Circuit_Rear_LeftDrop",  (-1.14,   0.0, 1.93), (-0.66, 0.0, 1.36), mats["tex_circuit_rear"], y_off=-0.054)
+    add_rear_glow_only("Circuit_Rear_CradleBot", (-0.66,   0.0, 1.36), (+0.66, 0.0, 1.36), mats["tex_circuit_rear"], y_off=-0.052)
+    lib.add_box("Circuit_Rear_CenterNodeL", (0.042, 0.022, 0.22), (-0.045, HALF_D - 0.062, 1.54), mats["led_ceiling_strip"], col, bevel_w=0.002, seg=1)
+    lib.add_box("Circuit_Rear_CenterNodeR", (0.042, 0.022, 0.22), (+0.045, HALF_D - 0.062, 1.54), mats["led_ceiling_strip"], col, bevel_w=0.002, seg=1)
+    add_rear_glow_only("Circuit_Rear_RightRise", (+0.66,   0.0, 1.36), (+1.14, 0.0, 1.93), mats["tex_circuit_rear"], y_off=-0.054)
+    add_rear_glow_only("Circuit_Rear_RightOuter",(+1.14,   0.0, 1.93), (+CHAM_X, 0.0, 1.93), mats["tex_circuit_rear"], y_off=-0.052)
 
     # C) RIGHT WALL (X = +3.58m, Z = 2.32m — sits cleanly RIGHT ABOVE the elevated Right Status Column Z=1.31..2.25m!)
     add_sculpted_circuit("Circuit_CornerRR_Rise", (+CHAM_X, HALF_D - 0.04, 1.93), (+HALF_W - 0.05, +2.08, 2.32), mats["tex_circuit_rear"], (-0.707, -0.707, 0), tile_world=True)

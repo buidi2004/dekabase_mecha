@@ -3,6 +3,7 @@
 *.translation
 export_presets.cfg
 *.export_presets.cfg
+releases/
 
 # Python & virtual environments
 __pycache__/

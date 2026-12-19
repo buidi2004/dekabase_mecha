@@ -37,6 +37,8 @@ func _process(_dt: float) -> bool:
 	_f += 1
 	if _f == 18:
 		print("\n=== PASS 10 LIVE GAMEPLAY TOGGLE AUDIT ([F7] QUÁI vs [F8] BOSS 75M) ===")
+		if _gm._role_hub_active:
+			_gm._close_role_select_hub(false)
 		_setup_arena_and_boss_view()
 		_gm.set_monsters_enabled(true, false)
 		_gm.set_giant_boss_enabled(true, true, false)
@@ -47,7 +49,7 @@ func _process(_dt: float) -> bool:
 		var tgts: Array = _gm.player._get_all_combat_targets()
 		_chk(tgts.size() == 4, "State 1 (BOTH ON): 4 active combat targets (3 Anaroids + 1 Giant Boss 75m)")
 		_chk(_gm.world.giant_boss.visible and _gm.world.giant_boss.collision_layer == 4, "State 1: Giant Boss 75m visible & collidable")
-		_chk(_gm.hud._dock_btn_monsters.text == "[F7] QUÁI: BẬT" and _gm.hud._dock_btn_boss.text == "[F8] BOSS 75M: BẬT", "State 1: Top HUD pills show BOTH ON")
+		_chk(_gm.hud._dock_btn_monsters.text == "[F7] QUÁI" and _gm.hud._dock_btn_boss.text == "[F8] BOSS", "State 1: Top HUD pills show BOTH ON")
 		var im1 := root.get_texture().get_image()
 		if im1: im1.save_png("work/p10_state1_both_on.png")
 
@@ -60,7 +62,7 @@ func _process(_dt: float) -> bool:
 		_chk(tgts2.size() == 1 and tgts2[0] == _gm.world.giant_boss, "State 2: All 3 Anaroids culled/disabled (only Giant Boss remains targetable)")
 		_chk(not _gm.world.dummies_foot[0].visible and _gm.world.dummies_foot[0].collision_layer == 0, "State 2: Arena Anaroids hidden & collision_layer=0")
 		_chk(_gm.mecha._find_primary_boss() == _gm.world.giant_boss, "State 2: Mecha still locks Giant Boss 75m cleanly")
-		_chk(_gm.hud._dock_btn_monsters.text == "[F7] QUÁI: TẮT", "State 2: Top HUD pill updated to [F7] QUÁI: TẮT")
+		_chk(_gm.hud._dock_btn_monsters.text == "[F7] Q:0", "State 2: Top HUD pill updated to [F7] Q:0")
 		var im2 := root.get_texture().get_image()
 		if im2: im2.save_png("work/p10_state2_no_monsters.png")
 
@@ -75,7 +77,7 @@ func _process(_dt: float) -> bool:
 		_chk(not _gm.world.giant_boss.visible and _gm.world.giant_boss.collision_layer == 0, "State 3: Giant Boss 75m hidden & collision_layer=0")
 		_chk(_gm.mecha._find_primary_boss() == null, "State 3: Mecha _find_primary_boss() returns null (0 phantom shots!)")
 		_chk(not _gm.hud._panel_boss_bar.visible, "State 3: Top Giant Boss Health Bar cleanly hidden")
-		_chk(_gm.hud._dock_btn_boss.text == "[F8] BOSS 75M: TẮT", "State 3: Top HUD pill updated to [F8] BOSS 75M: TẮT")
+		_chk(_gm.hud._dock_btn_boss.text == "[F8] B:0", "State 3: Top HUD pill updated to [F8] B:0")
 		var im3 := root.get_texture().get_image()
 		if im3: im3.save_png("work/p10_state3_no_boss.png")
 

@@ -156,6 +156,9 @@ def export_hq():
     deps = bpy.context.evaluated_depsgraph_get()
     group_specs = [
         ("01_HQ_LowerPaws_Treads",   "AR_DekaBase_HQ_LowerPaws_LOD0"),
+        ("01B_HQ_FlankSlide_L",      "AR_DekaBase_HQ_FlankSlide_L_LOD0"),
+        ("01C_HQ_FlankSlide_R",      "AR_DekaBase_HQ_FlankSlide_R_LOD0"),
+        ("01D_HQ_LaunchCavern",      "AR_DekaBase_HQ_LaunchCavern_LOD0"),
         ("02_HQ_MidNose_Atrium",     "AR_DekaBase_HQ_MidNoseAtrium_LOD0"),
         ("03_HQ_SideWalls_WingPods", "AR_DekaBase_HQ_SideWallsWings_LOD0"),
         ("04_HQ_DogHead_RoofGantry", "AR_DekaBase_HQ_DogHeadRoof_LOD0"),

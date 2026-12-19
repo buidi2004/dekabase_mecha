@@ -77,9 +77,10 @@ func _process(_dt: float) -> bool:
 			img.save_png("renders/hq_interior/godot_pass9_combat_vfx_verify.png")
 			print("  [PASS] Captured live Plasma Slash & Impact Flash QA frame -> renders/hq_interior/godot_pass9_combat_vfx_verify.png")
 
-		# 4. Verify Mecha Pre-Cached Shockwave Meshes (0 runtime allocations!)
-		_chk(_gm.mecha.get("_mesh_ground_ring") != null and _gm.mecha.get("_mesh_air_ring") != null,
-			"Mecha Ground & Air Shockwave TorusMeshes pre-cached (0 runtime allocations)")
+		# 4. Verify Mecha Pre-Cached Pooled Shockwave Discs (0 runtime allocations!)
+		var sp_arr: Array = _gm.mecha.get("_shock_pool")
+		_chk(sp_arr != null and sp_arr.size() >= 6,
+			"Mecha Ground & Air Shockwave Disc Pool pre-cached (%d pooled meshes, 0 runtime allocations)" % (sp_arr.size() if sp_arr != null else 0))
 
 		print("\n=== PASS 9 SUMMARY: %d FAILURES ===" % _fails.size())
 		if _fails.is_empty():

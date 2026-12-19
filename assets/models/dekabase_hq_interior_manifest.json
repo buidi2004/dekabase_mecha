@@ -5,6 +5,7 @@
     "references/hq_interior/film_interior_reference_sheet.jpg"
   ],
   "floors_z_meters": {
+    "B1": -11.2,
     "F1": 0.02,
     "F2": 12.0,
     "F3": 28.0,
@@ -66,6 +67,7 @@
     ],
     "door_width_m": 2.6,
     "floors_z": {
+      "B1": -11.2,
       "F1": 0.02,
       "F2": 12.0,
       "F3": 28.0,
@@ -93,6 +95,7 @@
   "export": {
     "path": "assets/models/dekabase_hq_interior.glb",
     "nodes": [
+      "INT_Zone_B1_Vault",
       "INT_Zone_ExtDoors",
       "INT_Zone_F1_Atrium",
       "INT_Zone_F2_LabCells",
@@ -104,13 +107,23 @@
       "INT_COL_WalkableFloors",
       "INT_COL_StairRamps",
       "INT_COL_WallsAndRails",
+      "INT_COL_CockpitLegacy",
       "INT_Elevator_Cabin",
+      "INT_B1_Gantry_01",
+      "INT_B1_Gantry_02",
+      "INT_B1_Gantry_03",
+      "INT_B1_Gantry_04",
+      "INT_B1_Gantry_05",
+      "INT_B1_TunnelDoor_L",
+      "INT_B1_TunnelDoor_R",
       "INT_Door_FrontSmall_L",
       "INT_Door_FrontSmall_R",
       "INT_Door_Canyon_L",
       "INT_Door_Canyon_R",
       "INT_Door_RearHub_L",
       "INT_Door_RearHub_R",
+      "INT_Elevator_FloorDoor_B1_L",
+      "INT_Elevator_FloorDoor_B1_R",
       "INT_Elevator_FloorDoor_F1_L",
       "INT_Elevator_FloorDoor_F1_R",
       "INT_Elevator_FloorDoor_F2_L",
@@ -126,7 +139,7 @@
       "INT_Elevator_CabinDoor_R",
       "INT_DekaRoom_Holo"
     ],
-    "tris": 84468,
-    "size_mb": 7.76
+    "tris": 115886,
+    "size_mb": 9.18
   }
 }

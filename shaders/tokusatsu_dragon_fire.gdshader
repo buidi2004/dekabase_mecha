@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
+render_mode unshaded, blend_add, depth_draw_never, cull_back;
 
 // Authentic Tokusatsu 82m Kaiju Dragon Volumetric Fire Breath Torrent Shader
 // - Animated vertex billowing flame waves expanding along UV.y (0 = Dragon Jaw Muzzle -> 1 = Expanding Inferno Tip)
