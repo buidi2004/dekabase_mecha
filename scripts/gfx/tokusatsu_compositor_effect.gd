@@ -344,6 +344,8 @@ func _ensure_targets(full_size: Vector2i, color_fmt: int) -> void:
 
 
 func _render_callback(_effect_callback_type: int, render_data: RenderData) -> void:
+	if RenderingServer.get_current_rendering_method() != "forward_plus":
+		return
 	if not enabled or _rids_cleaned:
 		return
 	if not _ensure_pipelines():

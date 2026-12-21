@@ -1178,7 +1178,7 @@ func _sync_hud_cache_vp_size() -> void:
 		return
 	var vr := vp.get_visible_rect().size
 	var log_sz := Vector2i(maxi(64, int(round(vr.x))), maxi(64, int(round(vr.y))))
-	var phys_sz := DisplayServer.window_get_size()
+	var phys_sz := log_sz if _mobile_ui_active else DisplayServer.window_get_size()
 	if phys_sz.x < 64 or phys_sz.y < 64:
 		phys_sz = log_sz
 	var changed := false

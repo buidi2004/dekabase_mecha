@@ -200,9 +200,10 @@ func save_to_disk() -> void:
 
 
 func apply_display_and_engine(vp: Viewport, allow_window_change: bool = true) -> void:
+	var is_mob := OS.has_feature("android") or OS.has_feature("ios") or OS.has_feature("mobile") or (RenderingServer.get_current_rendering_method() != "forward_plus")
 	if DisplayServer.get_name() != "headless":
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync_enabled else DisplayServer.VSYNC_DISABLED)
-		if allow_window_change:
+		if allow_window_change and not (OS.has_feature("android") or OS.has_feature("ios")):
 			var want_wm := DisplayServer.WINDOW_MODE_WINDOWED
 			if window_mode == 1:
 				want_wm = DisplayServer.WINDOW_MODE_FULLSCREEN
@@ -213,14 +214,17 @@ func apply_display_and_engine(vp: Viewport, allow_window_change: bool = true) ->
 	Engine.max_fps = maxi(0, fps_cap)
 	if vp != null:
 		vp.scaling_3d_scale = clampf(render_scale, 0.70, 1.0)
-		if render_scale < 0.99:
+		if (not is_mob) and render_scale < 0.99:
 			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
 			vp.fsr_sharpness = 0.2
 		else:
 			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-		# Cinema anti-aliasing scaling per preset (0 ghosting — MSAA + SMAA + Debanding!)
+		# Cinema anti-aliasing scaling per preset (Mobile uses lightweight FXAA only — zero Mali/Adreno driver stall!)
 		vp.use_debanding = true
-		if graphics_preset <= 0:
+		if is_mob:
+			vp.msaa_3d = Viewport.MSAA_DISABLED
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+		elif graphics_preset <= 0:
 			vp.msaa_3d = Viewport.MSAA_DISABLED
 			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 		elif graphics_preset == 1:

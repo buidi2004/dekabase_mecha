@@ -166,7 +166,7 @@ func _build_environment() -> void:
 	_env.set_glow_level(6, 0.0)
 
 	# Giant-Scale Ground & Armor Joint Contact SSAO (Forward+ only; auto-disabled on Android/Mobile Vulkan!)
-	var is_mobile_gpu := OS.has_feature("android") or OS.has_feature("ios") or OS.has_feature("mobile")
+	var is_mobile_gpu := (RenderingServer.get_current_rendering_method() != "forward_plus") or OS.has_feature("android") or OS.has_feature("ios") or OS.has_feature("mobile")
 	_env.ssao_enabled = (not is_mobile_gpu) and user_ssao_enabled
 	_env.ssao_radius = 3.2
 	_env.ssao_intensity = 1.55
@@ -679,15 +679,16 @@ func _build_rain_system() -> void:
 func apply_graphics_settings(shadow_q: int, ssao_on: bool, glow_on: bool, fog_on: bool, film_35mm: bool, compositor_optics: bool = true) -> void:
 	## Live Graphics & Optimization Override from Settings Menu (respected cleanly by enclosed-room culling!)
 	user_shadow_quality = clampi(shadow_q, 0, 3)
-	user_ssao_enabled = ssao_on
+	var is_fp := (RenderingServer.get_current_rendering_method() == "forward_plus") and not (OS.has_feature("android") or OS.has_feature("ios") or OS.has_feature("mobile"))
+	user_ssao_enabled = ssao_on and is_fp
 	user_glow_enabled = glow_on
 	user_fog_enabled = fog_on
 	_last_enclosed_mask = -1
 	set_film_grade_enabled(film_35mm)
-	set_compositor_optics_enabled(compositor_optics)
+	set_compositor_optics_enabled(compositor_optics and is_fp)
 	if _env != null:
 		_env.glow_enabled = user_glow_enabled
-		_env.ssao_enabled = user_ssao_enabled
+		_env.ssao_enabled = user_ssao_enabled and (RenderingServer.get_current_rendering_method() == "forward_plus")
 		_env.fog_enabled = user_fog_enabled and (not _enclosed_f3)
 	if _sun != null:
 		if user_shadow_quality == 0:
@@ -768,7 +769,7 @@ func set_cockpit_studio_ambient(active: bool, amb_col: Color = Color(0.32, 0.34,
 		_env.ambient_light_color = amb_col
 		_env.ambient_light_energy = amb_energy
 		_env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED if kill_sky_refl else Environment.REFLECTION_SOURCE_BG
-		_env.ssao_enabled = user_ssao_enabled
+		_env.ssao_enabled = user_ssao_enabled and (RenderingServer.get_current_rendering_method() == "forward_plus")
 		_env.ssao_radius = ssao_r
 		_env.ssao_intensity = 2.15
 	else:
@@ -908,7 +909,7 @@ func set_enclosed_f3_mode(enclosed: bool, tight_indoor_sun: bool = false, cull_o
 			_env.glow_enabled = user_glow_enabled
 		if _env.ssr_enabled:
 			_env.ssr_enabled = false
-		var want_ssao := user_ssao_enabled and (_cockpit_iso_active or (not mecha_outdoors) or _indoor_requested)
+		var want_ssao := user_ssao_enabled and (RenderingServer.get_current_rendering_method() == "forward_plus") and (_cockpit_iso_active or (not mecha_outdoors) or _indoor_requested)
 		if _env.ssao_enabled != want_ssao:
 			_env.ssao_enabled = want_ssao
 	if _sun != null:

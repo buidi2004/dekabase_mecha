@@ -349,13 +349,14 @@ func _apply_safe_layout() -> void:
 	if win_sz.x > 0 and win_sz.y > 0 and safe.size.x > 0 and safe.size.y > 0:
 		var sx := vr.x / float(win_sz.x)
 		var sy := vr.y / float(win_sz.y)
-		_safe_left = clampf(float(safe.position.x) * sx + 12.0, 12.0, 96.0)
-		_safe_right = clampf(float(win_sz.x - safe.end.x) * sx + 12.0, 12.0, 96.0)
+		# Note 20 Ultra curved AMOLED edges + punch-hole cutout safe inset (>=26px sides!)
+		_safe_left = clampf(float(safe.position.x) * sx + 18.0, 26.0, 110.0)
+		_safe_right = clampf(float(win_sz.x - safe.end.x) * sx + 18.0, 26.0, 110.0)
 		_safe_top = clampf(float(safe.position.y) * sy + 6.0, 6.0, 48.0)
-		_safe_bottom = clampf(float(win_sz.y - safe.end.y) * sy + 10.0, 10.0, 48.0)
+		_safe_bottom = clampf(float(win_sz.y - safe.end.y) * sy + 12.0, 12.0, 48.0)
 	else:
-		_safe_left = 18.0
-		_safe_right = 18.0
+		_safe_left = 26.0
+		_safe_right = 26.0
 		_safe_top = 8.0
 		_safe_bottom = 14.0
 
