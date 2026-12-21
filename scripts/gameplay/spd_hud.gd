@@ -17,6 +17,9 @@ signal role_deploy_configured(role_id: String, spawn_preset: String, mode_preset
 signal setting_changed(key: String, value: Variant)
 signal settings_preset_requested(preset_idx: int)
 signal settings_reset_requested()
+signal mobile_camera_dragged(relative: Vector2)
+signal mobile_guard_changed(held: bool)
+signal mobile_pinch_zoomed(delta: float)
 
 # Unified Taste-Skill 2.6 Sumi-Ink Palette — matte obsidian, 1px slate hairlines, WCAG >=6.8:1 muted text, ONE primary accent (S.P.D. Gold) + semantic Crimson
 const INK_BG        := Color(0.035, 0.043, 0.059, 0.92)
@@ -881,6 +884,8 @@ var _move_pad_visible := false
 var _move_pad_btns: Dictionary = {}
 var _move_pad_mask: int = -1
 var _move_pad_mode_key := ""
+var mobile_controls: SpdMobileControls
+var _mobile_ui_active := false
 static var _virtual_held: Dictionary = {}
 
 
@@ -1033,7 +1038,57 @@ var _last_ov_boss_vis := false
 
 func _ready() -> void:
 	layer = 10
+	_mobile_ui_active = OS.has_feature("android") or OS.has_feature("ios") or OS.has_feature("mobile")
+	for a in OS.get_cmdline_args():
+		if a == "--mobile-ui":
+			_mobile_ui_active = true
+	for a in OS.get_cmdline_user_args():
+		if a == "--mobile-ui":
+			_mobile_ui_active = true
 	_build_ui()
+	mobile_controls = SpdMobileControls.new()
+	mobile_controls.name = "SpdMobileControls"
+	mobile_controls.action_triggered.connect(func(aid: String): qa_action_requested.emit(aid))
+	mobile_controls.guard_held_changed.connect(func(h: bool): mobile_guard_changed.emit(h))
+	mobile_controls.camera_dragged.connect(func(rel: Vector2): mobile_camera_dragged.emit(rel))
+	mobile_controls.pinch_zoomed.connect(func(d: float): mobile_pinch_zoomed.emit(d))
+	add_child(mobile_controls)
+	set_mobile_ui_active(_mobile_ui_active)
+
+
+func is_mobile_ui_active() -> bool:
+	return _mobile_ui_active
+
+
+func set_mobile_ui_active(enabled: bool) -> void:
+	_mobile_ui_active = enabled
+	if mobile_controls != null:
+		mobile_controls.set_mobile_enabled(enabled)
+	if enabled:
+		_move_pad_visible = false
+		if _panel_move_pad != null:
+			_panel_move_pad.visible = false
+		if _panel_skills != null:
+			_panel_skills.visible = false
+		if _rtl_controls_l1 != null:
+			_rtl_controls_l1.visible = false
+		if _rtl_controls_l2 != null:
+			_rtl_controls_l2.visible = false
+		if _lbl_mouse_hint != null:
+			_lbl_mouse_hint.visible = false
+		if _panel_context_dock != null:
+			_panel_context_dock.visible = false
+		if _panel_form_dock != null:
+			_panel_form_dock.visible = false
+		if _panel_fleet_bar != null:
+			_panel_fleet_bar.visible = false
+		if _panel_ops_drawer != null:
+			_panel_ops_drawer.visible = false
+		if _tc_stack != null:
+			_tc_stack.offset_top = 56.0
+	elif _tc_stack != null:
+		_tc_stack.offset_top = 12.0
+	_mark_hud_dirty(2, true)
 
 
 func _mk_label(txt: String, sz: int, col: Color, bold: bool = false, wrap: bool = false) -> Label:
@@ -1173,6 +1228,8 @@ func _input(event: InputEvent) -> void:
 			clear_virtual_keys()
 		return
 	if event is InputEventMouse:
+		if _mobile_ui_active and mobile_controls != null and mobile_controls.is_touch_actively_held():
+			return
 		if _tr_box != null and _tr_box.visible and _tr_box.get_global_rect().has_point((event as InputEventMouse).position):
 			return
 		if not _hud_vp_mouse_entered:
@@ -1187,7 +1244,7 @@ func _input(event: InputEvent) -> void:
 				_hud_vp_last_hover = hov
 				_mark_hud_dirty(1, true)
 		elif event is InputEventMouseButton:
-			if not (event as InputEventMouseButton).pressed and not _virtual_held.is_empty():
+			if not _mobile_ui_active and not (event as InputEventMouseButton).pressed and not _virtual_held.is_empty():
 				clear_virtual_keys()
 			_mark_hud_dirty(2, true)
 			if _hud_cache_vp.is_input_handled():
@@ -5261,6 +5318,26 @@ func update_hud(is_mecha: bool, status: Dictionary, prompt_txt: String, player_p
 
 	# Context-smart labels for Bottom-Left Virtual Movement Pad (only updates on mode change -> 0 allocs!)
 	var mp_mk := "M%d" % int(status.get("form", 0)) if is_mecha else "FOOT"
+	if _mobile_ui_active and mobile_controls != null:
+		if _panel_skills != null and _panel_skills.visible:
+			_panel_skills.visible = false
+		if _panel_move_pad != null and _panel_move_pad.visible:
+			_panel_move_pad.visible = false
+		if _rtl_controls_l1 != null and _rtl_controls_l1.visible:
+			_rtl_controls_l1.visible = false
+		if _rtl_controls_l2 != null and _rtl_controls_l2.visible:
+			_rtl_controls_l2.visible = false
+		var m_mode_key := ""
+		if not is_mecha:
+			if inside_hq or in_live_bridge:
+				m_mode_key = "FOOT_HQ"
+			elif str(status.get("hero_role", "dekamaster")) == "dekared":
+				m_mode_key = "FOOT_DR"
+			else:
+				m_mode_key = "FOOT_DM"
+		else:
+			m_mode_key = "MECHA_%d" % int(status.get("form", 0))
+		mobile_controls.apply_mode(m_mode_key, status)
 	if mp_mk != _move_pad_mode_key and _move_pad_btns.size() >= 9:
 		_move_pad_mode_key = mp_mk
 		var b_q: Button = _move_pad_btns["Q"]
@@ -5345,6 +5422,14 @@ func _process(delta: float) -> void:
 		if _gameplay_hud_root != null:
 			_gameplay_hud_root.modulate.a = lerpf(1.0, 0.55, e_ab)
 	var hud_live := not is_tactical_map_open() and not is_controls_help_open() and not is_role_hub_open() and not is_settings_open() and not is_qa_panel_open() and not _cinema_mode_active
+	if mobile_controls != null:
+		mobile_controls.is_modal_blocked = not hud_live
+		mobile_controls.allow_hub_orbit = is_role_hub_open()
+		var want_mc_vis := _mobile_ui_active and hud_live
+		if mobile_controls.visible != want_mc_vis:
+			mobile_controls.visible = want_mc_vis
+			if not want_mc_vis:
+				mobile_controls.release_all_touches()
 	if hud_live:
 		if _panel_move_pad != null and _panel_move_pad.visible and _move_pad_btns.size() >= 7:
 			var mk := 0

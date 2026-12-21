@@ -188,6 +188,9 @@ func _ready() -> void:
 	hud.setting_changed.connect(_on_setting_changed)
 	hud.settings_preset_requested.connect(_on_settings_preset_requested)
 	hud.settings_reset_requested.connect(_on_settings_reset_requested)
+	hud.mobile_camera_dragged.connect(_on_mobile_camera_dragged)
+	hud.mobile_guard_changed.connect(_on_mobile_guard_changed)
+	hud.mobile_pinch_zoomed.connect(_on_mobile_pinch_zoomed)
 	for d in world.dummies_foot:
 		d.damaged.connect(_on_dummy_damaged)
 	if mecha != null and dekaranger_robo != null:
@@ -3762,6 +3765,8 @@ func _start_full_cinema_showcase() -> void:
 
 
 func _set_mouse_capture(captured: bool) -> void:
+	if captured and hud != null and hud.is_mobile_ui_active():
+		return
 	mouse_captured = captured
 	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED if captured else Input.MOUSE_MODE_VISIBLE)
 	if not captured:
@@ -3769,6 +3774,59 @@ func _set_mouse_capture(captured: bool) -> void:
 			player.set_guard_held(false)
 		if dekamachine_hangar != null:
 			dekamachine_hangar.set_patgyror_shield_held(false)
+
+
+func _on_mobile_camera_dragged(relative: Vector2) -> void:
+	if _role_hub_active:
+		if _role_auto_orbit:
+			_role_auto_orbit = false
+			_sync_role_hub_toolbar()
+		_role_orbit_yaw -= relative.x * 0.0085
+		_role_orbit_pitch = clampf(_role_orbit_pitch + relative.y * 0.0045, -0.18, 0.36)
+		return
+	if mecha != null and mecha.is_film_transform_active():
+		if mecha.is_film_transform_orbit_mode():
+			mecha.handle_film_transform_orbit(relative)
+		return
+	var look_rel := relative * (settings_mgr.mouse_sensitivity if settings_mgr != null else 1.0)
+	if settings_mgr != null and settings_mgr.invert_y:
+		look_rel.y = -look_rel.y
+	if (in_5squad_drive or in_patgyror_flight) and dekamachine_hangar != null:
+		dekamachine_hangar.handle_mouse_look(look_rel)
+	elif in_dekaranger_robo and dekaranger_robo != null:
+		dekaranger_robo.handle_mouse_look(look_rel)
+	elif in_mecha and mecha != null:
+		mecha.handle_mouse_motion(look_rel)
+	elif player != null:
+		player.handle_mouse_motion(look_rel)
+
+
+func _on_mobile_guard_changed(held: bool) -> void:
+	if in_patgyror_flight and dekamachine_hangar != null:
+		dekamachine_hangar.set_patgyror_shield_held(held)
+	elif in_dekaranger_robo or in_5squad_drive:
+		SpdHud.set_vkey_held(KEY_SHIFT, held)
+	elif in_mecha and mecha != null:
+		mecha.set_rmb_held(held)
+	elif player != null:
+		if held and not player.weapon_drawn:
+			player.trigger_secondary_flourish()
+		else:
+			player.set_guard_held(held)
+
+
+func _on_mobile_pinch_zoomed(delta: float) -> void:
+	if _role_hub_active:
+		_role_orbit_dist = clampf(_role_orbit_dist + delta * 0.25, 2.25, 4.95)
+		return
+	if (in_5squad_drive or in_patgyror_flight) and dekamachine_hangar != null:
+		dekamachine_hangar.handle_mouse_zoom(delta)
+	elif in_dekaranger_robo and dekaranger_robo != null:
+		dekaranger_robo.handle_mouse_zoom(delta * 4.0)
+	elif in_mecha and mecha != null:
+		mecha.handle_zoom(delta * 0.5)
+	elif player != null:
+		player.handle_zoom(delta * 0.4)
 
 
 func _apply_hero_role(role_id: String) -> void:
