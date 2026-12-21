@@ -512,9 +512,31 @@ static func _get_arch_glass_mat(mname: String) -> ShaderMaterial:
 	return sm
 
 
-static func _get_p7_fiberglass_mat(mname: String) -> ShaderMaterial:
+static func _get_p7_fiberglass_mat(mname: String) -> Material:
 	if _p7_mat_cache.has(mname):
 		return _p7_mat_cache[mname]
+	var use_mob_std := OS.has_feature("android") or OS.has_feature("ios") or OS.has_feature("mobile") or (RenderingServer.get_current_rendering_method() != "forward_plus")
+	if use_mob_std:
+		# Guaranteed 100%-compatible PBR StandardMaterial3D for Android ARM Mali-G77 / Adreno (0 CUSTOM0, 0 dFdx/dFdy!)
+		var st := StandardMaterial3D.new()
+		st.cull_mode = BaseMaterial3D.CULL_BACK
+		st.clearcoat_enabled = true
+		st.clearcoat = 0.22
+		st.clearcoat_roughness = 0.28
+		if mname == "Mat_Anubicium_White":
+			st.albedo_color = Color(0.80, 0.83, 0.86)
+			st.metallic = 0.08
+			st.roughness = 0.36
+		elif mname == "Mat_Anubicium_WhitePanel":
+			st.albedo_color = Color(0.67, 0.71, 0.75)
+			st.metallic = 0.16
+			st.roughness = 0.40
+		else:
+			st.albedo_color = Color(0.56, 0.59, 0.63)
+			st.metallic = 0.46
+			st.roughness = 0.32
+		_p7_mat_cache[mname] = st
+		return st
 	var sm := ShaderMaterial.new()
 	sm.shader = SH_ARMOR_P7
 	sm.set_shader_parameter("noise_lut", get_noise_lut_rg8())

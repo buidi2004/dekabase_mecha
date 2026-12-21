@@ -1088,6 +1088,8 @@ func set_mobile_ui_active(enabled: bool) -> void:
 			_btn_extra_skills.visible = false
 		if _panel_extra_skills != null:
 			_panel_extra_skills.visible = false
+		if _panel_ctrl != null:
+			_panel_ctrl.visible = false
 		if _hud_cache_rect != null:
 			# Normal alpha blend avoids corrupted dark premult text on Android Mali-G77 Vulkan!
 			_hud_cache_rect.material = null

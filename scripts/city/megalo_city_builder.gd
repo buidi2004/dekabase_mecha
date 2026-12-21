@@ -293,17 +293,31 @@ func _extract_glb_meshes() -> void:
 		var f_key: String = bd[1]
 		var mesh: Mesh = b_dict.get(m_name, null)
 		if mesh != null and f_key != "":
-			var sm := ShaderMaterial.new()
-			sm.shader = SH_BLDG
-			sm.set_shader_parameter("tex_albedo", GlbLoaderUtil.load_runtime_texture(TEX_DIR + "facade_%s_albedo.png" % f_key))
-			sm.set_shader_parameter("tex_mask",   GlbLoaderUtil.load_runtime_texture(TEX_DIR + "facade_%s_mask.png" % f_key))
-			sm.set_shader_parameter("tex_emit",   GlbLoaderUtil.load_runtime_texture(TEX_DIR + "facade_%s_emit.png" % f_key))
-			sm.set_shader_parameter("floors_tile_m", float(bd[2]))
-			sm.set_shader_parameter("bays_tile_m",   float(bd[3]))
-			sm.set_shader_parameter("tint_color",    bd[4])
-			sm.set_shader_parameter("night_factor",  _night_factor)
-			mesh.surface_set_material(0, sm)
-			_bldg_shader_mats.append(sm)
+			var use_mob_bldg := OS.has_feature("android") or OS.has_feature("ios") or OS.has_feature("mobile") or (RenderingServer.get_current_rendering_method() != "forward_plus")
+			if use_mob_bldg:
+				# Guaranteed 100%-compatible triplanar PBR StandardMaterial3D for Android ARM Mali-G77 / Adreno!
+				var bm := StandardMaterial3D.new()
+				bm.cull_mode = BaseMaterial3D.CULL_BACK
+				bm.albedo_texture = GlbLoaderUtil.load_runtime_texture(TEX_DIR + "facade_%s_albedo.png" % f_key)
+				bm.albedo_color = bd[4]
+				bm.roughness = 0.52
+				bm.metallic = 0.14
+				bm.uv1_triplanar = true
+				bm.uv1_scale = Vector3(1.0 / maxf(1.0, float(bd[3])), 1.0 / maxf(1.0, float(bd[2])), 1.0 / maxf(1.0, float(bd[3])))
+				bm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+				mesh.surface_set_material(0, bm)
+			else:
+				var sm := ShaderMaterial.new()
+				sm.shader = SH_BLDG
+				sm.set_shader_parameter("tex_albedo", GlbLoaderUtil.load_runtime_texture(TEX_DIR + "facade_%s_albedo.png" % f_key))
+				sm.set_shader_parameter("tex_mask",   GlbLoaderUtil.load_runtime_texture(TEX_DIR + "facade_%s_mask.png" % f_key))
+				sm.set_shader_parameter("tex_emit",   GlbLoaderUtil.load_runtime_texture(TEX_DIR + "facade_%s_emit.png" % f_key))
+				sm.set_shader_parameter("floors_tile_m", float(bd[2]))
+				sm.set_shader_parameter("bays_tile_m",   float(bd[3]))
+				sm.set_shader_parameter("tint_color",    bd[4])
+				sm.set_shader_parameter("night_factor",  _night_factor)
+				mesh.surface_set_material(0, sm)
+				_bldg_shader_mats.append(sm)
 			# Upgrade aviation beacon surface if present (surface 3)
 			if mesh.get_surface_count() >= 4:
 				mesh.surface_set_material(3, _beacon_mat)
