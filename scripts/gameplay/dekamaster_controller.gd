@@ -528,7 +528,7 @@ func _load_character_glb() -> void:
 			"melee": ["AN_DekaRed_Melee_Combo", false],
 			"sword_draw": ["AN_DekaRed_Gun_Draw", false],
 			"sword_flourish": ["AN_DekaRed_Gun_Flourish", false],
-			"sword_slash": ["AN_DekaRed_Gun_Shoot_Combo", false],
+			"sword_slash": ["AN_DekaRed_Burst_Barrage", false],
 			"emergency_henshin": ["AN_DekaRed_Emergency_Henshin", false],
 			"judgement_time": ["AN_DekaRed_Judgement_Time", false],
 			"vega_impulse": ["AN_DekaRed_Hybrid_Magnum", false],
@@ -544,8 +544,8 @@ func _load_character_glb() -> void:
 			"iaido_blink": ["AN_DekaRed_QuickDraw_Blink", false],
 			"hyakunin_chain5": ["AN_DekaRed_Hyakunin_Chain5", false],
 			"laser_deflect_tri": ["AN_DekaRed_Deflect_Tri", false],
-			"rising_fang": ["AN_DekaRed_Burst_Barrage", false],
-			"rising_fang_upper": ["AN_DekaRed_Rising_Fang", false],
+			"rising_fang": ["AN_DekaRed_Rising_Fang", false],
+			"rising_fang_upper": ["AN_DekaRed_Burst_Barrage", false],
 			"spin_back_slash": ["AN_DekaRed_BackSpin_Shot", false],
 			"cross_x_exec": ["AN_DekaRed_CrossFire_X", false],
 			"tactical_dodge": ["AN_DekaRed_Tactical_Dodge", false],
@@ -1622,7 +1622,7 @@ func set_guard_held(held: bool) -> void:
 
 
 func trigger_primary_attack() -> void:
-	if not is_active or _is_busy_combat():
+	if not is_active or (_is_busy_combat() and not _can_skill_cancel()):
 		return
 	guard_held = false
 	# Aerial Helm Breaker when jumping!
@@ -1672,7 +1672,7 @@ func trigger_primary_attack() -> void:
 
 
 func trigger_iaido_blink_slash() -> void:
-	if not is_active or _is_busy_combat(): return
+	if not is_active or (_is_busy_combat() and not _can_skill_cancel()): return
 	if _iaido_cd > 0.05:
 		voice_line_triggered.emit("D-MAGNUM 01 & 02" if is_dekared() else "D-SWORD VEGA", "%s đang hồi (%.1fs)!" % ["Quick-Draw Snap Shot" if is_dekared() else "Nhất Kích Cư Hợp Trảm", _iaido_cd])
 		return
@@ -1696,7 +1696,7 @@ func trigger_iaido_blink_slash() -> void:
 
 
 func trigger_rising_vega_fang() -> void:
-	if not is_active or _is_busy_combat(): return
+	if not is_active or (_is_busy_combat() and not _can_skill_cancel()): return
 	if _rising_cd > 0.05:
 		voice_line_triggered.emit("D-MAGNUM 01 & 02" if is_dekared() else "D-SWORD VEGA", "%s đang hồi (%.1fs)!" % ["Akimbo Rapid Burst" if is_dekared() else "Thượng Trảm Vega Fang", _rising_cd])
 		return
@@ -1716,7 +1716,7 @@ func trigger_rising_vega_fang() -> void:
 
 
 func trigger_spinning_back_slash() -> void:
-	if not is_active or _is_busy_combat(): return
+	if not is_active or (_is_busy_combat() and not _can_skill_cancel()): return
 	if _spin_back_cd > 0.05:
 		voice_line_triggered.emit("D-MAGNUM 01 & 02" if is_dekared() else "D-SWORD VEGA", "%s đang hồi (%.1fs)!" % ["Back-Spin Gun Sweep" if is_dekared() else "Hồi Toàn Bối Trảm", _spin_back_cd])
 		return
@@ -1734,7 +1734,7 @@ func trigger_spinning_back_slash() -> void:
 
 
 func trigger_cross_x_execution() -> void:
-	if not is_active or _is_busy_combat(): return
+	if not is_active or (_is_busy_combat() and not _can_skill_cancel()): return
 	if _cross_x_cd > 0.05:
 		voice_line_triggered.emit("D-MAGNUM 01 & 02" if is_dekared() else "D-SWORD VEGA", "%s đang hồi (%.1fs)!" % ["Cross-Fire Magnum X" if is_dekared() else "Thập Tự Phán Quyết Cross-X", _cross_x_cd])
 		return
@@ -1776,6 +1776,14 @@ func trigger_tactical_dodge() -> void:
 	_enter_action(ActionState.TACTICAL_DODGE, "tactical_dodge", 1.04, "LÁCH BƯỚC NÉ ĐÒN!")
 
 
+func _can_skill_cancel() -> bool:
+	if _action_duration <= 0.15:
+		return false
+	if state in [ActionState.JUDGEMENT_TIME, ActionState.VEGA_IMPULSE, ActionState.EMERGENCY_HENSHIN, ActionState.HIT_STAGGER]:
+		return false
+	return (_action_timer / _action_duration) >= 0.60
+
+
 func _can_dodge_cancel() -> bool:
 	if state in [ActionState.JUDGEMENT_TIME, ActionState.VEGA_IMPULSE, ActionState.EMERGENCY_HENSHIN, ActionState.TACTICAL_DODGE, ActionState.PHANTOM_DASH]:
 		return false
@@ -1801,7 +1809,7 @@ func trigger_secondary_flourish() -> void:
 
 
 func trigger_whirlwind() -> void:
-	if not is_active or _is_busy_combat():
+	if not is_active or (_is_busy_combat() and not _can_skill_cancel()):
 		return
 	if _whirlwind_cd > 0.05:
 		voice_line_triggered.emit("D-MAGNUM 01 & 02" if is_dekared() else "D-SWORD VEGA", "%s đang hồi (%.1fs)!" % ["Gun-Kata 360°" if is_dekared() else "Bách Nhân Trảm 360°", _whirlwind_cd])
@@ -2155,6 +2163,9 @@ func _physics_process(delta: float) -> void:
 	if state == ActionState.TALK and input_vec.length() > 0.1:
 		state = ActionState.MOVE
 
+	if guard_held and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		set_guard_held(false)
+
 	if _is_busy_combat() or state == ActionState.TALK:
 		var anim_spd := 1.22 if _speed_buff_timer > 0.0 else 1.0
 		_action_timer += delta * anim_spd
@@ -2229,8 +2240,6 @@ func _physics_process(delta: float) -> void:
 				set_drawn_sword_guard_pose()
 			else:
 				_play_clip("idle", 0.16)
-	if guard_held and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
-		set_guard_held(false)
 	elif state == ActionState.GUARD_PARRY and guard_held:
 		velocity.x = lerpf(velocity.x, 0.0, clampf(delta * 12.0, 0.0, 1.0))
 		velocity.z = lerpf(velocity.z, 0.0, clampf(delta * 12.0, 0.0, 1.0))
@@ -2403,15 +2412,21 @@ func _process_combat_hitboxes(_delta: float) -> void:
 			if sfx:
 				if is_dekared(): sfx.play_sfx("dr_slide_click", -2.5, 0.03, 1.06)
 				else: sfx.play_sfx("sword_draw", -1.5, 0.02)
+			var dr_col := Color(1.0, 0.28, 0.16) if is_dekared() else Color(0.22, 0.94, 1.0)
+			_spawn_spark_burst(global_position + Vector3(0.0, 1.22, 0.0) - global_transform.basis.z * 0.45, dr_col, 0.85)
+			_spawn_ring_vfx(global_position + Vector3(0.0, 1.15, 0.0), dr_col, 2.6, 0.34)
 	elif state == ActionState.VICTORY_SHEATH:
 		if _act_cue_once("sheath_flourish", 0.65 if is_dekared() else 0.85):
 			if sfx:
 				if is_dekared(): sfx.play_sfx("dr_gun_spin", -3.5, 0.03, 1.02)
 				else: sfx.play_sfx("phantom_dash", -8.0, 0.03, 1.24)
+			var sh_col := Color(1.0, 0.72, 0.22) if is_dekared() else Color(0.32, 0.92, 1.0)
+			_spawn_ring_vfx(global_position + Vector3(0.0, 1.12, 0.0), sh_col, 2.4, 0.32)
 		if _act_cue_once("sheath_lock", 1.02 if is_dekared() else 1.15):
 			if sfx:
 				if is_dekared(): sfx.play_sfx("dr_holster_sheath", -1.8, 0.02)
 				else: sfx.play_sfx("sword_sheath", -1.5, 0.02)
+			_spawn_spark_burst(global_position + Vector3(0.0, 0.98, 0.0) + global_transform.basis.x * 0.22, Color(1.0, 0.92, 0.62), 0.72)
 	elif state == ActionState.EMERGENCY_HENSHIN:
 		if _act_cue_once("henshin_lid_flash", 0.28):
 			if sfx:
@@ -2433,25 +2448,33 @@ func _process_combat_hitboxes(_delta: float) -> void:
 			if sfx:
 				if is_dekared(): sfx.play_sfx("dr_gun_spin", -3.0, 0.03, 1.05)
 				else: sfx.play_sfx("sword_slash", -4.0, 0.03, 1.12)
+			var fl_col := Color(1.0, 0.28, 0.16) if is_dekared() else Color(0.18, 0.92, 1.0)
+			_spawn_ring_vfx(global_position + Vector3(0.0, 1.18, 0.0), fl_col, 3.6, 0.38)
 		if _act_cue_once("flourish_guard_snap", t_snap):
 			if sfx:
 				if is_dekared(): sfx.play_sfx("dr_slide_click", -4.0, 0.02, 1.02)
 				else: sfx.play_sfx("sword_sheath", -7.5, 0.02, 1.24)
+			_spawn_spark_burst(global_position + Vector3(0.0, 1.26, 0.0) - global_transform.basis.z * 0.48, Color(1.0, 0.96, 0.78), 0.78)
 	elif state == ActionState.ROLLCALL:
 		if _act_cue_once("rollcall_pose", 0.85):
 			if sfx:
 				if is_dekared(): sfx.play_sfx("dr_gun_spin", -4.0, 0.02, 1.04)
 				else: sfx.play_sfx("sword_draw", -5.5, 0.0)
+			var rc_col := Color(1.0, 0.22, 0.14) if is_dekared() else Color(0.20, 0.92, 1.0)
+			_spawn_ring_vfx(global_position + Vector3(0.0, 1.16, 0.0), rc_col, 3.6, 0.42)
+			_spawn_spark_burst(global_position + Vector3(0.0, 1.25, 0.0) - global_transform.basis.z * 0.35, rc_col, 0.95)
 	elif state == ActionState.TACTICAL_DODGE:
 		if _act_cue_once("dodge_plant", 0.76):
 			if sfx:
 				if is_dekared(): sfx.play_sfx("dr_boot_skid", -5.5, 0.04, 1.10 if on_hq_metal_floor else 0.96)
 				else: sfx.play_sfx("dm_land", -8.5, 0.04, 1.12 if on_hq_metal_floor else 0.94)
+			_spawn_ring_vfx(global_position + Vector3(0.0, 0.55, 0.0), Color(1.0, 0.38, 0.20) if is_dekared() else Color(0.24, 0.88, 1.0), 2.1, 0.28)
 	elif state == ActionState.PHANTOM_DASH:
 		if _act_cue_once("dash_stop", 0.46):
 			if sfx:
 				if is_dekared(): sfx.play_sfx("dr_boot_skid", -6.5, 0.04, 1.12 if on_hq_metal_floor else 0.98)
 				else: sfx.play_sfx("dm_land", -10.5, 0.04, 1.14 if on_hq_metal_floor else 0.96)
+			_spawn_ring_vfx(global_position + Vector3(0.0, 0.55, 0.0), Color(1.0, 0.28, 0.16) if is_dekared() else Color(0.20, 0.92, 1.0), 2.3, 0.28)
 	elif state == ActionState.LASER_DEFLECT_TRI:
 		if not is_dekared():
 			if _act_cue_once("deflect_sweep_2", 0.36):
@@ -2470,6 +2493,10 @@ func _process_combat_hitboxes(_delta: float) -> void:
 			if i < _hit_windows_fired.size() and not _hit_windows_fired[i] and t >= w[0] and t <= w[1]:
 				_hit_windows_fired[i] = true
 				if sfx: sfx.play_sfx("melee_strike", -2.5)
+				var m_col := Color(1.0, 0.32, 0.16) if is_dekared() else Color(0.24, 0.92, 1.0)
+				var hit_pt := global_position + Vector3(0.0, 1.24 if i < 2 else 1.02, 0.0) - global_transform.basis.z * 0.92
+				_spawn_spark_burst(hit_pt, m_col, 1.15 if i == 2 else 0.82)
+				_spawn_ring_vfx(global_position + Vector3(0.0, 1.14, 0.0), m_col, 3.6 if i == 2 else 2.5, 0.30)
 				_check_strike_cone(w[4], w[2], w[3], false)
 	elif state == ActionState.SWORD_SLASH:
 		if is_dekared():
@@ -2491,6 +2518,8 @@ func _process_combat_hitboxes(_delta: float) -> void:
 						sfx.play_sfx("sword_slash_heavy" if i == 2 else "sword_slash", -2.0)
 						if i == 2: sfx.play_voice("vo_dm_effort", -2.0, false)
 					_trigger_slash_arc(i == 2, -32.0 if i == 0 else (24.0 if i == 1 else 86.0))
+					if i == 2:
+						_fire_vega_sword_shot(130.0, "VEGA LASER SLASH!", 30.0, 0.0, Color(0.18, 0.94, 1.0))
 					_check_strike_cone(w[4], w[2], w[3], true)
 	elif state == ActionState.WHIRLWIND:
 		var wins := _WINS_WHIRL_DR if is_dekared() else _WINS_WHIRL_DM
@@ -2508,7 +2537,8 @@ func _process_combat_hitboxes(_delta: float) -> void:
 				else:
 					if sfx: sfx.play_sfx("sword_slash_heavy", -1.0 if i == 0 else -1.2, 0.04, 1.00 if i == 0 else 1.08)
 					_spawn_ring_vfx(global_position + Vector3(0.0, 1.15, 0.0), Color(1.0, 0.24, 0.18) if i == 1 else Color(0.20, 0.90, 1.0), 4.8, 0.35)
-					_check_strike_360(4.8, w[2], w[3])
+					_fire_gun_kata_radial_burst(6, float(i) * 30.0, 0.24)
+					_check_strike_360(6.2, w[2], w[3])
 		if _act_cue_once("whirlwind_flourish", 1.32):
 			if sfx:
 				if is_dekared(): sfx.play_sfx("dr_slide_click", -3.5, 0.03, 1.04)
@@ -2554,6 +2584,8 @@ func _process_combat_hitboxes(_delta: float) -> void:
 					else:
 						_trigger_slash_arc(false, -46.0, 0, 0.36)
 						_trigger_slash_arc(true, 46.0, 1, 0.36)
+						_fire_vega_sword_shot(145.0, "CROSS-X VEGA BEAM L!", 32.0, -7.0, Color(0.18, 0.94, 1.0))
+						_fire_vega_sword_shot(145.0, "CROSS-X VEGA BEAM R!", 32.0,  7.0, Color(1.0, 0.80, 0.22))
 						_spawn_spark_burst(global_position + Vector3(0.0, 1.24, 0.0) - global_transform.basis.z * 1.45, Color(1.0, 0.84, 0.24), 1.35)
 					_check_strike_cone(w[4], w[2], w[3], true)
 	elif state in [ActionState.IAIDO_BLINK, ActionState.RISING_FANG, ActionState.SWORD_THRUST, ActionState.PARRY_RIPOSTE]:
@@ -2574,6 +2606,8 @@ func _process_combat_hitboxes(_delta: float) -> void:
 						sfx.play_voice("vo_dm_effort", -1.5, false)
 				var roll_a := 8.0 if state == ActionState.IAIDO_BLINK else (84.0 if state == ActionState.RISING_FANG else (0.0 if state == ActionState.SWORD_THRUST else -36.0))
 				_trigger_slash_arc(true, roll_a)
+				var beam_c := Color(1.0, 0.26, 0.16) if state == ActionState.IAIDO_BLINK else (Color(1.0, 0.82, 0.24) if state == ActionState.RISING_FANG else Color(0.18, 0.94, 1.0))
+				_fire_vega_sword_shot(140.0, _combo_step_label, 34.0, 0.0, beam_c)
 				_check_strike_cone(4.2, 185.0, _combo_step_label, true)
 	elif state == ActionState.SPIN_BACK_SLASH:
 		if _hit_windows_fired.size() > 0 and not _hit_windows_fired[0] and t >= (0.42 if is_dekared() else 0.78):
@@ -2586,13 +2620,18 @@ func _process_combat_hitboxes(_delta: float) -> void:
 			else:
 				if sfx: sfx.play_sfx("sword_slash_heavy", -1.2, 0.03)
 				_spawn_ring_vfx(global_position + Vector3(0.0, 1.15, 0.0), Color(0.24, 0.92, 1.0), 4.4, 0.35)
-				_check_strike_360(4.4, 155.0, "HỒI TOÀN BỐI TRẢM!")
+				_fire_gun_kata_radial_burst(8, 22.5, 0.24)
+				_check_strike_360(5.8, 155.0, "HỒI TOÀN BỐI TRẢM!")
 	elif state == ActionState.UNARMED_ROUNDHOUSE:
 		for i in _WINS_ROUNDHOUSE.size():
 			var w: Array = _WINS_ROUNDHOUSE[i]
 			if i < _hit_windows_fired.size() and not _hit_windows_fired[i] and t >= w[0] and t <= w[1]:
 				_hit_windows_fired[i] = true
 				if sfx: sfx.play_sfx("melee_strike", -2.0)
+				var rh_col := Color(1.0, 0.28, 0.14) if is_dekared() else Color(0.22, 0.92, 1.0)
+				var kick_pt := global_position + Vector3(0.0, 1.16, 0.0) - global_transform.basis.z * 1.05
+				_spawn_spark_burst(kick_pt, Color(1.0, 0.88, 0.32) if i == 2 else rh_col, 1.25 if i == 2 else 0.88)
+				_spawn_ring_vfx(global_position + Vector3(0.0, 1.15, 0.0), rh_col, 4.4 if i == 2 else 3.0, 0.34)
 				_check_strike_cone(w[4], w[2], w[3], false)
 
 
@@ -2910,7 +2949,7 @@ func _spawn_magnum_tracer(from_pos: Vector3, to_pos: Vector3, col: Color, radius
 	var ref_x := Vector3.RIGHT if absf(up_v.dot(Vector3.UP)) > 0.95 else Vector3.UP
 	var bx := ref_x.cross(up_v).normalized()
 	var bz := bx.cross(up_v).normalized()
-	beam.global_basis = Basis(bx, up_v, bz).scaled(Vector3(radius, dist, radius))
+	beam.global_basis = Basis(bx, up_v, bz).scaled_local(Vector3(radius, dist, radius))
 	beam.visible = true
 	entry["life"] = maxf(0.02, life)
 	entry["t"] = maxf(0.02, life)
@@ -2953,7 +2992,48 @@ func _fire_magnum_shot(is_right: bool, dmg: float, atk_name: String) -> void:
 			vega_gauge = minf(100.0, vega_gauge + 14.0)
 			_spawn_spark_burst(hit_end, col, 1.15)
 			if sfx: sfx.play_sfx("hit_spark", -2.5)
-	_spawn_magnum_tracer(muzzle, hit_end, col, 0.044, 0.15)
+	_spawn_spark_burst(muzzle, col, 0.72)
+	_spawn_magnum_tracer(muzzle, hit_end, col, 0.068, 0.24)
+	_spawn_magnum_tracer(muzzle, hit_end, Color(1.0, 1.0, 1.0), 0.026, 0.18)
+
+
+func _fire_vega_sword_shot(dmg: float, atk_name: String, max_range: float = 32.0, yaw_off_deg: float = 0.0, col: Color = Color(0.18, 0.94, 1.0)) -> void:
+	## Canon Tokusou Sentai Dekaranger D-Sword Vega ranged energy bolt / crescent laser beam!
+	var fwd := -global_transform.basis.z
+	if absf(yaw_off_deg) > 0.01:
+		fwd = (Basis(Vector3.UP, deg_to_rad(yaw_off_deg)) * fwd).normalized()
+	var muzzle := global_position + Vector3(0.0, 1.28, 0.0) + fwd * 0.95
+	if _sword_attach != null and is_instance_valid(_sword_attach):
+		muzzle = _sword_attach.global_position + fwd * 0.45
+	_trigger_impact_flash(muzzle, col, 4.4)
+	_spawn_spark_burst(muzzle, col, 0.88)
+
+	var best_t: Node3D = null
+	var best_dist := max_range
+	var aim_dir := fwd
+	if absf(yaw_off_deg) < 0.5 and is_instance_valid(lock_target) and lock_target.get("is_ko") != true:
+		var lt_d := (lock_target.global_position + Vector3(0.0, 1.2, 0.0)) - muzzle
+		if lt_d.length() <= max_range + 4.0:
+			aim_dir = lt_d.normalized()
+	for t in _get_all_combat_targets():
+		var tp := t.global_position + Vector3(0.0, 1.22, 0.0)
+		var rel := tp - muzzle
+		var d := rel.length()
+		if d <= best_dist and d > 0.5 and aim_dir.dot(rel.normalized()) > 0.78:
+			best_dist = d
+			best_t = t
+
+	var hit_end := muzzle + aim_dir * max_range
+	if best_t != null:
+		hit_end = best_t.global_position + Vector3(0.0, 1.22, 0.0)
+		var final_dmg := dmg * _guilty_mult_for(best_t)
+		if best_t.has_method("apply_hit") and best_t.apply_hit(final_dmg, hit_end, aim_dir, atk_name):
+			vega_gauge = minf(100.0, vega_gauge + 12.0)
+			_spawn_spark_burst(hit_end, col, 1.25)
+			if sfx: sfx.play_sfx("hit_spark", -2.2)
+	# 2-layer crisp studio energy beam (white-hot core + saturated cyan/gold/crimson outer aura)
+	_spawn_magnum_tracer(muzzle, hit_end, col, 0.088, 0.26)
+	_spawn_magnum_tracer(muzzle, hit_end, Color(1.0, 1.0, 1.0), 0.032, 0.20)
 
 
 func _fire_gun_kata_radial_burst(count: int, yaw_off_deg: float, dur: float = 0.22) -> void:

@@ -14,6 +14,8 @@ extends Node3D
 
 const GLB_SKYSCRAPERS := "res://assets/models/city/neo_city_skyscrapers.glb"
 const GLB_CYBERCORE   := "res://assets/models/city/neo_city_cybercore.glb"
+const GLB_KB3D_BLDGS  := "res://assets/models/city/kb3d_neocity_buildings.glb"
+const GLB_KB3D_PROPS  := "res://assets/models/city/kb3d_neocity_props.glb"
 const SH_GROUND       := preload("res://shaders/megalo_ground.gdshader")
 const SH_BEAM         := preload("res://shaders/searchlight_beam.gdshader")
 const TEX_CITY_DIR    := "res://assets/textures/city/"
@@ -557,8 +559,11 @@ func _build_grand_neon_avenue_and_arches() -> void:
 
 
 func _build_cybercore_downtown_blocks() -> void:
-	## Hero Neo-Tokyo Cyberpunk Downtown Blocks (`neo_city_cybercore.glb`, cleaned from CyberCity_2099_V2!)
-	## Flanking BOTH sides of the Grand 100m Neon Boulevard (strictly clear of HQ Apron & Boss Arena!).
+	## Hero Neo-Tokyo Downtown Blocks: prefers user's KitBash3D Mini Kit: Neo City (`kb3d_neocity_buildings.glb`)
+	## with instanced GPU MultiMesh + exact Layer-1 colliders + street-level kiosks (`kb3d_neocity_props.glb`).
+	## Falls back to `neo_city_cybercore.glb` if the KitBash3D GLB is absent.
+	if _try_build_kb3d_neocity_district():
+		return
 	if not ResourceLoader.exists(GLB_CYBERCORE) and not FileAccess.file_exists(GLB_CYBERCORE) and not FileAccess.file_exists(ProjectSettings.globalize_path(GLB_CYBERCORE)):
 		return
 	var proto := GlbLoaderUtil.load_glb_scene(GLB_CYBERCORE, false)
@@ -622,6 +627,174 @@ func _build_cybercore_downtown_blocks() -> void:
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		core_root.add_child(mmi)
+
+
+func _try_build_kb3d_neocity_district() -> bool:
+	var has_glb := ResourceLoader.exists(GLB_KB3D_BLDGS) or FileAccess.file_exists(GLB_KB3D_BLDGS) or FileAccess.file_exists(ProjectSettings.globalize_path(GLB_KB3D_BLDGS))
+	if not has_glb:
+		return false
+	var proto := GlbLoaderUtil.load_glb_scene(GLB_KB3D_BLDGS, false)
+	if proto == null:
+		return false
+
+	var mesh_map: Dictionary = {}
+	var aabb_map: Dictionary = {}
+	for pmi in GlbLoaderUtil.find_all_meshes(proto):
+		if pmi.mesh == null:
+			continue
+		var key: String = pmi.name
+		mesh_map[key] = {"mesh": pmi.mesh, "xf": pmi.transform}
+		aabb_map[key] = pmi.mesh.get_aabb()
+	proto.queue_free()
+	if mesh_map.is_empty():
+		return false
+
+	var root := Node3D.new()
+	root.name = "NeoCity_KB3D_Downtown"
+	add_child(root)
+
+	var col_body := StaticBody3D.new()
+	col_body.name = "NeoKB3D_BlockColliders_L1"
+	col_body.collision_layer = 1
+	col_body.collision_mask = 0
+	root.add_child(col_body)
+
+	# [mesh_key, position, yaw_deg, uniform_scale]
+	# Strictly clear of Grand Avenue X in [-50..+50], Monorail X=±58m, sidewalk X=±66m, and HQ pad Z in [-42..+60]!
+	var placements: Array = [
+		# --- West Frontage Row (facing East onto Grand Neon Avenue) ---
+		["KB3D_BldgMD_A", Vector3(-92.0,  0.0,  -56.0),  90.0, 1.15],
+		["KB3D_BldgLG_C", Vector3(-106.0, 0.0, -108.0),  90.0, 1.00],
+		["KB3D_BldgMD_C", Vector3(-100.0, 0.0, -178.0),  90.0, 1.05],
+		["KB3D_BldgLG_A", Vector3(-124.0, 0.0, -258.0),  90.0, 1.05],
+		["KB3D_BldgLG_B", Vector3(-116.0, 0.0, -352.0),  90.0, 1.00],
+		["KB3D_BldgMD_B", Vector3(-96.0,  0.0, -432.0),  90.0, 1.15],
+		["KB3D_BldgLG_C", Vector3(-108.0, 0.0, -500.0),  90.0, 0.92],
+		# --- East Frontage Row (facing West onto Grand Neon Avenue) ---
+		["KB3D_BldgMD_A", Vector3( 92.0,  0.0,  -56.0), -90.0, 1.15],
+		["KB3D_BldgLG_C", Vector3( 106.0, 0.0, -108.0), -90.0, 1.00],
+		["KB3D_BldgMD_C", Vector3( 100.0, 0.0, -178.0), -90.0, 1.05],
+		["KB3D_BldgLG_A", Vector3( 124.0, 0.0, -258.0), -90.0, 1.05],
+		["KB3D_BldgLG_B", Vector3( 116.0, 0.0, -352.0), -90.0, 1.00],
+		["KB3D_BldgMD_B", Vector3( 96.0,  0.0, -432.0), -90.0, 1.15],
+		["KB3D_BldgLG_C", Vector3( 108.0, 0.0, -500.0), -90.0, 0.92],
+		# --- Secondary Mid-Depth Skyline Flanks (rich layered KitBash3D silhouette) ---
+		["KB3D_BldgLG_B", Vector3(-210.0, 0.0, -135.0), 180.0, 1.05],
+		["KB3D_BldgMD_C", Vector3(-205.0, 0.0, -230.0),  90.0, 1.12],
+		["KB3D_BldgLG_A", Vector3(-225.0, 0.0, -330.0),   0.0, 1.00],
+		["KB3D_BldgLG_C", Vector3(-210.0, 0.0, -445.0),  90.0, 1.10],
+		["KB3D_BldgLG_B", Vector3( 210.0, 0.0, -135.0),   0.0, 1.05],
+		["KB3D_BldgMD_C", Vector3( 205.0, 0.0, -230.0), -90.0, 1.12],
+		["KB3D_BldgLG_A", Vector3( 225.0, 0.0, -330.0), 180.0, 1.00],
+		["KB3D_BldgLG_C", Vector3( 210.0, 0.0, -445.0), -90.0, 1.10],
+		# --- Far North Avenue Terminator (dramatic skyscraper backdrop behind Boss Arena) ---
+		["KB3D_BldgLG_B", Vector3(-165.0, 0.0, -610.0),   0.0, 1.15],
+		["KB3D_BldgLG_B", Vector3( 165.0, 0.0, -610.0), 180.0, 1.15],
+		["KB3D_BldgLG_C", Vector3( -78.0, 0.0, -645.0),   0.0, 1.12],
+		["KB3D_BldgLG_C", Vector3(  78.0, 0.0, -645.0), 180.0, 1.12],
+	]
+
+	var xfs_by_key: Dictionary = {}
+	for k in mesh_map.keys():
+		xfs_by_key[k] = []
+
+	for i in placements.size():
+		var sp: Array = placements[i]
+		var key: String = str(sp[0])
+		if not mesh_map.has(key):
+			continue
+		var pos: Vector3 = sp[1]
+		var yaw_rad := deg_to_rad(float(sp[2]))
+		var sc: float = float(sp[3])
+		var bas := Basis(Vector3.UP, yaw_rad).scaled_local(Vector3(sc, sc, sc))
+		var local_xf: Transform3D = mesh_map[key]["xf"]
+		(xfs_by_key[key] as Array).append(Transform3D(bas, pos) * local_xf)
+
+		var aabb: AABB = aabb_map[key]
+		var bsz := aabb.size * sc
+		var cs := CollisionShape3D.new()
+		var bx := BoxShape3D.new()
+		bx.size = bsz
+		cs.shape = bx
+		cs.transform = Transform3D(Basis(Vector3.UP, yaw_rad), pos + Vector3(0.0, bsz.y * 0.5, 0.0))
+		col_body.add_child(cs)
+
+		var oi := OccluderInstance3D.new()
+		oi.name = "KB3D_Occ_%02d" % i
+		var bo := BoxOccluder3D.new()
+		bo.size = Vector3(bsz.x * 0.62, minf(bsz.y * 0.72, 42.0), bsz.z * 0.62)
+		oi.occluder = bo
+		oi.transform = Transform3D(Basis(Vector3.UP, yaw_rad), pos + Vector3(0.0, bo.size.y * 0.5, 0.0))
+		root.add_child(oi)
+
+	for key in mesh_map.keys():
+		var arr: Array = xfs_by_key[key]
+		if arr.is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh_map[key]["mesh"]
+		mm.instance_count = arr.size()
+		for bi in arr.size():
+			mm.set_instance_transform(bi, arr[bi])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "KB3D_%s_MM" % key
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		root.add_child(mmi)
+
+	_try_build_kb3d_street_props(root)
+	return true
+
+
+func _try_build_kb3d_street_props(parent_root: Node3D) -> void:
+	var has_props := ResourceLoader.exists(GLB_KB3D_PROPS) or FileAccess.file_exists(GLB_KB3D_PROPS) or FileAccess.file_exists(ProjectSettings.globalize_path(GLB_KB3D_PROPS))
+	if not has_props:
+		return
+	var pscene := GlbLoaderUtil.load_glb_scene(GLB_KB3D_PROPS, false)
+	if pscene == null:
+		return
+	var pmap: Dictionary = {}
+	for pmi in GlbLoaderUtil.find_all_meshes(pscene):
+		if pmi.mesh != null:
+			pmap[pmi.name] = {"mesh": pmi.mesh, "xf": pmi.transform}
+	pscene.queue_free()
+	if pmap.is_empty():
+		return
+
+	var xfs_by_key: Dictionary = {}
+	for k in pmap.keys():
+		xfs_by_key[k] = []
+	var prop_z_slots := [-74.0, -96.0, -132.0, -158.0, -206.0, -238.0, -296.0, -328.0, -384.0]
+	var prop_names := ["KB3D_PropSM_A", "KB3D_PropSM_B", "KB3D_PropSM_C"]
+	for zi in prop_z_slots.size():
+		var pz: float = prop_z_slots[zi]
+		for side_sign: float in [-1.0, 1.0]:
+			var pname: String = prop_names[(zi + (0 if side_sign < 0.0 else 1)) % prop_names.size()]
+			if not pmap.has(pname):
+				continue
+			var px: float = side_sign * 63.8
+			var yaw_rad := deg_to_rad(90.0 if side_sign < 0.0 else -90.0)
+			var local_xf: Transform3D = pmap[pname]["xf"]
+			(xfs_by_key[pname] as Array).append(Transform3D(Basis(Vector3.UP, yaw_rad), Vector3(px, 0.0, pz)) * local_xf)
+
+	for key in pmap.keys():
+		var arr: Array = xfs_by_key[key]
+		if arr.is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = pmap[key]["mesh"]
+		mm.instance_count = arr.size()
+		for bi in arr.size():
+			mm.set_instance_transform(bi, arr[bi])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "KB3D_Street_%s_MM" % key
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		parent_root.add_child(mmi)
 
 
 func _build_neo_skyscrapers_horizon_ring() -> void:

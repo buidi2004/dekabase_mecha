@@ -2586,6 +2586,32 @@ func _exit_dekaranger_robo() -> void:
 	)
 
 
+func _toggle_dekabase_88m_ai() -> void:
+	if _transitioning or mecha == null:
+		return
+	if mecha.is_film_transform_active() or (dekamachine_hangar != null and dekamachine_hangar.is_busy_transitioning()):
+		return
+	var want_ai := not (mecha.ai_wingman_enabled or mecha.unmanned_ai_enabled)
+	mecha.set_unmanned_ai(want_ai)
+	if hud != null and hud.has_method("set_dekabase_ai_indicator"):
+		hud.set_dekabase_ai_indicator(want_ai)
+	if sfx:
+		sfx.play_sfx("hq_radar_ping" if want_ai else "hq_console_beep", -2.5, 0.0, 1.08 if want_ai else 0.90)
+	if in_mecha and mecha.form == DekaBaseMechaController.Form.ROBO:
+		hud.show_voice_line("AI TRỐNG LÁI ROBO 88M [Shift+3]", "AI Tự Đánh khi rời buồng lái Robo 88.5M: %s! %s" % [
+			"ĐÃ BẬT SẴN!" if want_ai else "ĐÃ TẮT!",
+			"Ngay khi bạn bấm [E/P] rời ghế, DekaBase Robo 88.5m sẽ tự động tuần tra & chiến đấu!" if want_ai else "Khi rời ghế, Robo 88.5m sẽ đứng chờ tại chỗ."
+		], 4.2)
+	elif want_ai and mecha.form != DekaBaseMechaController.Form.ROBO:
+		hud.show_voice_line("AI ĐỒNG MINH 88M [Shift+3]", "Đã BẬT AI 88M! Đang biến hình DekaBase Robo 88.5m để tự động chiến đấu yểm trợ...", 4.2)
+		_request_form_switch(DekaBaseMechaController.Form.ROBO)
+	else:
+		hud.show_voice_line("AI ĐỒNG MINH 88M [Shift+3]", "DekaBase Robo (88.5m) AI Tự Đánh: %s! %s" % [
+			"ĐÃ XUẤT KÍCH!" if want_ai else "ĐÃ TẮT (Trực chiến)",
+			"Đang tự động tuần tra & yểm trợ bằng Volcanic Buster, Anubicium Shield & Cận chiến!" if want_ai else "Đã chuyển về chế độ đứng chờ tại vị trí."
+		], 4.2)
+
+
 func _toggle_dekaranger_wingman() -> void:
 	if _transitioning or dekaranger_robo == null:
 		return
@@ -3171,6 +3197,8 @@ func _on_qa_action(aid: String) -> void:
 			_toggle_5squad_autodrive()
 		"toggle_gattai_split":
 			_toggle_gattai_split()
+		"toggle_dekabase_ai":
+			_toggle_dekabase_88m_ai()
 		"toggle_dekaranger_ai":
 			_toggle_dekaranger_wingman()
 		"toggle_unmanned_ai_master":
@@ -4433,6 +4461,8 @@ func _unhandled_input(event: InputEvent) -> void:
 							world.set_alert_level(1.0 if db_r else 0.0)
 							return
 					_set_mouse_capture(true)
+					if not (mecha != null and mecha.is_film_transform_active()) and not in_patgyror_flight and not in_5squad_drive and not in_dekaranger_robo and not in_mecha:
+						player.trigger_primary_attack()
 				elif mecha != null and mecha.is_film_transform_active():
 					return
 				elif in_patgyror_flight and dekamachine_hangar != null: dekamachine_hangar.trigger_patgyror_vulcan()
@@ -4963,6 +4993,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_3:
 				if not in_mecha and not in_dekaranger_robo and not in_5squad_drive and not in_patgyror_flight and mecha.form == DekaBaseMechaController.Form.HQ and mecha.hq_interior != null and mecha.hq_interior.is_player_in_elevator(player.global_position):
 					mecha.hq_interior.command_elevator_to(2); hud.show_voice_line("THANG MÁY KÍNH", "Đang di chuyển đến F3 · Phòng Họp DekaRoom (28m)", 2.5)
+				elif Input.is_key_pressed(KEY_SHIFT):
+					_toggle_dekabase_88m_ai()
 				else:
 					_request_form_switch(DekaBaseMechaController.Form.ROBO)
 			KEY_4:

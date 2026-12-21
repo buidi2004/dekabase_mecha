@@ -2266,11 +2266,8 @@ func _step_practical_vfx(dt: float) -> void:
 		for fc in _patarmor_flood_cones: fc.visible = false
 		if _patarmor_flood_bar != null: _patarmor_flood_bar.visible = false
 	if _chest_anamorphic_bar != null:
-		var show_bar := combined_active and not (is_piloted and is_first_person) and (alert_active or police_overdrive or _ultimate_active or env_night_factor > 0.35 or String(_cur_anim) == "AN_DekaRobo_Hero_RollCall")
-		_chest_anamorphic_bar.visible = show_bar
-		if show_bar:
-			var bp := 0.45 + 0.55 * maxf(0.0, sin(_time * 8.4))
-			_chest_anamorphic_bar.scale = Vector3(0.65 + bp * 0.75, 0.72 + bp * 0.65, 1.0)
+		# Disabled boxy 26m solid BoxMesh slab that clipped across the 45m Robo chest as a white bar at night!
+		_chest_anamorphic_bar.visible = false
 
 
 func _step_anim_cues(delta: float) -> void:

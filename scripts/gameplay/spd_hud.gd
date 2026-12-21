@@ -915,7 +915,9 @@ var _dock_btn_boss: Button
 var _dock_btn_help: Button
 var _dock_btn_settings: Button
 var _dock_btn_role: Button
+var _dock_btn_db_ai: Button
 var _dock_btn_dkr_ai: Button
+var _fleet_btn_ai88m: Button
 var _dock_btn_hangar: Button
 var _dock_btn_patgyror: Button
 var _dock_btn_patstriker: Button
@@ -2007,6 +2009,11 @@ func _build_ui() -> void:
 	_fleet_btn_detach.tooltip_text = "Tách Rời 1 Xe chạy độc lập (4 xe còn lại đứng tách biệt) ↔ Gom Đội Hình Chữ V 5 Xe [X / Shift+X]"
 	fl_hb.add_child(_fleet_btn_detach)
 
+	_fleet_btn_ai88m = _mk_dock_btn("[Shift+3] AI 88M", "toggle_dekabase_ai", SPD_GOLD, true)
+	_fleet_btn_ai88m.custom_minimum_size = Vector2(0, 26)
+	_fleet_btn_ai88m.tooltip_text = "Giữ phím Shift rồi bấm 3: Bật/Tắt Robo 88.5M tự đánh yểm trợ dù bạn ở đâu"
+	fl_hb.add_child(_fleet_btn_ai88m)
+
 	_fleet_btn_ai45m = _mk_dock_btn("[Shift+4] AI 45M", "toggle_dekaranger_ai", SPD_GOLD, true)
 	_fleet_btn_ai45m.custom_minimum_size = Vector2(0, 26)
 	_fleet_btn_ai45m.tooltip_text = "Giữ phím Shift rồi bấm 4: Bật/Tắt Robo 45M tự đánh yểm trợ dù bạn ở đâu"
@@ -2138,6 +2145,10 @@ func _build_ui() -> void:
 	var ops_l1 := _mk_label("ĐỘI HÌNH", 10, SPD_GOLD, true)
 	ops_l1.custom_minimum_size = Vector2(74, 0)
 	ops_r1.add_child(ops_l1)
+	_dock_btn_db_ai = _mk_dock_btn("[Shift+3] AI 88M", "toggle_dekabase_ai", SPD_GOLD, true)
+	_dock_btn_db_ai.tooltip_text = "Giữ Shift + 3: Bật/Tắt Robo 88.5M tự đánh yểm trợ"
+	ops_r1.add_child(_dock_btn_db_ai)
+
 	_dock_btn_dkr_ai = _mk_dock_btn("[Shift+4] AI 45M", "toggle_dekaranger_ai", SPD_GOLD, true)
 	_dock_btn_dkr_ai.tooltip_text = "Giữ Shift + 4: Bật/Tắt Robo 45M tự đánh yểm trợ"
 	ops_r1.add_child(_dock_btn_dkr_ai)
@@ -4146,6 +4157,15 @@ func set_qa_panel_open(open: bool) -> void:
 
 func toggle_qa_panel() -> void:
 	set_qa_panel_open(not is_qa_panel_open())
+
+
+func set_dekabase_ai_indicator(on: bool) -> void:
+	if _fleet_btn_ai88m != null:
+		_fleet_btn_ai88m.text = "● [Shift+3] AI 88M" if on else "[Shift+3] AI 88M"
+		_style_seg_btn(_fleet_btn_ai88m, on, SPD_GOLD)
+	if _dock_btn_db_ai != null:
+		_dock_btn_db_ai.text = "[Shift+3] AI:ON" if on else "[Shift+3] AI 88M"
+		_style_seg_btn(_dock_btn_db_ai, on)
 
 
 func show_voice_line(speaker: String, text: String, dur: float = 3.6) -> void:

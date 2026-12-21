@@ -43,6 +43,7 @@ var _weather_rain: float = 0.0
 var _weather_wet_tgt: float = 0.0
 var _weather_rain_tgt: float = 0.0
 var _saved_megalo_light_mode: int = LightMode.DAY
+var _saved_megalo_weather_mode: int = WeatherMode.CLEAR
 var light_mode: int = LightMode.DAY
 var is_night_mode := false
 var time_of_day := 13.5 # 24h solar clock: 13.5 = Toei Day, 17.65 = Golden Sunset, 22.5 = Tokyo Bay Night!
@@ -332,6 +333,7 @@ func set_city_map(map_id: int, instant_light: bool = true) -> void:
 	if map_id == CityMap.NEO_CITY_2099:
 		if prev == CityMap.MEGALO_CITY:
 			_saved_megalo_light_mode = light_mode
+			_saved_megalo_weather_mode = weather_mode
 		if neo_city == null:
 			neo_city = NeoCityBuilder.new()
 			add_child(neo_city)
@@ -342,6 +344,9 @@ func set_city_map(map_id: int, instant_light: bool = true) -> void:
 		if _enclosed_f3:
 			neo_city.visible = false
 		_last_enclosed_mask = -1
+		if weather_mode == WeatherMode.CLEAR:
+			set_weather_mode(WeatherMode.WET_PAVEMENT, true)
+		_apply_neo_cinema_overrides(true)
 		set_light_mode(LightMode.NIGHT, instant_light)
 	else:
 		if neo_city != null:
@@ -351,7 +356,41 @@ func set_city_map(map_id: int, instant_light: bool = true) -> void:
 			if _enclosed_f3:
 				megalo_city.visible = false
 		_last_enclosed_mask = -1
+		_apply_neo_cinema_overrides(false)
+		set_weather_mode(_saved_megalo_weather_mode, true)
 		set_light_mode(_saved_megalo_light_mode, instant_light)
+
+
+func _apply_neo_cinema_overrides(active: bool) -> void:
+	## PC Cinematic Pack (Forward+ Desktop only — auto-bypassed on Android/Mobile Vulkan!)
+	## Unlocks wet-asphalt SSR reflections + Blade-Runner Volumetric Fog + richer AgX grading in Neo City 2099.
+	if _env == null:
+		return
+	var is_mobile_gpu := (RenderingServer.get_current_rendering_method() != "forward_plus") or OS.has_feature("android") or OS.has_feature("ios") or OS.has_feature("mobile")
+	if active and not is_mobile_gpu:
+		_env.ssr_enabled = true
+		_env.ssr_max_steps = 16
+		_env.ssr_fade_in = 0.14
+		_env.ssr_fade_out = 1.65
+		_env.ssr_depth_tolerance = 0.28
+		_env.volumetric_fog_enabled = user_fog_enabled and (not _enclosed_f3)
+		_env.volumetric_fog_density = 0.0042
+		_env.volumetric_fog_albedo = Color(0.28, 0.22, 0.56)
+		_env.volumetric_fog_emission = Color(0.032, 0.016, 0.082)
+		_env.volumetric_fog_emission_energy = 0.85
+		_env.volumetric_fog_anisotropy = 0.62
+		_env.volumetric_fog_length = 420.0
+		_env.volumetric_fog_ambient_inject = 0.35
+		_env.volumetric_fog_sky_affect = 0.16
+		_env.glow_hdr_threshold = 1.24
+		_env.adjustment_contrast = 1.09
+		_env.adjustment_saturation = 1.12
+	else:
+		_env.ssr_enabled = false
+		_env.volumetric_fog_enabled = false
+		_env.glow_hdr_threshold = 1.44
+		_env.adjustment_contrast = 1.05
+		_env.adjustment_saturation = 1.04
 
 
 func toggle_city_map() -> String:
@@ -499,19 +538,20 @@ func _apply_lighting_state(nf: float, sf: float, sun_rot_deg: Vector3) -> void:
 		_base_fill_energy = lerpf(lerpf(0.28, 0.22, sf), 0.46 if is_neo_city_active() else 0.18, nf)
 		_sun_fill.rotation_degrees = Vector3(-26.0, wrapf(sun_rot_deg.y + 180.0, -180.0, 180.0), 0.0)
 	if _env != null:
-		_base_ambient_energy = lerpf(lerpf(0.32, 0.17, sf), 0.34 if is_neo_city_active() else 0.18, nf)
-		_base_exposure = lerpf(lerpf(0.96, 0.76, sf), 1.06 if is_neo_city_active() else 0.94, nf)
-		_base_glow_intensity = lerpf(lerpf(0.26, 0.42, sf), 0.62 if is_neo_city_active() else 0.48, nf)
-		_base_glow_bloom = lerpf(lerpf(0.018, 0.044, sf), 0.074 if is_neo_city_active() else 0.048, nf)
+		var is_neo := is_neo_city_active()
+		_base_ambient_energy = lerpf(lerpf(0.32, 0.17, sf), 0.36 if is_neo else 0.18, nf)
+		_base_exposure = lerpf(lerpf(0.96, 0.76, sf), 1.08 if is_neo else 0.94, nf)
+		_base_glow_intensity = lerpf(lerpf(0.26, 0.42, sf), 0.74 if is_neo else 0.48, nf)
+		_base_glow_bloom = lerpf(lerpf(0.018, 0.044, sf), 0.095 if is_neo else 0.048, nf)
 		var fog_d := Color(0.22, 0.56, 0.96)
 		var fog_s := Color(0.70, 0.22, 0.16)
-		var fog_n := Color(0.045, 0.024, 0.098) if is_neo_city_active() else Color(0.024, 0.056, 0.125)
+		var fog_n := Color(0.056, 0.028, 0.135) if is_neo else Color(0.024, 0.056, 0.125)
 		_base_fog_color = fog_d.lerp(fog_s, sf).lerp(fog_n, nf)
 		_env.fog_sun_scatter = lerpf(lerpf(0.04, 0.28, sf), 0.04, nf)
-		_env.fog_depth_begin = lerpf(lerpf(320.0, 260.0, sf), 240.0, nf)
-		_env.fog_depth_end = lerpf(lerpf(3400.0, 2950.0, sf), 2650.0, nf)
+		_env.fog_depth_begin = lerpf(lerpf(320.0, 260.0, sf), 115.0 if is_neo else 240.0, nf)
+		_env.fog_depth_end = lerpf(lerpf(3400.0, 2950.0, sf), 1580.0 if is_neo else 2650.0, nf)
 		_env.fog_depth_curve = 1.25
-		_env.fog_density = lerpf(lerpf(0.40, 0.52, sf), 0.50, nf)
+		_env.fog_density = lerpf(lerpf(0.40, 0.52, sf), 0.58 if is_neo else 0.50, nf)
 		_env.fog_height_density = 0.0
 	_apply_cinema_lighting_scalars()
 
