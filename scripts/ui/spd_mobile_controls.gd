@@ -373,12 +373,14 @@ func _apply_safe_layout() -> void:
 		_right_anchor.scale = Vector2(s, s)
 
 	if _quick_bar != null:
-		_quick_bar.anchor_left = 0.5; _quick_bar.anchor_right = 0.5
+		# Explicit pixel centering (zero anchor drift on Note 20 Ultra 19.3:9 screen!)
+		var bar_w := 456.0
+		_quick_bar.anchor_left = 0.0; _quick_bar.anchor_right = 0.0
 		_quick_bar.anchor_top = 0.0; _quick_bar.anchor_bottom = 0.0
-		_quick_bar.offset_left = -260.0
-		_quick_bar.offset_right = 260.0
-		_quick_bar.offset_top = _safe_top
-		_quick_bar.offset_bottom = _safe_top + 44.0
+		_quick_bar.offset_left = 0.0; _quick_bar.offset_right = bar_w
+		_quick_bar.offset_top = 0.0; _quick_bar.offset_bottom = 44.0
+		_quick_bar.size = Vector2(bar_w, 44.0)
+		_quick_bar.position = Vector2(maxf(320.0, (vr.x - bar_w) * 0.5), _safe_top)
 
 
 func _set_slot(idx: int, vis: bool, lbl: String, sub: String, acc: Color, kind: String, action_id: String, vkey: int = 0, ready_v: bool = true, fill_v: float = 1.0, active_v: bool = false) -> void:

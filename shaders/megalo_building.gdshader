@@ -40,16 +40,16 @@ void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_pos = wp;
 	vec3 origin = MODEL_MATRIX[3].xyz;
-	vec3 ax = normalize(MODEL_MATRIX[0].xyz);
-	vec3 ay = normalize(MODEL_MATRIX[1].xyz);
-	vec3 az = normalize(MODEL_MATRIX[2].xyz);
+	vec3 ax = normalize(MODEL_MATRIX[0].xyz + vec3(1e-5, 0.0, 0.0));
+	vec3 ay = normalize(MODEL_MATRIX[1].xyz + vec3(0.0, 1e-5, 0.0));
+	vec3 az = normalize(MODEL_MATRIX[2].xyz + vec3(0.0, 0.0, 1e-5));
 	vec3 rel = wp - origin;
 	v_metric_pos = vec3(dot(rel, ax), dot(rel, ay), dot(rel, az));
-	vec3 wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	vec3 wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz + vec3(0.0, 1e-5, 0.0));
 	v_world_nrm = wn;
-	vec3 wt = normalize(cross(vec3(0.0, 1.0, 0.0), wn + vec3(0.0002, 0.0, 0.0)));
-	v_view_nrm = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
-	v_view_tan = normalize((VIEW_MATRIX * vec4(wt, 0.0)).xyz);
+	vec3 wt = normalize(cross(vec3(0.0, 1.0, 0.0), wn + vec3(0.0002, 0.0, 0.0)) + vec3(1e-5, 0.0, 0.0));
+	v_view_nrm = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz + vec3(0.0, 0.0, 1e-5));
+	v_view_tan = normalize((VIEW_MATRIX * vec4(wt, 0.0)).xyz + vec3(1e-5, 0.0, 0.0));
 	v_metric_nrm = vec3(dot(wn, ax), dot(wn, ay), dot(wn, az));
 	v_bldg_seed = hash12(floor(origin.xz * 0.1));
 }
@@ -58,11 +58,18 @@ void fragment() {
 	vec3 an = abs(v_metric_nrm);
 	bool is_roof = an.y > 0.65;
 
+	// Compute ALL screen-space derivatives in uniform control flow (critical for Mali-G77 / Adreno Mobile Vulkan!)
+	vec2 ruv = v_metric_pos.xz * 0.12;
+	vec2 g_fw = max(fwidth(ruv), vec2(0.004));
+	float u_m_all = (an.x > an.z) ? v_metric_pos.z : v_metric_pos.x;
+	float v_m_all = max(0.0, v_metric_pos.y);
+	vec2 win_uv_all = vec2(u_m_all * (1.0 / 3.1), v_m_all * (1.0 / 3.45));
+	vec2 win_f_all = fract(win_uv_all);
+	float b_fw_all = max(fwidth(win_f_all.y), 0.015);
+
 	if (is_roof) {
 		// Weathered concrete rooftop waterproofing slab + subtle gravel grid
-		vec2 ruv = v_metric_pos.xz * 0.12;
 		vec2 g = abs(fract(ruv) - 0.5);
-		vec2 g_fw = max(fwidth(ruv), vec2(0.004));
 		float seam = max(smoothstep(0.47 - g_fw.x, 0.496 + g_fw.x, g.x), smoothstep(0.47 - g_fw.y, 0.496 + g_fw.y, g.y));
 		float n_var = hash12(floor(v_metric_pos.xz * 0.25));
 		vec3 roof_col = vec3(0.47, 0.49, 0.48) * (0.92 + 0.12 * n_var) * (1.0 - seam * 0.18);
@@ -133,32 +140,31 @@ void fragment() {
 			float win_rand = hash12(win_cell + vec2(v_bldg_seed * 41.0, floor(win_cell.y * 0.5) * 13.7));
 			// Daytime subtle office blind/interior luminance depth w/ analytic fwidth() AA (zero shimmer!)
 			float blind_drop = 0.25 + 0.65 * fract(win_rand * 7.13);
-			float b_fw = max(fwidth(win_f.y), 0.015);
-			float in_blind = smoothstep(blind_drop - b_fw, blind_drop + b_fw, win_f.y);
+			float in_blind = smoothstep(blind_drop - b_fw_all, blind_drop + b_fw_all, win_f.y);
 			float room_depth = mix(0.68, 1.12, fract(win_rand * 3.71)) * mix(1.0, 1.18, in_blind * (1.0 - night_factor));
 			alb = mix(alb, alb * room_depth, is_glass * 0.55);
 
-			vec3 Vw = normalize(CAMERA_POSITION_WORLD - v_world_pos);
-			vec3 Nw = normalize(v_world_nrm);
+			vec3 Vw = normalize(CAMERA_POSITION_WORLD - v_world_pos + vec3(0.0, 0.0, 1e-5));
+			vec3 Nw = normalize(v_world_nrm + vec3(0.0, 1e-5, 0.0));
 			vec3 Rw = reflect(-Vw, Nw);
 			float ry = Rw.y;
 			vec3 sky_hi = mix(mix(vec3(0.14, 0.40, 0.68), vec3(0.18, 0.14, 0.32), sunset_factor), vec3(0.015, 0.028, 0.065), night_factor);
 			vec3 sky_lo = mix(mix(vec3(0.68, 0.80, 0.88), vec3(0.96, 0.44, 0.16), sunset_factor), vec3(0.10, 0.08, 0.07), night_factor);
 			vec3 city_lo = mix(mix(vec3(0.16, 0.20, 0.25), vec3(0.22, 0.13, 0.12), sunset_factor), vec3(0.05, 0.045, 0.045), night_factor);
-			vec3 env_refl = (ry >= 0.0) ? mix(sky_lo, sky_hi, sqrt(clamp(ry, 0.0, 1.0))) : mix(sky_lo * 0.62, city_lo, clamp(-ry * 2.8, 0.0, 1.0));
+			vec3 env_refl = (ry >= 0.0) ? mix(sky_lo, sky_hi, sqrt(max(clamp(ry, 0.0, 1.0), 0.0))) : mix(sky_lo * 0.62, city_lo, clamp(-ry * 2.8, 0.0, 1.0));
 			// Reflected sunlit cumulus streak on curtain glass (lfel_014.jpg look!)
 			float cl_refl = smoothstep(0.35, 0.82, 0.5 + 0.5 * sin(Rw.x * 5.2 + Rw.z * 3.4 + v_bldg_seed * 6.0)) * smoothstep(0.04, 0.42, ry) * (1.0 - night_factor);
 			env_refl = mix(env_refl, mix(vec3(0.95, 0.96, 0.94), vec3(1.05, 0.56, 0.22), sunset_factor), cl_refl * 0.36);
 			// Crisp directional solar mirror glint across glass facades (sun_dir pre-normalized on CPU!)
 			float s_dot = dot(Rw, sun_dir);
 			if (s_dot > 0.01 && night_factor < 0.999) {
-				float s_glint = pow(s_dot, mix(34.0, 18.0, sunset_factor)) * (1.0 - night_factor);
+				float s_glint = pow(max(s_dot, 0.0001), mix(34.0, 18.0, sunset_factor)) * (1.0 - night_factor);
 				env_refl += mix(vec3(1.0, 0.96, 0.88), vec3(1.35, 0.62, 0.22), sunset_factor) * s_glint * 0.58;
 			}
 
 			float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 			float om = 1.0 - ndv;
-			float fres = om * om * sqrt(om);
+			float fres = om * om * sqrt(max(om, 0.0));
 			alb = mix(alb, mix(alb, env_refl, clamp(fres * (glass_reflect_boost + sunset_factor * 0.22) + 0.20, 0.0, 0.88)), is_glass);
 
 			// Film-calibrated Night Alert & Golden-Hour Whole-Floor Office Bands + Storefront Glow (ep49/e_002, e_035, e_040!)

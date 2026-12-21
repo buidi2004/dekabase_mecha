@@ -34,10 +34,10 @@ mediump float hash31(vec3 p) {
 }
 
 void vertex() {
-	v_local_pos = mix(VERTEX, CUSTOM0.xyz, use_rest_custom);
-	v_local_nrm = mix(abs(NORMAL), CUSTOM1.xyz, use_rest_custom);
+	v_local_pos = (use_rest_custom > 0.5) ? CUSTOM0.xyz : VERTEX;
+	v_local_nrm = (use_rest_custom > 0.5) ? CUSTOM1.xyz : abs(NORMAL);
 	v_wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	v_world_up = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz).y;
+	v_world_up = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz + vec3(0.0, 1e-5, 0.0)).y;
 }
 
 void fragment() {
@@ -70,7 +70,8 @@ void fragment() {
 	mediump float tile_var = hash31(cell_id);
 
 	// Upward-Facing Gravity Dust Settle (`N · up` on sky-facing mecha shoulders/prow rooftops!)
-	mediump float up_dust = pow(clamp(v_world_up, 0.0, 1.0), 3.0) * (0.055 + 0.065 * macro_w) * is_outdoor_armor;
+	mediump float up_c = clamp(v_world_up, 0.0, 1.0);
+	mediump float up_dust = up_c * up_c * up_c * (0.055 + 0.065 * macro_w) * is_outdoor_armor;
 	mediump vec3 grime_tint = vec3(0.42, 0.44, 0.47);
 	mediump vec3 col = albedo_color.rgb * (0.94 + 0.09 * tile_var) * (0.95 + 0.08 * macro_w);
 	col = mix(col, col * vec3(0.86, 0.85, 0.81), up_dust);
@@ -78,10 +79,10 @@ void fragment() {
 	col *= (1.0 - seam * panel_strength * 2.5);
 
 	// Subtle cool sky Fresnel edge catch-light + <5.5m metallic flake shimmer under Clearcoat
-	vec3 n_gsaa = normalize(NORMAL);
-	mediump float ndv = clamp(dot(n_gsaa, normalize(VIEW)), 0.0, 1.0);
+	vec3 n_gsaa = normalize(NORMAL + vec3(0.0, 0.0, 1e-5));
+	mediump float ndv = clamp(dot(n_gsaa, normalize(VIEW + vec3(0.0, 0.0, 1e-5))), 0.0, 1.0);
 	mediump float om = 1.0 - ndv;
-	mediump float fres = om * om * om * sqrt(om) * rim_strength * (1.0 - seam * 0.65);
+	mediump float fres = om * om * om * sqrt(max(om, 0.0)) * rim_strength * (1.0 - seam * 0.65);
 	col = clamp(col + vec3(0.84, 0.90, 0.96) * fres + vec3(0.95, 0.98, 1.0) * (flake_pop * 0.055), vec3(0.0), vec3(1.0));
 	if (fabric_sheen > 0.01) {
 		col = clamp(col + col * (om * om * 0.22 * fabric_sheen), vec3(0.0), vec3(1.0));
