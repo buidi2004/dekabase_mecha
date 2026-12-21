@@ -171,6 +171,10 @@ static func get_font(bold: bool = false) -> Font:
 
 
 static func _load_font(res_path: String) -> Font:
+	if ResourceLoader.exists(res_path):
+		var loaded := load(res_path)
+		if loaded is Font:
+			return loaded as Font
 	var ff := FontFile.new()
 	if ff.load_dynamic_font(res_path) == OK:
 		return ff

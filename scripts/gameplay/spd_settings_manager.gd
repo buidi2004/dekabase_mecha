@@ -39,11 +39,11 @@ var cinema_bars_enabled: bool = true
 
 func _init() -> void:
 	if OS.has_feature("android") or OS.has_feature("ios") or OS.has_feature("mobile"):
-		# Samsung Galaxy Note 20 Ultra (12GB RAM, Exynos 990 / SD865+, 120Hz AMOLED) tuned default profile
+		# Samsung Galaxy Note 20 Ultra (12GB RAM, Exynos 990 / SD865+, 120Hz AMOLED) — unlocked 120+ FPS profile
 		graphics_preset = 1
 		render_scale = 0.85
-		vsync_enabled = true
-		fps_cap = 60
+		vsync_enabled = false
+		fps_cap = 0
 		shadow_quality = 1
 		ssao_enabled = false
 		glow_enabled = true
@@ -57,8 +57,8 @@ func reset_defaults() -> void:
 		graphics_preset = 1
 		render_scale = 0.85
 		window_mode = 2
-		vsync_enabled = true
-		fps_cap = 60
+		vsync_enabled = false
+		fps_cap = 0
 		shadow_quality = 1
 		ssao_enabled = false
 		glow_enabled = true

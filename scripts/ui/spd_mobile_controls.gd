@@ -43,6 +43,8 @@ var _held_guard_touches: Dictionary = {} # touch_index -> true
 var _arc_buttons: Array[Dictionary] = []
 var _quick_bar: HBoxContainer
 var _quick_btns: Array[Button] = []
+var _more_drawer: PanelContainer
+var _more_btn: Button
 var _joy_draw_ctrl: _JoystickCanvas
 var _right_anchor: Control
 var _safe_left := 16.0
@@ -307,6 +309,8 @@ func _build_ui() -> void:
 		["45M", "pilot_dekaranger_45m"],
 		["5XE", "toggle_5bay_hangar"],
 		["1P", "toggle_cam"],
+		["CAM", "toggle_cockpit_cam"],
+		["⋯", "__toggle_more__"],
 		["MAP", "toggle_map"],
 		["NV", "open_role_hub"],
 		["⚙", "toggle_settings"],
@@ -314,7 +318,7 @@ func _build_ui() -> void:
 	for qd in qdefs:
 		var b := Button.new()
 		b.text = str(qd[0])
-		b.custom_minimum_size = Vector2(46.0 if qd[0] != "⚙" else 42.0, 42.0)
+		b.custom_minimum_size = Vector2(46.0 if qd[0] != "⚙" and qd[0] != "⋯" else 42.0, 42.0)
 		b.focus_mode = Control.FOCUS_NONE
 		b.add_theme_font_override("font", GlbLoaderUtil.get_font(true))
 		b.add_theme_font_size_override("font_size", 12)
@@ -332,11 +336,91 @@ func _build_ui() -> void:
 		b.add_theme_stylebox_override("pressed", st_p)
 		b.add_theme_color_override("font_color", INK_IVORY)
 		var aid := str(qd[1])
-		b.pressed.connect(func(): action_triggered.emit(aid))
+		if aid == "__toggle_more__":
+			_more_btn = b
+			b.pressed.connect(_toggle_more_drawer)
+		else:
+			b.pressed.connect(func():
+				if _more_drawer != null:
+					_more_drawer.visible = false
+				action_triggered.emit(aid)
+			)
 		_quick_bar.add_child(b)
 		_quick_btns.append(b)
 
+	# Collapsible PC-parity drawer (camera angles, combat tools, environment, audio, boss/wave)
+	_more_drawer = PanelContainer.new()
+	_more_drawer.visible = false
+	_more_drawer.mouse_filter = Control.MOUSE_FILTER_STOP
+	var dst := StyleBoxFlat.new()
+	dst.bg_color = Color(0.03, 0.04, 0.065, 0.88)
+	dst.border_color = SPD_GOLD_SOFT
+	dst.set_border_width_all(1)
+	dst.set_corner_radius_all(10)
+	dst.content_margin_left = 8; dst.content_margin_right = 8
+	dst.content_margin_top = 8; dst.content_margin_bottom = 8
+	_more_drawer.add_theme_stylebox_override("panel", dst)
+	var dgrid := GridContainer.new()
+	dgrid.columns = 4
+	dgrid.add_theme_constant_override("h_separation", 6)
+	dgrid.add_theme_constant_override("v_separation", 6)
+	_more_drawer.add_child(dgrid)
+	var more_defs := [
+		["LÊN/XUỐNG E", "hq_interact"],
+		["TÁCH/GATTAI", "toggle_gattai_split"],
+		["5 XE BAY", "toggle_5bay_hangar"],
+		["ĐỔI V.KHÍ", "toggle_weapon"],
+		["PHÁN XỬ J", "trigger_judgement"],
+		["QUÁI F7", "toggle_monsters"],
+		["BOSS F8", "toggle_giant_boss"],
+		["HỒI ĐẦY", "fill_energy"],
+		["NGÀY/ĐÊM", "toggle_day_night"],
+		["THỜI TIẾT", "cycle_weather"],
+		["ĐÈN CÒI", "toggle_alert_siren"],
+		["OST F6", "toggle_bgm"],
+		["LENS TELE", "toggle_telephoto_lens"],
+		["RUNG CAM", "cycle_bridge_shake"],
+		["PHIM F5", "cinema_full_showcase"],
+		["BẢNG F1", "toggle_qa_panel"],
+		["PHÍM F4", "toggle_controls_help"],
+		["35MM FILM", "toggle_film_grade"],
+	]
+	for md in more_defs:
+		var mb := Button.new()
+		mb.text = str(md[0])
+		mb.custom_minimum_size = Vector2(98.0, 38.0)
+		mb.focus_mode = Control.FOCUS_NONE
+		mb.add_theme_font_override("font", GlbLoaderUtil.get_font(true))
+		mb.add_theme_font_size_override("font_size", 11)
+		var mst := StyleBoxFlat.new()
+		mst.bg_color = Color(0.08, 0.11, 0.16, 0.88)
+		mst.border_color = Color(0.75, 0.82, 0.92, 0.34)
+		mst.set_border_width_all(1)
+		mst.set_corner_radius_all(6)
+		var mst_p := mst.duplicate() as StyleBoxFlat
+		mst_p.bg_color = Color(0.20, 0.24, 0.34, 0.96)
+		mst_p.border_color = SPD_GOLD
+		mb.add_theme_stylebox_override("normal", mst)
+		mb.add_theme_stylebox_override("hover", mst)
+		mb.add_theme_stylebox_override("pressed", mst_p)
+		mb.add_theme_color_override("font_color", INK_IVORY)
+		var maid := str(md[1])
+		mb.pressed.connect(func():
+			_more_drawer.visible = false
+			action_triggered.emit(maid)
+		)
+		dgrid.add_child(mb)
+	add_child(_more_drawer)
+
 	apply_mode("FOOT_DM", {})
+
+
+func _toggle_more_drawer() -> void:
+	if _more_drawer == null:
+		return
+	_more_drawer.visible = not _more_drawer.visible
+	if _more_drawer.visible:
+		_apply_safe_layout()
 
 
 func _apply_safe_layout() -> void:
@@ -374,13 +458,17 @@ func _apply_safe_layout() -> void:
 
 	if _quick_bar != null:
 		# Explicit pixel centering (zero anchor drift on Note 20 Ultra 19.3:9 screen!)
-		var bar_w := 456.0
+		var bar_w := 556.0
 		_quick_bar.anchor_left = 0.0; _quick_bar.anchor_right = 0.0
 		_quick_bar.anchor_top = 0.0; _quick_bar.anchor_bottom = 0.0
 		_quick_bar.offset_left = 0.0; _quick_bar.offset_right = bar_w
 		_quick_bar.offset_top = 0.0; _quick_bar.offset_bottom = 44.0
 		_quick_bar.size = Vector2(bar_w, 44.0)
-		_quick_bar.position = Vector2(maxf(320.0, (vr.x - bar_w) * 0.5), _safe_top)
+		_quick_bar.position = Vector2(maxf(280.0, (vr.x - bar_w) * 0.5), _safe_top)
+		if _more_drawer != null:
+			var dw := 428.0
+			_more_drawer.size = Vector2(dw, 0.0)
+			_more_drawer.position = Vector2(clampf((vr.x - dw) * 0.5, _safe_left, vr.x - _safe_right - dw), _safe_top + 48.0)
 
 
 func _set_slot(idx: int, vis: bool, lbl: String, sub: String, acc: Color, kind: String, action_id: String, vkey: int = 0, ready_v: bool = true, fill_v: float = 1.0, active_v: bool = false) -> void:
@@ -556,6 +644,8 @@ func is_touch_actively_held() -> bool:
 
 func _is_point_in_hud_buttons(pt: Vector2) -> bool:
 	if _quick_bar != null and _quick_bar.visible and _quick_bar.get_global_rect().grow(6.0).has_point(pt):
+		return true
+	if _more_drawer != null and _more_drawer.visible and _more_drawer.get_global_rect().grow(6.0).has_point(pt):
 		return true
 	for entry in _arc_buttons:
 		var btn: _RoundActionButton = entry["btn"]
