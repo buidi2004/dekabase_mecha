@@ -40,6 +40,7 @@ const FORM_SPECS := [
 ]
 
 var is_piloted := false
+var is_neo_city: bool = false
 var pilot_role := "dekamaster"
 var bridge_walk_active := false
 var is_first_person := true
@@ -54,6 +55,28 @@ var _transform_target_form: int = Form.HQ
 var _transform_queue: Array[Dictionary] = []
 var _transform_step_t := 0.0
 var _transform_ring_cd := 0.0
+
+# Autonomous AI Wingman / Co-op Tank Brain (88.5m DekaBase Robo!)
+var unmanned_ai_enabled := false
+var ai_wingman_enabled := false
+var ai_ally_robo: Node3D = null
+var _ai_think_t := 0.0
+var _ai_strafe_dir := 1.0
+var _ai_patrol_wp_idx := 0
+var _ai_guard_t := 0.0
+var _ai_guard_fresh := false
+var _ai_mode_label := "TRỰC CHIẾN"
+var _ai_label_hold_t := 0.0
+var _ai_recent_skills: Array[String] = []
+var _ai_last_skill := ""
+var _ai_chain_t := 0.0
+var _ai_react_t := -1.0
+var _ai_react_missed := false
+var _ai_seen_threat_state := -1
+var _ai_dodge_t := 0.0
+var _ai_dodge_dir := Vector3.ZERO
+var _ai_spacing := "approach"
+var _ai_spacing_t := 0.0
 
 var hp := 12600.0
 var max_hp := 12600.0
@@ -576,7 +599,7 @@ func trigger_mecha_space_action() -> bool:
 		_air_peak_y = global_position.y
 		_jump_cd = 2.6
 		var fwd := -global_transform.basis.z
-		if Input.is_key_pressed(KEY_W) or _qa_sim_throttle > 0.1:
+		if (is_piloted and Input.is_key_pressed(KEY_W)) or _qa_sim_throttle > 0.1 or ai_wingman_enabled:
 			_momentum_vel += Vector2(fwd.x, fwd.z) * 6.5
 		_chassis_heave_vel += 4.5
 		_step_body_pitch_vel -= 10.5
@@ -785,8 +808,9 @@ func _resolve_giant_body_collisions(_delta: float) -> void:
 			if w_me > 0.0:
 				global_position -= n_dir * (pen * w_me)
 			d.global_position += n_dir * (pen * w_ot)
-			d.global_position.x = clampf(d.global_position.x, -46.0, 46.0)
-			d.global_position.z = clampf(d.global_position.z, -395.0, -56.0)
+			var bp := MegaloCityLayout.clamp_boss_position(d.global_position, is_neo_city)
+			d.global_position.x = bp.x
+			d.global_position.z = bp.z
 			_last_titan_sep_count += 1
 			var o_vel := Vector3(d.velocity.x, 0.0, d.velocity.z)
 			var rel_vn := (my_vel - o_vel).dot(n_dir)
@@ -2249,7 +2273,7 @@ func _setup_cameras() -> void:
 	_cam_3p_arm.position = Vector3(24.0, 0.0, 0.0)
 	_cam_3p_pivot.add_child(_cam_3p_arm)
 
-	_cam_3p = Camera3D.new(); _cam_3p.name = "Cam_Mecha_3P"; _cam_3p.fov = 48.0; _cam_3p.near = 0.5; _cam_3p.far = 2500.0
+	_cam_3p = Camera3D.new(); _cam_3p.name = "Cam_Mecha_3P"; _cam_3p.fov = 48.0; _cam_3p.near = 0.5; _cam_3p.far = MegaloCityLayout.CAMERA_FAR_WORLD
 	_cam_3p_arm.add_child(_cam_3p)
 
 
@@ -2592,6 +2616,7 @@ func set_bridge_walk_mode(walking: bool) -> void:
 func set_piloted(piloted: bool, keep_hq_form: bool = false) -> void:
 	is_piloted = piloted
 	if piloted:
+		ai_wingman_enabled = false
 		bridge_walk_active = false
 		set_recall_beacon_visible(false)
 		set_hq_upper_cutaway(false)
@@ -2610,7 +2635,30 @@ func set_piloted(piloted: bool, keep_hq_form: bool = false) -> void:
 		_shift_was_held = false
 		_rmb_held = false
 		_abort_all_active_weapons_and_fx()
+		ai_wingman_enabled = unmanned_ai_enabled and (form == Form.ROBO)
+		if ai_wingman_enabled:
+			_ai_think_t = 0.15
 		_sync_visuals_and_bridge()
+
+
+func set_unmanned_ai(enabled: bool) -> void:
+	unmanned_ai_enabled = enabled
+	ai_wingman_enabled = enabled and (not is_piloted) and (form == Form.ROBO)
+	if ai_wingman_enabled:
+		_ai_think_t = 0.12
+		_ai_mode_label = "CHIẾN ĐẤU YỂM TRỢ!"
+	elif not enabled:
+		_ai_guard_t = 0.0
+		_ai_dodge_t = 0.0
+		_ai_mode_label = "TRỰC CHIẾN"
+
+
+func get_ai_mode_label() -> String:
+	return _ai_mode_label
+
+
+func _is_ctl() -> bool:
+	return is_piloted or (ai_wingman_enabled and form == Form.ROBO)
 
 
 func _build_hq_exterior_colliders() -> void:
@@ -3355,7 +3403,7 @@ func handle_mouse_motion(rel: Vector2) -> void:
 func handle_zoom(delta_dist: float) -> void:
 	if not is_piloted or is_first_person:
 		return
-	cam_3p_dist = clampf(cam_3p_dist + delta_dist * 12.0, 72.0, 240.0)
+	cam_3p_dist = clampf(cam_3p_dist + delta_dist * 12.0, 72.0, 340.0)
 
 
 func _has_super_armor() -> bool:
@@ -3519,7 +3567,7 @@ func _pilot_speaker() -> String:
 
 
 func trigger_primary_fire() -> void:
-	if not is_piloted or _is_transforming:
+	if not _is_ctl() or _is_transforming:
 		return
 	if _knockdown_timer > 0.0:
 		return
@@ -3608,9 +3656,9 @@ func trigger_primary_fire() -> void:
 				var aim_tgt := boss.global_position + Vector3(0.0, 44.0, 0.0)
 				var to_l := aim_tgt - hl
 				var to_r := aim_tgt - hr
-				if to_l.length() < 380.0 and to_l.normalized().dot(aim_dir) > 0.62:
+				if to_l.length() < 600.0 and to_l.normalized().dot(aim_dir) > 0.62:
 					dir_l = to_l.normalized()
-				if to_r.length() < 380.0 and to_r.normalized().dot(aim_dir) > 0.62:
+				if to_r.length() < 600.0 and to_r.normalized().dot(aim_dir) > 0.62:
 					dir_r = to_r.normalized()
 			var cm := _consume_counter_mult()
 			_spawn_projectile(hl, dir_l, 160.0 * cm, "FINGER PLASMA LASER!", _mat_bolt_gold, _mesh_emerald_beam, true)
@@ -3636,7 +3684,7 @@ func _face_boss_for_beam(max_angle_deg: float = 48.0) -> void:
 
 func trigger_robo_double_hammer(from_combo: bool = false) -> void:
 	## [H] hoặc Đòn 5/5 Combo [LMB]: Ep.15/49 Song Quyền Giáng Thiên 12.600 Tấn (Anubicium Double Hammer Smash!)
-	if not is_piloted or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
+	if not _is_ctl() or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
 		return
 	if _stagger_timer > 0.30:
 		_buffer_combat_action("double_hammer")
@@ -3665,7 +3713,7 @@ func trigger_robo_double_hammer(from_combo: bool = false) -> void:
 
 func trigger_robo_uppercut_sky() -> void:
 	## Đòn 3/5 Combo [LMB]: Ep.14/24 Thăng Thiên Quyền Anubicium Uppercut!
-	if not is_piloted or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
+	if not _is_ctl() or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
 		return
 	_clear_pending_combat_cues()
 	_face_boss_for_beam(58.0)
@@ -3683,7 +3731,7 @@ func trigger_robo_uppercut_sky() -> void:
 
 func trigger_robo_backhand_sweep() -> void:
 	## Đòn 2/5 Combo [LMB]: Ep.15/49 Quét Ngang Phá Giáp 12.600 Tấn!
-	if not is_piloted or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
+	if not _is_ctl() or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
 		return
 	_clear_pending_combat_cues()
 	_face_boss_for_beam(58.0)
@@ -3700,7 +3748,7 @@ func trigger_robo_backhand_sweep() -> void:
 
 func trigger_robo_heavy_stomp_quake() -> void:
 	## [Shift+F] Ep.15/44 Dậm Chân Chấn Động Địa Chấn 12.600 Tấn (Seismic Stomp Quake!)
-	if not is_piloted or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
+	if not _is_ctl() or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
 		return
 	if _stagger_timer > 0.30:
 		_buffer_combat_action("heavy_stomp")
@@ -3727,7 +3775,7 @@ func trigger_robo_heavy_stomp_quake() -> void:
 
 func trigger_robo_power_roar() -> void:
 	## [Shift+G] Ep.24/50 Quá Tải Lò Anubicium Power Overdrive Roar (+35% Charge + +60% Ổn Định + 8s Chống Ngã!)
-	if not is_piloted or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
+	if not _is_ctl() or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
 		return
 	if _stagger_timer > 0.30:
 		_buffer_combat_action("power_roar")
@@ -3756,7 +3804,7 @@ func trigger_robo_power_roar() -> void:
 
 func trigger_robo_full_burst_allout(spawn_missiles: bool = true, qa_force: bool = false) -> void:
 	## [Shift+R] Ep.49/50 FINALE ALL-OUT FULL BURST — Yêu cầu >= 80% Năng Lượng Tuyệt Chiêu!
-	if not is_piloted or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
+	if not _is_ctl() or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
 		return
 	if not qa_force and volcanic_charge < 80.0:
 		voice_line_triggered.emit("DEKABASE SYSTEM", "Ep.50 ALL-OUT FULL BURST cần tối thiểu 80%% Năng Lượng (hiện tại: %d%%)! Dùng [R] Volcanic Buster (>=40%%) hoặc [J] Judgement Time!" % int(volcanic_charge))
@@ -3805,7 +3853,7 @@ func trigger_robo_emergency_rollcall() -> void:
 
 func trigger_robo_shield_bash() -> void:
 	## [Shift+H] Húc Vai Giáp Phản Công (Armored Shield Bash — 3.2s CD!)
-	if not is_piloted or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
+	if not _is_ctl() or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
 		return
 	if _stagger_timer > 0.30:
 		_buffer_combat_action("shield_bash")
@@ -3831,7 +3879,7 @@ func trigger_robo_shield_bash() -> void:
 
 func trigger_robo_knee_drop_brace() -> void:
 	## [Shift+Z] Hạ 1 Gối Bắn Tỉa Cố Định (Tactical One-Knee Siege Brace + +45% Ổn Định · 5s Chống Ngã · 8.0s CD!)
-	if not is_piloted or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
+	if not _is_ctl() or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
 		return
 	if _brace_cd > 0.05:
 		voice_line_triggered.emit("DEKABASE ROBO", "Hạ Gối Cố Định đang hồi (%.1fs)!" % _brace_cd)
@@ -3851,7 +3899,7 @@ func trigger_robo_knee_drop_brace() -> void:
 
 func trigger_robo_low_sweep_kick(from_combo: bool = false) -> void:
 	## [O] hoặc Đòn 4/5 Combo [LMB]: Ep.24/49 Cú Đá Phá Giáp 12.600 Tấn (Anubicium Breaching Front Kick!)
-	if not is_piloted or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
+	if not _is_ctl() or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
 		return
 	if _stagger_timer > 0.30:
 		_buffer_combat_action("low_sweep_kick")
@@ -3878,7 +3926,7 @@ func trigger_robo_low_sweep_kick(from_combo: bool = false) -> void:
 
 func trigger_robo_head_butt_ram() -> void:
 	## [Shift+T] Húc Đầu Giáp Anubian Phá Khóa Cận Chiến (Armored Headbutt Ram — 3.5s CD!)
-	if not is_piloted or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
+	if not _is_ctl() or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
 		return
 	if _stagger_timer > 0.30:
 		_buffer_combat_action("headbutt")
@@ -3905,7 +3953,7 @@ func trigger_robo_head_butt_ram() -> void:
 
 func trigger_robo_catch_rope() -> void:
 	## [Shift+Q] Ep.14/24 Quăng Dây Năng Lượng Khống Chế S.P.D. Catch-Rope Arrest Tether!
-	if not is_piloted or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
+	if not _is_ctl() or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
 		return
 	if _catch_rope_cd > 0.05:
 		voice_line_triggered.emit("DEKABASE ROBO", "Dây Cáp Catch-Rope đang hồi (%.1fs)!" % _catch_rope_cd)
@@ -3970,7 +4018,7 @@ func trigger_robo_guard_impact(source_pos: Vector3, is_perfect: bool = false) ->
 
 func trigger_robo_shoulder_cannon() -> void:
 	## [U] Khai hỏa Song Pháo Vai Ruby Beacon (5.0s CD + Auto-Align Torso + Dual-Barrel Hitbox!)
-	if not is_piloted or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
+	if not _is_ctl() or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
 		return
 	if _stagger_timer > 0.30 or _shoulder_laser_timer > 0.0:
 		if _shoulder_laser_timer <= 0.26:
@@ -4015,7 +4063,7 @@ func trigger_robo_hero_salute() -> void:
 
 func trigger_robo_knee_laser() -> void:
 	## [F] TV-Canonical Knee Brace Beam (4.5s CD + Auto-Align Torso + Dual-Barrel Hitbox!)
-	if not is_piloted or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
+	if not _is_ctl() or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
 		return
 	if _stagger_timer > 0.30 or _knee_laser_timer > 0.0:
 		if _knee_laser_timer <= 0.26:
@@ -4047,7 +4095,7 @@ func trigger_robo_knee_laser() -> void:
 
 func trigger_robo_eye_laser() -> void:
 	## [T] Anubian Head Visor Ruby Scanning Laser (3.5s CD + Anamorphic Eye Glint!)
-	if not is_piloted or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
+	if not _is_ctl() or _is_transforming or form != Form.ROBO or _volcanic_firing or _knockdown_timer > 0.0:
 		return
 	if _stagger_timer > 0.30 or _eye_laser_timer > 0.0:
 		if _eye_laser_timer <= 0.26:
@@ -4187,7 +4235,7 @@ func trigger_robo_knockdown(source_pos: Vector3, force_side: bool = false) -> vo
 
 
 func trigger_form_special_q() -> void:
-	if not is_piloted or _is_transforming or _volcanic_firing or _knockdown_timer > 0.0:
+	if not _is_ctl() or _is_transforming or _volcanic_firing or _knockdown_timer > 0.0:
 		return
 	if _q_cd > 0.0 or _stagger_timer > 0.30:
 		if _q_cd <= 0.28:
@@ -4247,7 +4295,7 @@ func trigger_form_ultimate_r() -> void:
 		for i in 6:
 			var sx := -18.0 if (i % 2 == 0) else 18.0
 			var sp := global_position + global_transform.basis * Vector3(sx, 48.0 + float(i / 2) * 3.0, -18.0)
-			var fdir := ((boss_hq.global_position + Vector3(0.0, 44.0, 0.0)) - sp).normalized() if (boss_hq != null and global_position.distance_to(boss_hq.global_position) < 380.0) else aim_dir
+			var fdir := ((boss_hq.global_position + Vector3(0.0, 44.0, 0.0)) - sp).normalized() if (boss_hq != null and global_position.distance_to(boss_hq.global_position) < 620.0) else aim_dir
 			_spawn_projectile(sp, fdir, 150.0, "S.P.D. FORTRESS OVERCHARGE!", _mat_bolt_cyan, _mesh_emerald_beam, true)
 		_trigger_fx_bounce_light(global_position + global_transform.basis * Vector3(0.0, 52.0, -24.0), Color(0.24, 0.94, 1.0), 26.0, 165.0, 0.45)
 		voice_line_triggered.emit("DEKABASE HQ", "TỔNG ĐỘNG VIÊN S.P.D.! Khai hỏa 6 nòng pháo vai + Sửa chữa +1.500 HP Giáp Căn Cứ!")
@@ -4269,7 +4317,7 @@ func trigger_form_ultimate_r() -> void:
 
 
 func trigger_volcanic_buster() -> void:
-	if not is_piloted or _is_transforming or _volcanic_firing or _knockdown_timer > 0.0:
+	if not _is_ctl() or _is_transforming or _volcanic_firing or _knockdown_timer > 0.0:
 		return
 	if volcanic_charge < 40.0:
 		voice_line_triggered.emit("DEKABASE SYSTEM", "Năng lượng Volcanic Buster chưa đủ! Bắn pháo hoặc nhấn [F1] để nạp nhanh.")
@@ -5443,7 +5491,7 @@ func _step_env_physics_vfx(dt: float) -> void:
 				var dir_c := fwd_cr
 				if boss_cr != null:
 					var to_bc := (boss_cr.global_position + Vector3(0.0, 32.0, 0.0)) - orig_c
-					if to_bc.length() < 340.0 and to_bc.normalized().dot(fwd_cr) > 0.72:
+					if to_bc.length() < 580.0 and to_bc.normalized().dot(fwd_cr) > 0.72:
 						dir_c = to_bc.normalized()
 				var len_c := _compute_volcanic_beam_len(orig_c, dir_c)
 				_orient_beam_mesh(_crawler_dorsal_beams[di_c], orig_c, dir_c, len_c, 0.92 + 0.14 * sin(_time * 52.0))
@@ -5690,7 +5738,7 @@ func _physics_process(delta: float) -> void:
 		if _aegis_dome.visible:
 			_aegis_dome.rotation.y += delta * 0.35
 	if _guard_shield != null:
-		_guard_shield.visible = (_guard_active and form == Form.ROBO and is_piloted)
+		_guard_shield.visible = (_guard_active and form == Form.ROBO and (is_piloted or ai_wingman_enabled))
 		if _guard_shield.visible:
 			var is_pg := (_time - _guard_press_time) <= 0.48
 			_guard_mat.set_shader_parameter("base_color", Color(1.0, 0.86, 0.22, 1.0) if is_pg else Color(0.22, 0.82, 1.0, 1.0))
@@ -5714,7 +5762,7 @@ func _physics_process(delta: float) -> void:
 		_auto_turret_cd -= delta
 		if _auto_turret_cd <= 0.0:
 			var boss := _find_primary_boss()
-			if boss != null and global_position.distance_to(boss.global_position) < 420.0:
+			if boss != null and global_position.distance_to(boss.global_position) < 680.0:
 				_auto_turret_cd = 1.85
 				var sp := global_position + Vector3(0.0, 44.0 if form != Form.CRAWLER else 28.0, -18.0)
 				var dir := (boss.global_position + Vector3(0.0, 40.0, 0.0) - sp).normalized()
@@ -5750,11 +5798,14 @@ func _physics_process(delta: float) -> void:
 	if is_piloted and is_first_person and bridge != null:
 		bridge.set_pilot_head_hidden(helm_eye_live and not in_beat0)
 
-	if not is_piloted:
+	if unmanned_ai_enabled and not is_piloted and form == Form.ROBO and not _is_transforming:
+		ai_wingman_enabled = true
+	var ai_driving := (not is_piloted) and ai_wingman_enabled and form == Form.ROBO and not _is_transforming
+	if not is_piloted and not ai_driving:
 		if _is_airborne:
 			_vert_vel -= 32.0 * delta
 			global_position.y += _vert_vel * delta
-			if global_position.y <= 0.05 and _vert_vel < 0.0:
+			if (is_on_floor() or global_position.y <= 0.18) and _vert_vel < 0.0:
 				var imp_u := absf(_vert_vel)
 				global_position.y = 0.0
 				_is_airborne = false
@@ -5774,7 +5825,7 @@ func _physics_process(delta: float) -> void:
 			var chest_pt := td_b.global_position + Vector3(0.0, 48.0, 0.0)
 			var to_boss := chest_pt - muzzle_w
 			var b_len := to_boss.length()
-			if b_len > 25.0 and b_len < 380.0:
+			if b_len > 25.0 and b_len < 620.0:
 				var flat_b := Vector3(to_boss.x, 0.0, to_boss.z).normalized()
 				if flat_b.dot(fwd_w) > 0.70:
 					fwd_w = to_boss / b_len
@@ -5833,14 +5884,14 @@ func _physics_process(delta: float) -> void:
 			if _volc_pyro_cd <= 0.0:
 				_volc_pyro_cd = 0.22
 				_spawn_electric_arcs_on_hull(muzzle_w, 4, 14.0, 0.28, true)
-				if beam_len < 360.0:
+				if beam_len < 600.0:
 					_spawn_toei_pyro_explosion(muzzle_w + fwd_w * beam_len, 1.45, true)
 			if _beam_impact != null:
-				_beam_impact.visible = beam_len < 360.0
+				_beam_impact.visible = beam_len < 600.0
 				_beam_impact.global_position = muzzle_w + fwd_w * beam_len
 				_beam_impact.scale = Vector3.ONE * (0.95 + 0.22 * sin(_time * 38.0))
 			if _beam_impact_core != null:
-				_beam_impact_core.visible = beam_len < 360.0
+				_beam_impact_core.visible = beam_len < 600.0
 				_beam_impact_core.global_position = muzzle_w + fwd_w * beam_len
 				_beam_impact_core.scale = Vector3.ONE * (0.92 + 0.18 * cos(_time * 48.0))
 			for ri in _beam_shock_rings.size():
@@ -5856,7 +5907,7 @@ func _physics_process(delta: float) -> void:
 					bridge.trigger_muzzle_flash(Color(1.0, 0.62, 0.16), 5.6)
 				_apply_beam_damage(muzzle_w, fwd_w, 480.0 * _volcanic_power_scale, 38.0, "VOLCANIC BUSTER 60M-HP!!")
 				var boss_v := _find_primary_boss()
-				if boss_v != null and boss_v.has_method("apply_giant_impulse") and global_position.distance_to(boss_v.global_position) < 380.0:
+				if boss_v != null and boss_v.has_method("apply_giant_impulse") and global_position.distance_to(boss_v.global_position) < 620.0:
 					boss_v.apply_giant_impulse(fwd_w * 5.2)
 		elif _volcanic_timer > 2.75:
 			_beam_core.visible = false; _beam_outer.visible = false
@@ -5885,14 +5936,14 @@ func _physics_process(delta: float) -> void:
 		var boss_k := _find_primary_boss()
 		var k_origs: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 		var k_dirs: Array[Vector3] = [fwd_k, fwd_k]
-		var k_lens: Array[float] = [370.0, 370.0]
+		var k_lens: Array[float] = [620.0, 620.0]
 		for ki in 2:
 			if firing_k:
 				var orig_k := _get_bone_world_pos(km_idxs[ki], km_fall[ki]) + fwd_k * 2.4
 				var dir_k := fwd_k
 				if boss_k != null:
 					var to_bk := (boss_k.global_position + Vector3(0.0, 38.0, 0.0)) - orig_k
-					if to_bk.length() < 360.0 and to_bk.normalized().dot(fwd_k) > 0.72:
+					if to_bk.length() < 600.0 and to_bk.normalized().dot(fwd_k) > 0.72:
 						dir_k = to_bk.normalized()
 				var len_k := _compute_volcanic_beam_len(orig_k, dir_k)
 				k_origs[ki] = orig_k
@@ -5903,7 +5954,7 @@ func _physics_process(delta: float) -> void:
 				_knee_muzzles[ki].visible = true
 				_knee_muzzles[ki].global_position = orig_k
 				_knee_muzzles[ki].scale = Vector3.ONE * (0.94 + 0.22 * sin(_time * 52.0 + float(ki)))
-				_knee_impacts[ki].visible = len_k < 360.0
+				_knee_impacts[ki].visible = len_k < 600.0
 				_knee_impacts[ki].global_position = orig_k + dir_k * len_k
 				_knee_impacts[ki].scale = Vector3.ONE * (0.92 + 0.18 * sin(_time * 42.0))
 			else:
@@ -5917,9 +5968,9 @@ func _physics_process(delta: float) -> void:
 			_trigger_fx_bounce_light((k_origs[0] + k_origs[1]) * 0.5 + fwd_k * 8.0, Color(0.16, 1.0, 0.52), 28.0, 160.0, 0.34)
 			for ki in 2:
 				_apply_beam_damage(k_origs[ki], k_dirs[ki], 115.0 * _beam_counter_mult, 26.0, "KNEE BRACE EMERALD BEAM!!")
-				if k_lens[ki] < 360.0 and ki == 0:
+				if k_lens[ki] < 600.0 and ki == 0:
 					_spawn_toei_pyro_explosion(k_origs[ki] + k_dirs[ki] * k_lens[ki], 0.78, false)
-			if boss_k != null and boss_k.has_method("apply_giant_impulse") and global_position.distance_to(boss_k.global_position) < 360.0:
+			if boss_k != null and boss_k.has_method("apply_giant_impulse") and global_position.distance_to(boss_k.global_position) < 600.0:
 				boss_k.apply_giant_impulse(k_dirs[0] * 3.0)
 	elif _knee_muzzles.size() == 2 and _knee_muzzles[0].visible:
 		for ki in 2:
@@ -5936,7 +5987,7 @@ func _physics_process(delta: float) -> void:
 			var boss_e := _find_primary_boss()
 			if boss_e != null:
 				var to_boss := (boss_e.global_position + Vector3(0.0, 50.0, 0.0)) - orig_e
-				if to_boss.length() < 340.0 and to_boss.normalized().dot(-global_transform.basis.z) > 0.65:
+				if to_boss.length() < 580.0 and to_boss.normalized().dot(-global_transform.basis.z) > 0.65:
 					dir_e = to_boss.normalized()
 			var len_e := _compute_volcanic_beam_len(orig_e, dir_e)
 			_orient_beam_mesh(_eye_beam, orig_e, dir_e, len_e, 1.0 + 0.12 * sin(_time * 54.0))
@@ -5946,13 +5997,13 @@ func _physics_process(delta: float) -> void:
 				_eye_muzzle.visible = true; _eye_muzzle.global_position = orig_e
 				_eye_muzzle.rotation.y = rotation.y
 				_eye_muzzle.scale = Vector3(1.0 + 0.18 * sin(_time * 58.0), 1.0, 1.0)
-			_eye_impact.visible = len_e < 360.0
+			_eye_impact.visible = len_e < 600.0
 			_eye_impact.global_position = orig_e + dir_e * len_e
 			_eye_impact.scale = Vector3.ONE * (0.95 + 0.18 * sin(_time * 46.0))
 			if int(_eye_laser_timer * 8.0) != int((_eye_laser_timer + delta) * 8.0):
 				_apply_beam_damage(orig_e, dir_e, 165.0 * _beam_counter_mult, 26.0, "ANUBIAN VISOR LASER!!")
 				_trigger_fx_bounce_light(orig_e + dir_e * minf(len_e, 28.0), Color(1.0, 0.18, 0.22), 18.0, 135.0, 0.24)
-				if boss_e != null and boss_e.has_method("apply_giant_impulse") and global_position.distance_to(boss_e.global_position) < 340.0:
+				if boss_e != null and boss_e.has_method("apply_giant_impulse") and global_position.distance_to(boss_e.global_position) < 580.0:
 					boss_e.apply_giant_impulse(dir_e * 2.4)
 		else:
 			_eye_beam.visible = false
@@ -5974,14 +6025,14 @@ func _physics_process(delta: float) -> void:
 		var boss_s := _find_primary_boss()
 		var s_origs: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 		var s_dirs: Array[Vector3] = [fwd_s, fwd_s]
-		var s_lens: Array[float] = [370.0, 370.0]
+		var s_lens: Array[float] = [620.0, 620.0]
 		for si in 2:
 			if firing_s:
 				var orig_s := _get_bone_world_pos(sm_idxs[si], sm_fall[si]) + fwd_s * 1.4
 				var dir_s := fwd_s
 				if boss_s != null:
 					var to_bs := (boss_s.global_position + Vector3(0.0, 52.0, 0.0)) - orig_s
-					if to_bs.length() < 360.0 and to_bs.normalized().dot(fwd_s) > 0.72:
+					if to_bs.length() < 600.0 and to_bs.normalized().dot(fwd_s) > 0.72:
 						dir_s = to_bs.normalized()
 				var len_s := _compute_volcanic_beam_len(orig_s, dir_s)
 				s_origs[si] = orig_s
@@ -5989,7 +6040,7 @@ func _physics_process(delta: float) -> void:
 				s_lens[si] = len_s
 				_orient_beam_mesh(_shoulder_beams[si], orig_s, dir_s, len_s, 1.0 + 0.12 * sin(_time * 46.0 + float(si)))
 				_orient_beam_mesh(_shoulder_halos[si], orig_s, dir_s, len_s, 1.05 + 0.16 * cos(_time * 38.0 + float(si)))
-				_shoulder_impacts[si].visible = len_s < 360.0
+				_shoulder_impacts[si].visible = len_s < 600.0
 				_shoulder_impacts[si].global_position = orig_s + dir_s * len_s
 				_shoulder_impacts[si].scale = Vector3.ONE * (0.94 + 0.18 * sin(_time * 40.0))
 				_shoulder_muzzles[si].visible = true
@@ -6004,9 +6055,9 @@ func _physics_process(delta: float) -> void:
 			_trigger_fx_bounce_light((s_origs[0] + s_origs[1]) * 0.5 + fwd_s * 10.0, Color(1.0, 0.22, 0.18), 22.0, 150.0, 0.28)
 			for si in 2:
 				_apply_beam_damage(s_origs[si], s_dirs[si], 125.0 * _beam_counter_mult, 28.0, "SHOULDER RUBY CANNON!!")
-				if s_lens[si] < 360.0 and si == 0:
+				if s_lens[si] < 600.0 and si == 0:
 					_spawn_toei_pyro_explosion(s_origs[si] + s_dirs[si] * s_lens[si], 0.85, false)
-			if boss_s != null and boss_s.has_method("apply_giant_impulse") and global_position.distance_to(boss_s.global_position) < 360.0:
+			if boss_s != null and boss_s.has_method("apply_giant_impulse") and global_position.distance_to(boss_s.global_position) < 600.0:
 				boss_s.apply_giant_impulse(s_dirs[0] * 3.6)
 	elif _shoulder_muzzles.size() == 2 and _shoulder_muzzles[0].visible:
 		for si in 2:
@@ -6092,31 +6143,51 @@ func _physics_process(delta: float) -> void:
 
 	if _shift_pulse_t > 0.0:
 		_shift_pulse_t = maxf(0.0, _shift_pulse_t - delta)
-	var shift_held := _qa_hold_shift or _shift_pulse_t > 0.0 or SpdHud.is_key_down(KEY_SHIFT)
-	var guard_input := shift_held or _rmb_held
-	var guard_fresh := guard_input and not _shift_was_held
-	_shift_was_held = guard_input
-	var alt_held := _qa_sim_sprint or SpdHud.is_key_down(KEY_CTRL)
-	var throttle := _qa_sim_throttle; var turn := _qa_sim_turn; var strafe := 0.0
+	var shift_held := false
+	var guard_input := false
+	var guard_fresh := false
+	var alt_held := false
+	var throttle := 0.0
+	var turn := 0.0
+	var strafe := 0.0
 	var move_locked := (_is_transforming or _knockdown_timer > 0.0 or _stagger_timer > 0.54 or _volcanic_firing or is_bay_movement_locked())
-	if not move_locked:
-		var kw := SpdHud.is_key_down(KEY_W) or Input.is_key_pressed(KEY_UP)
-		var ks := SpdHud.is_key_down(KEY_S) or Input.is_key_pressed(KEY_DOWN)
-		var ka := SpdHud.is_key_down(KEY_A) or Input.is_key_pressed(KEY_LEFT)
-		var kd := SpdHud.is_key_down(KEY_D) or Input.is_key_pressed(KEY_RIGHT)
-		if kw: throttle += 1.0
-		if ks: throttle -= 1.0
-		throttle = clampf(throttle, -1.0, 1.0)
-		if form == Form.ROBO and shift_held and (ka or kd):
-			if ka: strafe -= 1.0
-			if kd: strafe += 1.0
-		else:
-			if ka: turn += 1.0
-			if kd: turn -= 1.0
-		turn = clampf(turn, -1.0, 1.0)
-		if (absf(throttle) > 0.05 or absf(strafe) > 0.05 or absf(turn) > 0.05) and _crouch_active:
-			_crouch_active = false
-	set_guard_held(guard_input and (_rmb_held or absf(strafe) < 0.05), guard_fresh)
+	if ai_driving:
+		var ai_cmd := _step_dekabase_ai(delta, move_locked)
+		throttle = ai_cmd.x
+		turn = ai_cmd.y
+		strafe = ai_cmd.z
+		alt_held = ai_cmd.w > 0.5
+		shift_held = _ai_guard_t > 0.0
+		guard_input = shift_held
+		guard_fresh = _ai_guard_fresh
+		_ai_guard_fresh = false
+		_shift_was_held = guard_input
+		set_guard_held(guard_input and absf(strafe) < 0.05, guard_fresh)
+	else:
+		shift_held = _qa_hold_shift or _shift_pulse_t > 0.0 or SpdHud.is_key_down(KEY_SHIFT)
+		guard_input = shift_held or _rmb_held
+		guard_fresh = guard_input and not _shift_was_held
+		_shift_was_held = guard_input
+		alt_held = _qa_sim_sprint or SpdHud.is_key_down(KEY_CTRL)
+		throttle = _qa_sim_throttle; turn = _qa_sim_turn; strafe = 0.0
+		if not move_locked:
+			var kw := SpdHud.is_key_down(KEY_W) or Input.is_key_pressed(KEY_UP)
+			var ks := SpdHud.is_key_down(KEY_S) or Input.is_key_pressed(KEY_DOWN)
+			var ka := SpdHud.is_key_down(KEY_A) or Input.is_key_pressed(KEY_LEFT)
+			var kd := SpdHud.is_key_down(KEY_D) or Input.is_key_pressed(KEY_RIGHT)
+			if kw: throttle += 1.0
+			if ks: throttle -= 1.0
+			throttle = clampf(throttle, -1.0, 1.0)
+			if form == Form.ROBO and shift_held and (ka or kd):
+				if ka: strafe -= 1.0
+				if kd: strafe += 1.0
+			else:
+				if ka: turn += 1.0
+				if kd: turn -= 1.0
+			turn = clampf(turn, -1.0, 1.0)
+			if (absf(throttle) > 0.05 or absf(strafe) > 0.05 or absf(turn) > 0.05) and _crouch_active:
+				_crouch_active = false
+		set_guard_held(guard_input and (_rmb_held or absf(strafe) < 0.05), guard_fresh)
 
 	var max_kmh := float(FORM_SPECS[form]["max_kmh"])
 	var sprint_charging := (form == Form.ROBO and alt_held and throttle > 0.1 and not _guard_active)
@@ -6230,7 +6301,7 @@ func _physics_process(delta: float) -> void:
 		_handle_wall_collisions(pre_vel, delta)
 		if _is_airborne:
 			_air_peak_y = maxf(_air_peak_y, global_position.y)
-			if global_position.y <= 0.05 and _vert_vel < 0.0:
+			if (is_on_floor() or global_position.y <= 0.18) and _vert_vel < 0.0:
 				var imp_v := absf(_vert_vel)
 				global_position.y = 0.0
 				_is_airborne = false
@@ -6574,7 +6645,7 @@ func _compute_volcanic_beam_len(start_p: Vector3 = Vector3.ZERO, fwd: Vector3 = 
 		start_p = global_position + Vector3(0.0, 63.5, 0.0)
 	if fwd == Vector3.ZERO:
 		fwd = -global_transform.basis.z
-	var best := 370.0
+	var best := 620.0
 	if _time - _grp_cache_t >= 1.0 or _grp_dummies_cache.is_empty():
 		_grp_cache_t = _time
 		_grp_dummies_cache = get_tree().get_nodes_in_group("training_dummies")
@@ -6679,6 +6750,406 @@ func get_hud_status() -> Dictionary:
 		"volcanic_firing": _volcanic_firing or _barrage_shots_left > 0,
 		"pilot_clip": String(_cur_robo_anim) if (form == Form.ROBO and _cur_robo_anim != &"") else (bridge.pilot_cur_clip if bridge != null else "-"),
 		"auto_turret": auto_turret_enabled,
+		"ai_active": ai_wingman_enabled,
+		"ai_mode_label": _ai_mode_label,
+		"unmanned_ai_enabled": unmanned_ai_enabled,
 		"in_cutin": (transform_director != null and (bool(transform_director.active) or bool(transform_director._qa_freeze_beat0))),
 		"skills": get_skill_bar_status(),
 	}
+
+
+# ================= AUTONOMOUS 88.5M DEKABASE ROBO CO-OP AI BRAIN =================
+
+const _AI_PATROL_ROUTE: Array[Vector3] = [
+	Vector3(0.0, 0.0, -140.0),
+	Vector3(0.0, 0.0, -280.0),
+	Vector3(90.0, 0.0, -280.0),
+	Vector3(90.0, 0.0, -140.0),
+]
+
+func _ai_find_target() -> Node3D:
+	var b := _find_primary_boss()
+	if b != null and is_instance_valid(b) and b.entity_enabled and not b.is_ko:
+		return b
+	return null
+
+
+func _step_dekabase_ai(delta: float, move_locked: bool) -> Vector4:
+	## Utility-scored 16-skill frontline tank AI for 88.5m DekaBase Robo:
+	## - Returns Vector4(throttle, turn, strafe, sprint_01)
+	## - Synergizes with 45m DekaRanger Robo (reacts to Gyro Wapper bind, protects low-HP ally, holds front tank lane!)
+	if _ai_guard_t > 0.0:
+		_ai_guard_t = maxf(0.0, _ai_guard_t - delta)
+	if _ai_chain_t > 0.0:
+		_ai_chain_t = maxf(0.0, _ai_chain_t - delta)
+	if _ai_spacing_t > 0.0:
+		_ai_spacing_t -= delta
+	var _prev_label := _ai_mode_label
+	var _hold_label := _ai_label_hold_t > 0.0
+	if _ai_label_hold_t > 0.0:
+		_ai_label_hold_t = maxf(0.0, _ai_label_hold_t - delta)
+	_ai_think_t -= delta
+
+	var tgt := _ai_find_target()
+	# --- Peaceful Megalo patrol when no giant boss is active ---
+	if tgt == null:
+		if not _hold_label:
+			_ai_mode_label = "TUẦN TRA PHÁO ĐÀI"
+		if move_locked or _combat_anim_timer > 0.0 or _ai_guard_t > 0.0:
+			return Vector4.ZERO
+		var wp: Vector3 = _AI_PATROL_ROUTE[_ai_patrol_wp_idx % _AI_PATROL_ROUTE.size()]
+		var to_wp := Vector3(wp.x - global_position.x, 0.0, wp.z - global_position.z)
+		if to_wp.length() < 34.0:
+			_ai_patrol_wp_idx = (_ai_patrol_wp_idx + 1) % _AI_PATROL_ROUTE.size()
+			wp = _AI_PATROL_ROUTE[_ai_patrol_wp_idx]
+			to_wp = Vector3(wp.x - global_position.x, 0.0, wp.z - global_position.z)
+		var want_yaw_p := atan2(-to_wp.x, -to_wp.z)
+		var dyaw_p := wrapf(want_yaw_p - rotation.y, -PI, PI)
+		var turn_p := clampf(dyaw_p * 2.2, -1.0, 1.0)
+		var thr_p := 0.72 if absf(dyaw_p) < 0.85 else 0.25
+		return Vector4(thr_p, turn_p, 0.0, 0.0)
+
+	# --- Tactical combat intercept & co-op tanking ---
+	var to_t := tgt.global_position - global_position
+	to_t.y = 0.0
+	var dist := to_t.length()
+	if dist < 1.0:
+		return Vector4.ZERO
+	var dir_to_tgt := to_t / dist
+	var want_yaw := atan2(-dir_to_tgt.x, -dir_to_tgt.z)
+	var dyaw := wrapf(want_yaw - rotation.y, -PI, PI)
+	var turn_cmd := clampf(dyaw * 2.6, -1.0, 1.0)
+	var facing := absf(dyaw)
+
+	if not _hold_label:
+		_ai_mode_label = "TANK TUYẾN ĐẦU!"
+	if move_locked or _stagger_timer > 0.30 or _knockdown_timer > 0.0:
+		return Vector4(0.0, turn_cmd * 0.4, 0.0, 0.0)
+
+	# Read Boss state
+	var bstate := -1
+	var bprog := 0.0
+	var t_hp_ratio := 1.0
+	var boss_tgt_me := true
+	var tgt_bs = tgt.get("boss_state")
+	if tgt_bs != null:
+		bstate = int(tgt_bs)
+		var st_t = tgt.get("_state_timer")
+		var st_d = tgt.get("_state_dur")
+		if st_t != null and st_d != null and float(st_d) > 0.01:
+			bprog = clampf(float(st_t) / float(st_d), 0.0, 1.0)
+	var bt_hp = tgt.get("hp")
+	var bt_mhp = tgt.get("max_hp")
+	if bt_hp != null and bt_mhp != null and float(bt_mhp) > 0.0:
+		t_hp_ratio = clampf(float(bt_hp) / float(bt_mhp), 0.0, 1.0)
+	var boss_cur_tgt = tgt.get("target_mecha")
+	if boss_cur_tgt != null:
+		boss_tgt_me = (boss_cur_tgt == self)
+
+	# Read Ally (45m DekaRanger Robo) synergy state!
+	var ally_active := false
+	var ally_bound := false
+	var ally_low_hp := false
+	var ally_sep := 999.0
+	var ally_away_strafe := 0.0
+	if is_instance_valid(ai_ally_robo) and ai_ally_robo.get("combined_active") == true:
+		ally_active = true
+		var wt = ai_ally_robo.get("_wapper_active_t")
+		ally_bound = (wt != null and float(wt) > 0.2)
+		var ahp = ai_ally_robo.get("hp")
+		var amhp = ai_ally_robo.get("max_hp")
+		if ahp != null and amhp != null and float(amhp) > 0.0:
+			ally_low_hp = (float(ahp) / float(amhp)) < 0.42
+		var to_a := ai_ally_robo.global_position - global_position
+		to_a.y = 0.0
+		ally_sep = to_a.length()
+		if ally_sep < 46.0:
+			var right_dir := global_transform.basis.x
+			ally_away_strafe = -signf(right_dir.dot(to_a)) if absf(right_dir.dot(to_a)) > 0.2 else 1.0
+
+	var is_attack_state := (bstate == 3 or bstate == 4 or bstate == 5)
+	var threat_range := 250.0 if bstate == 3 else (225.0 if bstate == 4 else 142.0)
+	var active_end := 0.79 if bstate == 3 else (0.46 if bstate == 4 else 0.42)
+	var is_threat := is_attack_state and boss_tgt_me and bprog < active_end and dist < threat_range
+	var is_punish := bstate == 6 or bstate == 1 or ally_bound or (is_attack_state and bprog >= active_end + 0.04)
+	var is_staggered := bstate == 6 or ally_bound
+	var hp_ratio := hp / maxf(1.0, max_hp)
+	var poise_ratio := poise / maxf(1.0, max_poise)
+
+	# --- Active defensive dodge/strafe ---
+	if _ai_dodge_t > 0.0:
+		_ai_dodge_t -= delta
+		_ai_mode_label = "AI: ĐẢO SƯỜN NÉ!"
+		_ai_label_hold_t = 0.25
+		return Vector4(-0.25 if dist < 85.0 else 0.0, turn_cmd, _ai_strafe_dir, 0.0)
+
+	# --- Reactive Anubicium Guard / Shield Bash / Siege Brace (human-like jitter!) ---
+	if is_threat and not _is_airborne and _combat_anim_timer <= 0.15:
+		if _ai_seen_threat_state != bstate:
+			_ai_seen_threat_state = bstate
+			_ai_react_t = randf_range(0.10, 0.34)
+			_ai_react_missed = randf() < 0.14
+		if _ai_react_t > 0.0:
+			_ai_react_t -= delta
+		elif not _ai_react_missed:
+			_ai_react_missed = true
+			if _bash_cd <= 0.05 and dist < 96.0 and bstate == 5 and randf() < 0.55:
+				_ai_dkb_execute_skill("bash")
+				return Vector4(0.0, turn_cmd, 0.0, 0.0)
+			elif _brace_cd <= 0.05 and poise_ratio < 0.45 and bstate == 3:
+				_ai_dkb_execute_skill("brace")
+				return Vector4(0.0, turn_cmd, 0.0, 0.0)
+			elif bstate == 4 and dist > 95.0 and randf() < 0.50:
+				_ai_dodge_t = randf_range(0.55, 0.85)
+				_ai_strafe_dir = -_ai_strafe_dir if randf() < 0.5 else _ai_strafe_dir
+				return Vector4(0.0, turn_cmd, _ai_strafe_dir, 0.0)
+			else:
+				_ai_guard_t = randf_range(0.68, 1.12) if bstate == 3 else randf_range(0.52, 0.88)
+				_ai_guard_fresh = true
+				_ai_think_t = 0.38
+				_ai_mode_label = "AI: CHẮN GIÁP ANUBICIUM"
+				_ai_label_hold_t = 0.65
+				return Vector4(0.0, turn_cmd, 0.0, 0.0)
+	elif not is_attack_state:
+		_ai_seen_threat_state = -1
+
+	if _ai_guard_t > 0.0:
+		return Vector4(0.0, turn_cmd, 0.0, 0.0)
+
+	# --- Utility-scored 16-skill selection ---
+	var can_chain := (_ai_chain_t > 0.0 and _combat_anim_timer > 0.0 and _combat_anim_timer <= 0.24)
+	var want_decide := _ai_think_t <= 0.0 or can_chain or (is_punish and _ai_think_t < 0.45)
+	if want_decide and not _is_airborne and (_combat_anim_timer <= 0.0 or can_chain) and facing < 0.92:
+		var best := ""
+		var best_s := 0.0
+		var need_peel := ally_active and (ally_low_hp or not boss_tgt_me)
+		var cands := {
+			"primary": _ai_dkb_score_skill("primary", dist, facing, is_punish, is_staggered, is_threat, t_hp_ratio, hp_ratio, poise_ratio, need_peel) if _cannon_cd <= 0.05 else 0.0,
+			"double_hammer": _ai_dkb_score_skill("double_hammer", dist, facing, is_punish, is_staggered, is_threat, t_hp_ratio, hp_ratio, poise_ratio, need_peel) if _hammer_cd <= 0.05 else 0.0,
+			"kick": _ai_dkb_score_skill("kick", dist, facing, is_punish, is_staggered, is_threat, t_hp_ratio, hp_ratio, poise_ratio, need_peel) if _kick_cd <= 0.05 else 0.0,
+			"bash": _ai_dkb_score_skill("bash", dist, facing, is_punish, is_staggered, is_threat, t_hp_ratio, hp_ratio, poise_ratio, need_peel) if _bash_cd <= 0.05 else 0.0,
+			"headbutt": _ai_dkb_score_skill("headbutt", dist, facing, is_punish, is_staggered, is_threat, t_hp_ratio, hp_ratio, poise_ratio, need_peel) if _headbutt_cd <= 0.05 else 0.0,
+			"stomp": _ai_dkb_score_skill("stomp", dist, facing, is_punish, is_staggered, is_threat, t_hp_ratio, hp_ratio, poise_ratio, need_peel) if _stomp_cd <= 0.05 else 0.0,
+			"shoulder": _ai_dkb_score_skill("shoulder", dist, facing, is_punish, is_staggered, is_threat, t_hp_ratio, hp_ratio, poise_ratio, need_peel) if (_shoulder_cd <= 0.05 and _shoulder_laser_timer <= 0.0) else 0.0,
+			"knee": _ai_dkb_score_skill("knee", dist, facing, is_punish, is_staggered, is_threat, t_hp_ratio, hp_ratio, poise_ratio, need_peel) if (_knee_cd <= 0.05 and _knee_laser_timer <= 0.0) else 0.0,
+			"eye": _ai_dkb_score_skill("eye", dist, facing, is_punish, is_staggered, is_threat, t_hp_ratio, hp_ratio, poise_ratio, need_peel) if (_eye_cd <= 0.05 and _eye_laser_timer <= 0.0) else 0.0,
+			"missiles": _ai_dkb_score_skill("missiles", dist, facing, is_punish, is_staggered, is_threat, t_hp_ratio, hp_ratio, poise_ratio, need_peel) if _q_cd <= 0.05 else 0.0,
+			"catch_rope": _ai_dkb_score_skill("catch_rope", dist, facing, is_punish, is_staggered, is_threat, t_hp_ratio, hp_ratio, poise_ratio, need_peel) if _catch_rope_cd <= 0.05 else 0.0,
+			"power_roar": _ai_dkb_score_skill("power_roar", dist, facing, is_punish, is_staggered, is_threat, t_hp_ratio, hp_ratio, poise_ratio, need_peel) if _roar_cd <= 0.05 else 0.0,
+			"brace": _ai_dkb_score_skill("brace", dist, facing, is_punish, is_staggered, is_threat, t_hp_ratio, hp_ratio, poise_ratio, need_peel) if _brace_cd <= 0.05 else 0.0,
+			"jump": _ai_dkb_score_skill("jump", dist, facing, is_punish, is_staggered, is_threat, t_hp_ratio, hp_ratio, poise_ratio, need_peel) if (_jump_cd <= 0.05 and _combat_anim_timer <= 0.0) else 0.0,
+			"volcanic": _ai_dkb_score_skill("volcanic", dist, facing, is_punish, is_staggered, is_threat, t_hp_ratio, hp_ratio, poise_ratio, need_peel) if (volcanic_charge >= 40.0 and _combat_anim_timer <= 0.15) else 0.0,
+			"full_burst": _ai_dkb_score_skill("full_burst", dist, facing, is_punish, is_staggered, is_threat, t_hp_ratio, hp_ratio, poise_ratio, need_peel) if (volcanic_charge >= 80.0 and _combat_anim_timer <= 0.15) else 0.0,
+		}
+		for k in cands.keys():
+			var sc: float = cands[k]
+			if sc <= 0.0:
+				continue
+			if can_chain:
+				if _ai_last_skill == "primary" and (k == "kick" or k == "double_hammer" or k == "shoulder"):
+					sc += 0.85
+				elif _ai_last_skill == "catch_rope" and (k == "volcanic" or k == "full_burst" or k == "shoulder" or k == "double_hammer"):
+					sc += 1.35
+				elif _ai_last_skill == "stomp" and (k == "double_hammer" or k == "kick" or k == "eye"):
+					sc += 0.90
+				elif _ai_last_skill == "power_roar" and (k == "volcanic" or k == "full_burst" or k == "shoulder"):
+					sc += 1.10
+			var reps := _ai_recent_skills.count(k)
+			if k != "primary":
+				sc -= 0.58 * reps
+			elif reps >= 3:
+				sc -= 0.45
+			sc += randf_range(0.0, 0.35)
+			if sc > best_s:
+				best_s = sc
+				best = k
+		if best != "" and best_s > 0.65:
+			_ai_think_t = randf_range(0.45, 0.85) if not is_punish else randf_range(0.22, 0.42)
+			_ai_dkb_execute_skill(best)
+			if best == "jump":
+				return Vector4(1.0, turn_cmd, 0.0, 1.0)
+			return Vector4(0.0, turn_cmd * 0.5, 0.0, 0.0)
+		elif _ai_think_t <= 0.0:
+			_ai_think_t = randf_range(0.28, 0.52)
+
+	if _combat_anim_timer > 0.0:
+		if _ai_last_skill != "":
+			_ai_mode_label = _prev_label
+		return Vector4(0.0, turn_cmd * 0.35, 0.0, 0.0)
+
+	# --- Spacing state machine (Frontline Anchor + Ally Separation!) ---
+	if _ai_spacing_t <= 0.0:
+		_ai_spacing_t = randf_range(1.4, 2.8)
+		if randf() < 0.35:
+			_ai_strafe_dir = -_ai_strafe_dir
+		if dist > 155.0:
+			_ai_spacing = "approach"
+		elif dist > 90.0:
+			_ai_spacing = "artillery" if randf() < 0.52 else "approach"
+		else:
+			_ai_spacing = "brawl"
+
+	var strafe_out := ally_away_strafe if ally_sep < 46.0 else 0.0
+	match _ai_spacing:
+		"artillery":
+			if not _hold_label:
+				_ai_mode_label = "AI: PHÁO KÍCH TẦM TRUNG"
+			var thr_a := 0.55 if dist > 125.0 else (-0.25 if dist < 88.0 else 0.0)
+			if strafe_out == 0.0:
+				strafe_out = _ai_strafe_dir * 0.55
+			return Vector4(thr_a, turn_cmd, strafe_out, 0.0)
+		"brawl":
+			if not _hold_label:
+				_ai_mode_label = "AI: ÁP SÁT CẬN CHIẾN"
+			var thr_b := 0.65 if dist > 72.0 else (-0.25 if dist < 50.0 else 0.0)
+			if strafe_out == 0.0:
+				strafe_out = _ai_strafe_dir * 0.45
+			return Vector4(thr_b, turn_cmd, strafe_out, 0.0)
+		_:
+			if not _hold_label:
+				_ai_mode_label = "AI: TIẾN CÔNG" + (" (PHỐI HỢP!)" if ally_bound else "")
+			var spr := 1.0 if dist > 185.0 and facing < 0.45 else 0.0
+			return Vector4(1.0, turn_cmd, strafe_out, spr)
+
+
+func _ai_dkb_score_skill(k: String, dist: float, facing: float, punish: bool, staggered: bool, threat: bool, t_hp: float, my_hp: float, my_poise: float, need_peel: bool) -> float:
+	var s := 0.0
+	match k:
+		"primary":
+			s = (1.05 if dist < 95.0 else 0.85) + (0.45 if punish else 0.0)
+		"double_hammer":
+			if dist > 98.0: return 0.0
+			s = 1.15 + (0.95 if punish else 0.0) + (0.45 if staggered else 0.0)
+		"kick":
+			if dist > 96.0: return 0.0
+			s = 0.98 + (0.55 if punish else 0.0)
+		"bash":
+			if dist > 96.0: return 0.0
+			s = 0.88 + (0.85 if threat else 0.0) + (0.55 if need_peel else 0.0)
+		"headbutt":
+			if dist > 92.0: return 0.0
+			s = 0.92 + (0.50 if punish else 0.0)
+		"stomp":
+			if dist > 125.0: return 0.0
+			s = 0.85 + (0.75 if need_peel else 0.0) + (0.45 if dist < 85.0 else 0.0)
+		"shoulder":
+			if dist < 50.0 or dist > 380.0: return 0.0
+			s = 1.08 + (0.55 if dist > 100.0 else 0.0) + (0.50 if punish else 0.0)
+		"knee":
+			if dist < 55.0 or dist > 380.0: return 0.0
+			s = 1.02 + (0.45 if dist > 110.0 else 0.0) + (0.45 if punish else 0.0)
+		"eye":
+			if dist < 55.0 or dist > 420.0: return 0.0
+			s = 0.95 + (0.50 if dist > 130.0 else 0.0)
+		"missiles":
+			if dist < 65.0 or dist > 360.0: return 0.0
+			s = 0.96 + (0.60 if dist > 120.0 else 0.0) + (0.35 if need_peel else 0.0)
+		"catch_rope":
+			if dist < 45.0 or dist > 185.0 or staggered: return 0.0
+			s = 1.12 + (0.80 if need_peel else 0.0) + (0.45 if threat else 0.0) + (0.35 if volcanic_charge >= 40.0 else 0.0)
+		"power_roar":
+			if volcanic_charge > 85.0 and my_poise > 0.7: return 0.0
+			s = 0.55 + (1.05 if my_poise < 0.45 else 0.0) + (0.85 if volcanic_charge < 35.0 else 0.0) + (0.45 if my_hp < 0.5 else 0.0)
+		"brace":
+			if my_poise > 0.55 and not threat: return 0.0
+			s = 0.45 + (1.10 if my_poise < 0.40 else 0.0) + (0.45 if threat else 0.0)
+		"jump":
+			if dist < 110.0 or dist > 235.0 or facing > 0.52: return 0.0
+			s = 1.05 + (0.65 if punish else 0.0) - (0.80 if threat else 0.0)
+		"volcanic":
+			if dist > 420.0 or facing > 0.55: return 0.0
+			if staggered or t_hp < 0.35:
+				s = 2.35
+			elif punish and volcanic_charge >= 65.0:
+				s = 1.55
+			elif volcanic_charge >= 90.0:
+				s = 1.25
+			else:
+				return 0.0
+		"full_burst":
+			if dist > 420.0 or facing > 0.55: return 0.0
+			if staggered or t_hp < 0.40:
+				s = 2.65
+			elif punish or need_peel:
+				s = 1.85
+			else:
+				return 0.0
+	if facing > 0.5 and k != "power_roar" and k != "brace" and k != "stomp":
+		s -= facing * 0.65
+	return s
+
+
+func _ai_dkb_use_skill(k: String) -> void:
+	_ai_last_skill = k
+	_ai_label_hold_t = 1.05
+	_ai_recent_skills.append(k)
+	while _ai_recent_skills.size() > 6:
+		_ai_recent_skills.pop_front()
+	_ai_mode_label = "AI SKILL: " + {
+		"primary": "COMBO/PHÁO NGÓN TAY", "double_hammer": "DOUBLE HAMMER", "kick": "ĐÁ PHÁ GIÁP",
+		"bash": "SHIELD BASH", "headbutt": "HEADBUTT RAM", "stomp": "SEISMIC STOMP",
+		"shoulder": "SHOULDER CANNON", "knee": "KNEE LASER", "eye": "VISOR LASER",
+		"missiles": "10× FINGER MISSILES", "catch_rope": "S.P.D. CATCH-ROPE",
+		"power_roar": "POWER ROAR", "brace": "SIEGE BRACE", "jump": "LEAP SLAM",
+		"volcanic": "VOLCANIC BUSTER!!", "full_burst": "FULL BURST EP.50!!"}.get(k, k)
+
+
+func _ai_dkb_execute_skill(k: String) -> void:
+	_ai_chain_t = 0.0
+	match k:
+		"primary":
+			trigger_primary_fire()
+			_ai_dkb_use_skill(k)
+			_ai_chain_t = 1.3
+		"double_hammer":
+			trigger_robo_double_hammer()
+			_ai_dkb_use_skill(k)
+			_ai_chain_t = 1.5
+		"kick":
+			trigger_robo_low_sweep_kick()
+			_ai_dkb_use_skill(k)
+			_ai_chain_t = 1.4
+		"bash":
+			trigger_robo_shield_bash()
+			_ai_dkb_use_skill(k)
+			_ai_chain_t = 1.3
+		"headbutt":
+			trigger_robo_head_butt_ram()
+			_ai_dkb_use_skill(k)
+			_ai_chain_t = 1.3
+		"stomp":
+			trigger_robo_heavy_stomp_quake()
+			_ai_dkb_use_skill(k)
+			_ai_chain_t = 1.5
+		"shoulder":
+			trigger_robo_shoulder_cannon()
+			_ai_dkb_use_skill(k)
+		"knee":
+			trigger_robo_knee_laser()
+			_ai_dkb_use_skill(k)
+		"eye":
+			trigger_robo_eye_laser()
+			_ai_dkb_use_skill(k)
+		"missiles":
+			trigger_form_special_q()
+			_ai_dkb_use_skill(k)
+		"catch_rope":
+			trigger_robo_catch_rope()
+			_ai_dkb_use_skill(k)
+			_ai_chain_t = 1.9
+		"power_roar":
+			trigger_robo_power_roar()
+			_ai_dkb_use_skill(k)
+			_ai_chain_t = 1.8
+		"brace":
+			trigger_robo_knee_drop_brace()
+			_ai_dkb_use_skill(k)
+		"jump":
+			if trigger_mecha_space_action():
+				_ai_dkb_use_skill(k)
+		"volcanic":
+			trigger_volcanic_buster()
+			_ai_dkb_use_skill(k)
+		"full_burst":
+			trigger_robo_full_burst_allout(true, false)
+			_ai_dkb_use_skill(k)

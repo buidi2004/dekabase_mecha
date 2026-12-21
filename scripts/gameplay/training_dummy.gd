@@ -26,6 +26,7 @@ var is_ko := false
 var judged_guilty := false
 var entity_enabled := true
 var combat_ai_enabled := false
+var is_neo_city: bool = false
 var target_mecha: Node3D = null
 
 var _ai_attack_cd := 4.5
@@ -73,6 +74,18 @@ var _roar_intro_done := false
 var _stagger_cd := 0.0
 var _walk_phase_prev := 0.0
 var _attack_cycle_idx := 0
+# --- Smart utility-AI brain (boss vs Robo/Mecha) ---
+var _recent_atks: Array[int] = []
+var _combo_queue: Array[int] = []
+var _feint_active := false
+var _telegraph_delay := 0.0
+var _walk_mode := 0 # 0 approach, 1 strafe, 2 back off
+var _strafe_sign := 1.0
+var _last_dmg_time := -99.0
+var _tgt_atk_prev := false
+var _punish_window := 0.0
+var _enrage_roared := false
+var _tgt_switch_t := 0.0
 
 # Volumetric 3D Fire Breath & Pooled Pyro/Dust/Spark Nodes
 var _fire_root: Node3D
@@ -481,7 +494,14 @@ func _make_vfx_multimesh(mesh_res: Mesh, mat_res: Material, max_count: int) -> M
 	mmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	mmi.top_level = true
 	mmi.visible = false
-	mmi.custom_aabb = AABB(Vector3(-850.0, -40.0, -850.0), Vector3(1700.0, 320.0, 1700.0))
+	var aabb_pad := 250.0
+	var aabb_min := Vector3(MegaloCityLayout.WORLD_MIN.x - aabb_pad, -60.0, MegaloCityLayout.WORLD_MIN.y - aabb_pad)
+	var aabb_sz := Vector3(
+		(MegaloCityLayout.WORLD_MAX.x - MegaloCityLayout.WORLD_MIN.x) + aabb_pad * 2.0,
+		480.0,
+		(MegaloCityLayout.WORLD_MAX.y - MegaloCityLayout.WORLD_MIN.y) + aabb_pad * 2.0
+	)
+	mmi.custom_aabb = AABB(aabb_min, aabb_sz)
 	add_child(mmi)
 	return mmi
 
@@ -632,6 +652,7 @@ func apply_hit(amount: float, hit_pos: Vector3, knock_dir: Vector3, attack_name:
 		_flash_timer = 0.0
 		_stagger_angle = 0.0
 		# Heavy hits trigger real Daijinryuu rigged recoil animation (`AN_Dragon_Hit_Stagger`)!
+		_last_dmg_time = _time
 		if _dragon_loaded and final_amt >= 300.0 and _stagger_cd <= 0.0 and boss_state != BossState.KO_COLLAPSE and not _qa_pose_locked:
 			_enter_boss_state(BossState.HIT_STAGGER, 1.15)
 			_stagger_cd = 4.2
@@ -748,6 +769,9 @@ func respawn_now() -> void:
 		rotation = Vector3(0.0, PI, 0.0)
 		_roar_intro_done = false
 		_ai_attack_cd = 2.6
+		_enrage_roared = false
+		_combo_queue.clear()
+		_recent_atks.clear()
 		_enter_boss_state(BossState.IDLE, 1.4)
 		_set_fire_breath_visual(0.0, 0.0, Vector3.ZERO, Vector3.FORWARD)
 	for i in _body_meshes.size():
@@ -956,9 +980,10 @@ func _physics_process(delta: float) -> void:
 		if velocity.length_squared() > 0.0004:
 			move_and_slide()
 			global_position.y = spawn_pos.y
-			# Keep 82m Daijinryuu cleanly inside Megalo Central Boulevard (no clipping into Tokyo skyscrapers!)
-			global_position.x = clampf(global_position.x, -46.0, 46.0)
-			global_position.z = clampf(global_position.z, -395.0, -56.0)
+			# Keep 82m Daijinryuu cleanly inside Megalo/Neo Boss arena bounds (no clipping into skyscrapers!)
+			var bp := MegaloCityLayout.clamp_boss_position(global_position, is_neo_city)
+			global_position.x = bp.x
+			global_position.z = bp.z
 		if boss_state != BossState.WALK_STOMP:
 			velocity.x = lerpf(ai_vx, 0.0, clampf(delta * 5.0, 0.0, 1.0))
 			velocity.z = lerpf(ai_vz, 0.0, clampf(delta * 5.0, 0.0, 1.0))
@@ -993,6 +1018,13 @@ func _enter_boss_state(new_st: int, dur: float) -> void:
 	boss_state = new_st
 	_state_timer = 0.0
 	_state_dur = dur
+	if new_st != BossState.WALK_STOMP:
+		_walk_mode = 0
+	if new_st == BossState.HIT_STAGGER or new_st == BossState.KO_COLLAPSE or new_st == BossState.ROAR_INTRO:
+		# Interrupted: drop feint/queued combo so stale flags never leak into the next attack
+		_feint_active = false
+		_telegraph_delay = 0.0
+		_combo_queue.clear()
 	_fire_hit_stage = 0
 	_fireball_launched = false
 	_claw_hit_done = false
@@ -1044,11 +1076,29 @@ func _step_dragon_boss_ai(delta: float) -> void:
 	if not is_instance_valid(target_mecha):
 		_play_dragon_anim("AN_Dragon_Idle_Breath", 0.30, 1.0)
 		return
+	# Smart dual-robot threat switching when BOTH 88.5m DekaBase Robo & 45m DekaRanger Robo are active!
+	if combat_ai_enabled:
+		_tgt_switch_t -= delta
+		if _tgt_switch_t <= 0.0 and boss_state == BossState.IDLE:
+			_tgt_switch_t = randf_range(4.2, 6.8)
+			var ally: Node3D = null
+			var a_r = target_mecha.get("ai_ally_robo")
+			var a_m = target_mecha.get("ai_ally_mecha")
+			if a_r is Node3D and is_instance_valid(a_r) and a_r.get("combined_active") == true and float(a_r.get("hp")) > 0.0:
+				ally = a_r
+			elif a_m is Node3D and is_instance_valid(a_m) and a_m.get("form") == 2 and float(a_m.get("hp")) > 0.0:
+				ally = a_m
+			if ally != null:
+				var d_cur := Vector2(target_mecha.global_position.x - global_position.x, target_mecha.global_position.z - global_position.z).length()
+				var d_alt := Vector2(ally.global_position.x - global_position.x, ally.global_position.z - global_position.z).length()
+				# Favor closer active robot or switch threat for natural 2v1 tank/flank dance!
+				if d_alt < d_cur * 0.82 or randf() < 0.42:
+					target_mecha = ally
 	var tgt_pos := target_mecha.global_position
 	var to_tgt := Vector3(tgt_pos.x - global_position.x, 0.0, tgt_pos.z - global_position.z)
 	var dist := to_tgt.length()
 
-	if not combat_ai_enabled or dist > 480.0:
+	if not combat_ai_enabled or dist > 1250.0:
 		if boss_state != BossState.IDLE:
 			_enter_boss_state(BossState.IDLE, 2.0)
 		_turn_toward_target(tgt_pos, 0.75, delta)
@@ -1064,31 +1114,53 @@ func _step_dragon_boss_ai(delta: float) -> void:
 				_roar_intro_done = true
 				_enter_boss_state(BossState.ROAR_INTRO, 2.40)
 				return
-			if dist > 165.0 and _state_timer > 0.85:
-				_enter_boss_state(BossState.WALK_STOMP, clampf((dist - 125.0) / 17.0, 1.6, 4.6))
+			_ai_attack_cd -= delta * (_enrage_mult() - 1.0) # faster cadence when enraged
+			_update_target_read(delta)
+			if _is_enraged() and not _enrage_roared and _state_timer > 0.3:
+				_enrage_roared = true
+				_ai_attack_cd = 0.4
+				_enter_boss_state(BossState.ROAR_INTRO, 1.6)
 				return
-			if _ai_attack_cd <= 0.0:
-				if dist < 108.0 and (_attack_cycle_idx % 3 == 2):
-					_enter_boss_state(BossState.CLAW_SLASH, 1.80)
-				elif (_attack_cycle_idx % 2 == 0):
-					_enter_boss_state(BossState.FIRE_BREATH, 3.05)
+			if dist > 165.0 and _state_timer > 0.85 and _combo_queue.is_empty() and _punish_window <= 0.0:
+				# Long range: either close distance or pressure with a fireball
+				if _ai_attack_cd <= 0.0 and dist < 420.0 and _recent_penalty(BossState.FIREBALL_SPIT) < 0.5 and randf() < 0.4:
+					_start_attack(BossState.FIREBALL_SPIT)
 				else:
-					_enter_boss_state(BossState.FIREBALL_SPIT, 1.65)
-				_attack_cycle_idx += 1
+					_start_walk(0, clampf((dist - 125.0) / 17.0, 1.6, 4.6))
+				return
+			if _ai_attack_cd <= 0.0 or _punish_window > 0.0:
+				if _telegraph_delay > 0.0:
+					_telegraph_delay -= delta # delayed telegraph: hold menacingly
+					return
+				_choose_boss_action(dist)
+			elif _state_timer > 1.1 and dist < 165.0 and randf() < delta * 0.55:
+				# Don't stand still between attacks: strafe or back off
+				if dist < 80.0 and randf() < 0.6:
+					_start_walk(2, randf_range(1.0, 1.6))
+				else:
+					_strafe_sign = -_strafe_sign if randf() < 0.5 else _strafe_sign
+					_start_walk(1, randf_range(1.2, 2.0))
 
 		BossState.ROAR_INTRO:
 			_turn_toward_target(tgt_pos, 1.4, delta)
 			if _state_timer >= _state_dur:
-				_ai_attack_cd = 1.4
+				_ai_attack_cd = 1.4 / _enrage_mult()
+				_walk_mode = 0
 				_enter_boss_state(BossState.WALK_STOMP if dist > 155.0 else BossState.IDLE, 2.8)
 
 		BossState.WALK_STOMP:
 			_turn_toward_target(tgt_pos, 2.2, delta)
 			var fwd := (-global_transform.basis.z).normalized()
 			# Stride dynamically along boulevard; keep respectful 92m kaiju combat spacing!
-			var stride_spd := 18.0 if dist > 105.0 else 0.0
-			velocity.x = lerpf(velocity.x, fwd.x * stride_spd, clampf(delta * 5.0, 0.0, 1.0))
-			velocity.z = lerpf(velocity.z, fwd.z * stride_spd, clampf(delta * 5.0, 0.0, 1.0))
+			var move_v := fwd * (18.0 if dist > 105.0 else 0.0)
+			if _walk_mode == 1:
+				move_v = fwd.cross(Vector3.UP).normalized() * 13.0 * _strafe_sign
+			elif _walk_mode == 2:
+				move_v = -fwd * (11.0 if dist < 150.0 else 0.0)
+			if _is_enraged():
+				move_v *= 1.25
+			velocity.x = lerpf(velocity.x, move_v.x, clampf(delta * 5.0, 0.0, 1.0))
+			velocity.z = lerpf(velocity.z, move_v.z, clampf(delta * 5.0, 0.0, 1.0))
 			# Sync real 3D Footstep Dust + Asphalt Crater + Ground Quake to AN_Dragon_Walk_Stomp (1.6s loop: slams at 0.48 & 0.98!)
 			var phase := fposmod(_state_timer / 1.60, 1.0)
 			if _walk_phase_prev < 0.48 and phase >= 0.48:
@@ -1096,16 +1168,22 @@ func _step_dragon_boss_ai(delta: float) -> void:
 			elif _walk_phase_prev > 0.80 and phase < 0.25:
 				_trigger_dragon_footstep(false, 1.15)
 			_walk_phase_prev = phase
-			if dist <= 118.0 or _state_timer >= _state_dur:
+			_update_target_read(delta)
+			if _walk_mode != 0 and (_state_timer >= _state_dur or _punish_window > 0.0):
+				_ai_attack_cd = minf(_ai_attack_cd, 0.35)
+				_enter_boss_state(BossState.IDLE, 0.6)
+				if _punish_window > 0.0:
+					_choose_boss_action(dist)
+			elif _walk_mode == 0 and (dist <= 118.0 or _state_timer >= _state_dur):
 				velocity = Vector3.ZERO
-				_ai_attack_cd = 0.55
-				_enter_boss_state(BossState.FIRE_BREATH if (_attack_cycle_idx % 2 == 0) else BossState.IDLE, 3.05)
-				_attack_cycle_idx += 1
+				_ai_attack_cd = 0.0
+				_enter_boss_state(BossState.IDLE, 0.4)
+				_choose_boss_action(dist)
 
 		BossState.FIRE_BREATH:
 			# Turn gently during inhale; lock sweeping arc during sustained fire torrent!
 			if _state_timer < 0.78:
-				_turn_toward_target(tgt_pos, 2.6, delta)
+				_turn_toward_target(tgt_pos, 2.6 * _enrage_mult(), delta)
 			var mp := _get_dragon_muzzle_pose()
 			var origin: Vector3 = mp["origin"]
 			var jaw_dir: Vector3 = mp["dir"]
@@ -1160,14 +1238,16 @@ func _step_dragon_boss_ai(delta: float) -> void:
 			else:
 				_set_fire_breath_visual(0.0, clampf((3.05 - _state_timer) / 0.63, 0.0, 1.0) * 0.4, origin, jaw_dir, beam_len)
 			if _state_timer >= _state_dur:
-				_ai_attack_cd = 4.2
-				_enter_boss_state(BossState.IDLE, 1.8)
+				_finish_attack(4.2, 1.8)
 
 		BossState.FIREBALL_SPIT:
 			_turn_toward_target(tgt_pos, 3.0, delta)
 			var mp2 := _get_dragon_muzzle_pose()
 			var origin2: Vector3 = mp2["origin"]
 			var tgt_c2 := tgt_pos + Vector3(0.0, _get_target_aim_heights().x, 0.0)
+			if _feint_active and _state_timer >= 0.42:
+				_do_feint_cancel()
+				return
 			if _state_timer < 0.70:
 				_ai_charge_timer = maxf(0.0, 0.70 - _state_timer)
 				boss_attack_warning.emit(true, _ai_charge_timer)
@@ -1179,11 +1259,13 @@ func _step_dragon_boss_ai(delta: float) -> void:
 				_set_fire_breath_visual(0.0, 0.0, origin2, mp2["dir"], 60.0)
 				_fire_dragon_magma_fireball(origin2, tgt_c2)
 			if _state_timer >= _state_dur:
-				_ai_attack_cd = 4.4
-				_enter_boss_state(BossState.IDLE, 1.6)
+				_finish_attack(4.4, 1.6)
 
 		BossState.CLAW_SLASH:
 			_turn_toward_target(tgt_pos, 3.2, delta)
+			if _feint_active and _state_timer >= 0.38:
+				_do_feint_cancel()
+				return
 			if _state_timer < 0.62:
 				_ai_charge_timer = maxf(0.0, 0.62 - _state_timer)
 				boss_attack_warning.emit(true, _ai_charge_timer)
@@ -1197,13 +1279,202 @@ func _step_dragon_boss_ai(delta: float) -> void:
 				if dist < 135.0:
 					boss_fired_plasma.emit(680.0, hit_pt)
 			if _state_timer >= _state_dur:
-				_ai_attack_cd = 3.8
-				_enter_boss_state(BossState.IDLE, 1.4)
+				_finish_attack(3.8, 1.4)
 
 		BossState.HIT_STAGGER:
 			if _state_timer >= _state_dur:
-				_ai_attack_cd = 1.6
+				_combo_queue.clear()
+				_ai_attack_cd = 1.6 / _enrage_mult()
 				_enter_boss_state(BossState.IDLE, 1.2)
+				# Recover by creating space before re-engaging
+				if dist < 110.0 and randf() < 0.55:
+					_start_walk(2, 1.3)
+
+
+# ================= SMART UTILITY-AI BRAIN =================
+func _is_enraged() -> bool:
+	return max_hp > 0.0 and hp / max_hp < 0.4
+
+
+func _enrage_mult() -> float:
+	return 1.45 if _is_enraged() else 1.0
+
+
+func _target_airborne() -> bool:
+	if not is_instance_valid(target_mecha):
+		return false
+	if target_mecha.get("_is_airborne") != null:
+		return bool(target_mecha.get("_is_airborne"))
+	return target_mecha.global_position.y > global_position.y + 6.0
+
+
+func _target_attacking() -> bool:
+	if not is_instance_valid(target_mecha):
+		return false
+	var cat = target_mecha.get("_combat_anim_t")
+	if cat != null and float(cat) > 0.0:
+		return true
+	var crt = target_mecha.get("_combo_reset_t")
+	return crt != null and float(crt) > 0.0
+
+
+func _update_target_read(delta: float) -> void:
+	## Detect target whiffs: it was attacking, stopped, and we were not hurt recently -> punish window
+	_punish_window = maxf(0.0, _punish_window - delta)
+	var atk := _target_attacking()
+	if _tgt_atk_prev and not atk and _time - _last_dmg_time > 0.9:
+		_punish_window = 0.9
+	_tgt_atk_prev = atk
+
+
+func _recent_penalty(st: int) -> float:
+	var p := 0.0
+	for i in _recent_atks.size():
+		if _recent_atks[i] == st:
+			p += 0.35 + 0.25 * float(i) / maxf(1.0, float(_recent_atks.size()))
+	return p
+
+
+func _score_attack(st: int, dist: float, facing: float) -> float:
+	var guard := _is_target_guarding()
+	var air := _target_airborne()
+	var s := 0.0
+	match st:
+		BossState.CLAW_SLASH:
+			if dist > 135.0:
+				return -1.0
+			s = 1.3 - dist / 160.0
+			if guard: s += 0.45 # heavy claw breaks guard pressure
+			if air: s -= 0.5
+			if _punish_window > 0.0: s += 0.9
+		BossState.FIRE_BREATH:
+			if dist > 245.0:
+				return -1.0
+			s = 0.9 + (0.3 if dist > 90.0 else 0.0)
+			if guard: s -= 0.6
+			if air: s += 0.35 # sweeping torrent covers jump arc
+			if facing < 0.3: s -= 0.4
+			if _target_attacking(): s += 0.25
+		BossState.FIREBALL_SPIT:
+			s = 0.6 + clampf(dist / 300.0, 0.0, 0.8)
+			if guard: s -= 0.3
+			if air: s += 0.2
+			if _punish_window > 0.0: s += 0.3
+	s -= _recent_penalty(st)
+	if _is_enraged(): s += 0.15
+	return s + randf() * 0.35
+
+
+func _choose_boss_action(dist: float) -> void:
+	if not is_instance_valid(target_mecha):
+		return
+	if not _combo_queue.is_empty():
+		var next_st: int = _combo_queue.pop_front()
+		# Range-validate queued combo hits so Boss never slashes empty air if Robo dodged back!
+		if next_st == BossState.CLAW_SLASH and dist > 135.0:
+			if dist < 235.0:
+				next_st = BossState.FIRE_BREATH
+			elif dist < 420.0:
+				next_st = BossState.FIREBALL_SPIT
+			else:
+				_combo_queue.clear()
+				_start_walk(0, clampf((dist - 125.0) / 17.0, 1.4, 3.8))
+				return
+		elif next_st == BossState.FIRE_BREATH and dist > 245.0:
+			next_st = BossState.FIREBALL_SPIT
+		_start_attack(next_st)
+		return
+	var to_t := Vector3(target_mecha.global_position.x - global_position.x, 0.0, target_mecha.global_position.z - global_position.z)
+	var fwd := Vector3(-global_transform.basis.z.x, 0.0, -global_transform.basis.z.z).normalized()
+	var facing := fwd.dot(to_t.normalized()) if to_t.length_squared() > 1.0 else 1.0
+	# Repositioning is also a scored option (never stand still)
+	var best := -1
+	var best_s := 0.15
+	for st in [BossState.CLAW_SLASH, BossState.FIRE_BREATH, BossState.FIREBALL_SPIT]:
+		var sc := _score_attack(st, dist, facing)
+		if sc > best_s:
+			best_s = sc
+			best = st
+	if best < 0 or (dist < 60.0 and _punish_window <= 0.0 and randf() < 0.35):
+		_start_walk(2 if dist < 90.0 else 1, randf_range(1.0, 1.6))
+		return
+	# Build 2-3 hit combo strings (more often when enraged / punishing)
+	# Note: use `.assign(...)` for typed Array[int] `_combo_queue` (bare literal throws GDScript runtime error!)
+	var combo_ch := 0.3 + (0.25 if _is_enraged() else 0.0) + (0.2 if _punish_window > 0.0 else 0.0)
+	if randf() < combo_ch:
+		if best == BossState.CLAW_SLASH:
+			if randf() < 0.5:
+				_combo_queue.assign([BossState.FIREBALL_SPIT])
+			else:
+				_combo_queue.assign([BossState.FIRE_BREATH])
+		elif best == BossState.FIREBALL_SPIT:
+			if dist < 130.0:
+				_combo_queue.assign([BossState.FIREBALL_SPIT, BossState.CLAW_SLASH])
+			else:
+				_combo_queue.assign([BossState.FIREBALL_SPIT])
+		else:
+			if dist < 120.0:
+				_combo_queue.assign([BossState.CLAW_SLASH])
+			else:
+				_combo_queue.assign([BossState.FIREBALL_SPIT])
+		if _is_enraged() and _combo_queue.size() < 2 and randf() < 0.5:
+			_combo_queue.append(BossState.FIREBALL_SPIT)
+	# Feints & delayed telegraphs keep the Robo guessing (not while punishing)
+	_feint_active = false
+	if _punish_window <= 0.0 and best != BossState.FIRE_BREATH and randf() < 0.15:
+		_feint_active = true
+	_start_attack(best)
+
+
+func _start_attack(st: int) -> void:
+	_punish_window = 0.0
+	_recent_atks.push_front(st)
+	if _recent_atks.size() > 4:
+		_recent_atks.resize(4)
+	_attack_cycle_idx += 1
+	var feint := _feint_active
+	match st:
+		BossState.CLAW_SLASH:
+			_enter_boss_state(BossState.CLAW_SLASH, 1.80)
+		BossState.FIRE_BREATH:
+			_enter_boss_state(BossState.FIRE_BREATH, 3.05)
+		_:
+			_enter_boss_state(BossState.FIREBALL_SPIT, 1.65)
+	_feint_active = feint and st != BossState.FIRE_BREATH
+
+
+func _start_walk(mode: int, dur: float) -> void:
+	_walk_mode = mode
+	_enter_boss_state(BossState.WALK_STOMP, dur)
+
+
+func _do_feint_cancel() -> void:
+	## Abort the wind-up (telegraph ends cleanly) then strike for real at a range-appropriate skill!
+	var real_st := boss_state
+	_feint_active = false
+	var d := 999.0
+	if is_instance_valid(target_mecha):
+		d = Vector2(target_mecha.global_position.x - global_position.x, target_mecha.global_position.z - global_position.z).length()
+	var follow := BossState.FIREBALL_SPIT
+	if real_st == BossState.FIREBALL_SPIT:
+		follow = BossState.CLAW_SLASH if d < 130.0 else (BossState.FIRE_BREATH if d < 235.0 else BossState.FIREBALL_SPIT)
+	_combo_queue.push_front(follow)
+	_ai_attack_cd = 0.0
+	_enter_boss_state(BossState.IDLE, 0.5)
+	_telegraph_delay = randf_range(0.25, 0.55)
+
+
+func _finish_attack(base_cd: float, idle_dur: float) -> void:
+	_feint_active = false
+	if not _combo_queue.is_empty():
+		_ai_attack_cd = 0.0
+		_telegraph_delay = randf_range(0.05, 0.25) / _enrage_mult()
+		_enter_boss_state(BossState.IDLE, 0.3)
+		return
+	_ai_attack_cd = base_cd * randf_range(0.7, 1.0) / _enrage_mult()
+	# Occasionally delay the next telegraph to break rhythm
+	_telegraph_delay = randf_range(0.3, 0.9) if randf() < 0.2 else 0.0
+	_enter_boss_state(BossState.IDLE, idle_dur / _enrage_mult())
 
 
 func _set_fire_breath_visual(fire_amt: float, throat_amt: float, origin: Vector3, dir_w: Vector3, beam_len: float = 135.0) -> void:

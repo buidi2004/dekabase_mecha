@@ -190,12 +190,16 @@ func _ready() -> void:
 	hud.settings_reset_requested.connect(_on_settings_reset_requested)
 	for d in world.dummies_foot:
 		d.damaged.connect(_on_dummy_damaged)
+	if mecha != null and dekaranger_robo != null:
+		mecha.ai_ally_robo = dekaranger_robo
+		dekaranger_robo.ai_ally_mecha = mecha
 	if world.giant_boss != null:
 		world.giant_boss.target_mecha = mecha
 		world.giant_boss.damaged.connect(_on_dummy_damaged)
 		world.giant_boss.boss_attack_warning.connect(_on_boss_warning)
 		world.giant_boss.boss_fired_plasma.connect(_on_boss_fired_plasma)
 		world.giant_boss.boss_stomp_quake.connect(_on_boss_stomp_quake)
+	_sync_city_mode_flags(world != null and world.is_neo_city_active())
 
 	_apply_mode(false, false, false)
 	settings_mgr.load_from_disk()
@@ -1224,6 +1228,7 @@ func _apply_cli_preset(preset: String) -> void:
 			set_monsters_enabled(false, false)
 			set_giant_boss_enabled(true, false, false)
 			world.set_city_map(SpdHubWorld.CityMap.NEO_CITY_2099, true)
+			_sync_city_mode_flags(true)
 			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
 			mecha.rotation.y = 0.0
 			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
@@ -1235,6 +1240,7 @@ func _apply_cli_preset(preset: String) -> void:
 			set_monsters_enabled(false, false)
 			set_giant_boss_enabled(true, false, false)
 			world.set_city_map(SpdHubWorld.CityMap.NEO_CITY_2099, true)
+			_sync_city_mode_flags(true)
 			mecha.global_position = Vector3(-30.0, 0.0, -148.0)
 			mecha.rotation.y = deg_to_rad(-14.0)
 			mecha.set_form(DekaBaseMechaController.Form.ROBO, true)
@@ -1246,6 +1252,7 @@ func _apply_cli_preset(preset: String) -> void:
 			set_monsters_enabled(false, false)
 			set_giant_boss_enabled(false, false, false)
 			world.set_city_map(SpdHubWorld.CityMap.NEO_CITY_2099, true)
+			_sync_city_mode_flags(true)
 			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
 			mecha.rotation.y = 0.0
 			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
@@ -1253,6 +1260,48 @@ func _apply_cli_preset(preset: String) -> void:
 			player.set_first_person(false)
 			player.global_position = Vector3(-12.0, 0.05, -88.0)
 			player.rotation.y = 0.0; player.cam_yaw = deg_to_rad(-8.0); player.cam_pitch = deg_to_rad(5.0); player.cam_dist = 5.4
+			hud.clear_voice_line()
+		"map_expanded_overview":
+			world.set_city_map(SpdHubWorld.CityMap.MEGALO_CITY, true)
+			_sync_city_mode_flags(false)
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(true, false, false)
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.rotation.y = 0.0
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, true)
+			player.global_position = Vector3(-7.63, 0.05, -3.6)
+			_spawn_qa_camera(Vector3(-420.0, 420.0, 320.0), Vector3(-340.0, 20.0, -680.0), 62.0)
+			hud.clear_voice_line()
+		"map_robots_outer_plain":
+			world.set_city_map(SpdHubWorld.CityMap.MEGALO_CITY, true)
+			_sync_city_mode_flags(false)
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(false, false, false)
+			if dekamachine_hangar != null:
+				dekamachine_hangar.snap_combined_qa()
+			mecha.global_position = Vector3(-380.0, 0.0, -1040.0)
+			mecha.rotation.y = 0.0
+			mecha.set_form(DekaBaseMechaController.Form.ROBO, true)
+			_qa_lock_robo_pose("AN_DekaBase_Idle_Scan", 0.4)
+			if dekaranger_robo != null:
+				dekaranger_robo.set_combined_active(true, Vector3(-280.0, 0.0, -1040.0), 0.0, false)
+				dekaranger_robo.qa_lock_pose("AN_DekaRobo_Idle_Ready", 0.3)
+			_apply_mode(true, false, false)
+			mecha.set_first_person(false)
+			mecha.cam_yaw = deg_to_rad(-28.0); mecha.cam_pitch = deg_to_rad(-11.0); mecha.cam_3p_dist = 235.0
+			hud.clear_voice_line()
+		"map_neo_expanded":
+			world.set_city_map(SpdHubWorld.CityMap.NEO_CITY_2099, true)
+			_sync_city_mode_flags(true)
+			set_monsters_enabled(false, false)
+			set_giant_boss_enabled(true, false, false)
+			mecha.global_position = SpdHubWorld.MECHA_PARK_POS
+			mecha.rotation.y = 0.0
+			mecha.set_form(DekaBaseMechaController.Form.HQ, true)
+			_apply_mode(false, false, true)
+			player.global_position = Vector3(-7.63, 0.05, -3.6)
+			_spawn_qa_camera(Vector3(-560.0, 440.0, 420.0), Vector3(-120.0, 20.0, -640.0), 64.0)
 			hud.clear_voice_line()
 		"hq_flank_door_macro":
 			set_monsters_enabled(false, false)
@@ -1894,7 +1943,7 @@ func _spawn_qa_camera(pos: Vector3, target: Vector3, fov_deg: float) -> void:
 	c.name = "QA_City_Cam"
 	c.fov = fov_deg
 	c.near = 0.5
-	c.far = 3200.0
+	c.far = MegaloCityLayout.CAMERA_FAR_WORLD
 	add_child(c)
 	c.global_position = pos
 	c.look_at(target, Vector3.UP)
@@ -2333,9 +2382,11 @@ func _toggle_5squad_autodrive() -> void:
 func _toggle_unmanned_ai_master() -> void:
 	## Master Toggle `[Shift+7]` / HUD `[Shift+7] TỰ LÁI`:
 	## Arms/Disarms Autonomous AI when nobody is piloting BOTH Dekaranger Robo 45M AND all 5 DekaMachines (#01..#05)!
-	var currently_on := unmanned_ai_master_enabled or (dekaranger_robo != null and dekaranger_robo.unmanned_ai_enabled) or (dekamachine_hangar != null and dekamachine_hangar.unmanned_ai_enabled)
+	var currently_on := unmanned_ai_master_enabled or (dekaranger_robo != null and dekaranger_robo.unmanned_ai_enabled) or (mecha != null and mecha.unmanned_ai_enabled) or (dekamachine_hangar != null and dekamachine_hangar.unmanned_ai_enabled)
 	var want := not currently_on
 	unmanned_ai_master_enabled = want
+	if mecha != null:
+		mecha.set_unmanned_ai(want)
 	if dekaranger_robo != null:
 		dekaranger_robo.set_unmanned_ai(want)
 	if dekamachine_hangar != null:
@@ -2345,13 +2396,13 @@ func _toggle_unmanned_ai_master() -> void:
 	if want:
 		hud.show_voice_line(
 			"AI TỰ ĐỘNG KHI TRỐNG LÁI [Shift+7] · ĐÃ BẬT!",
-			"Robo 45M & 5 Xe DekaMachine sẽ TỰ ĐỘNG tuần tra Megalo City, né tòa nhà & yểm trợ chiến đấu mỗi khi không có người lái! (Lên lái vẫn ưu tiên điều khiển tay!)",
+			"DekaBase Robo 88.5M, DekaRanger Robo 45M & 5 Xe DekaMachine sẽ TỰ ĐỘNG phối hợp đánh Boss & tuần tra Megalo City mỗi khi không có người lái!",
 			5.2
 		)
 	else:
 		hud.show_voice_line(
 			"AI TỰ ĐỘNG KHI TRỐNG LÁI [Shift+7] · ĐÃ TẮT!",
-			"Robo 45M & 5 Xe DekaMachine đã tắt tự lái — khi không có người điều khiển sẽ phanh dừng an toàn tại chỗ!",
+			"DekaBase Robo 88.5M, DekaRanger Robo 45M & 5 Xe DekaMachine đã tắt tự lái — khi trống lái sẽ dừng an toàn tại chỗ!",
 			4.4
 		)
 
@@ -2718,11 +2769,33 @@ func set_monsters_enabled(on: bool, announce: bool = true) -> void:
 		], 3.8)
 
 
+func _sync_city_mode_flags(is_neo: bool) -> void:
+	if dekamachine_hangar != null:
+		dekamachine_hangar.is_neo_city_active = is_neo
+	if mecha != null:
+		mecha.is_neo_city = is_neo
+	if dekaranger_robo != null:
+		dekaranger_robo.is_neo_city = is_neo
+	if ai_director != null:
+		ai_director.is_neo_city = is_neo
+	if world != null and is_instance_valid(world.giant_boss):
+		world.giant_boss.is_neo_city = is_neo
+
+
+func _clamp_actor_for_city(pos: Vector3, is_neo: bool, margin: float = 16.0, allow_bay: bool = false) -> Vector3:
+	var out := MegaloCityLayout.clamp_playable_position(pos, is_neo, margin, allow_bay)
+	if is_neo and out.z > -505.0 and absf(out.x) > 60.0 and absf(out.x) < 275.0:
+		out.x = clampf(out.x, -46.0, 46.0) if absf(out.x) < 155.0 else signf(out.x) * 285.0
+		out = MegaloCityLayout.clamp_playable_position(out, true, margin, allow_bay)
+	return out
+
+
 func set_giant_boss_enabled(on: bool, enable_ai: bool = true, announce: bool = true) -> void:
 	"""Pass 10 Gameplay Control: Independently toggle the 75m Giant Mechanoid Robot Boss."""
 	giant_boss_enabled = on
 	if world != null:
 		world.set_giant_boss_enabled(on, enable_ai)
+	_sync_city_mode_flags(world != null and world.is_neo_city_active())
 	if not on:
 		_boss_warning_text = ""
 		if ai_director != null and ai_director.mode == AlienizerAiDirector.GameMode.EPISODE and ai_director.episode_phase == 2:
@@ -2842,7 +2915,7 @@ func _on_boss_fired_plasma(dmg: float, origin: Vector3) -> void:
 		dekamachine_hangar.take_patgyror_damage(dmg, origin)
 	elif in_5squad_drive and dekamachine_hangar != null:
 		dekamachine_hangar.take_squad_damage(dmg, origin)
-	elif in_dekaranger_robo and dekaranger_robo != null:
+	elif (in_dekaranger_robo or (world != null and world.giant_boss != null and world.giant_boss.target_mecha == dekaranger_robo)) and dekaranger_robo != null and dekaranger_robo.combined_active:
 		dekaranger_robo.take_mecha_damage(dmg, origin)
 	else:
 		mecha.take_mecha_damage(dmg, origin)
@@ -2944,13 +3017,15 @@ func _on_map_teleport(district_id: String, world_pos: Vector3) -> void:
 				dst_name = str(d["name"])
 				tp_pos = d["tp_mecha"] if (in_mecha or in_dekaranger_robo or in_5squad_drive or in_patgyror_flight) else d["tp_foot"]
 				break
-	if is_neo:
-		# Keep Neo City 2099 teleports safely inside open Neon Central Boulevard (avoiding solid NeoCyberCore tower blocks!)
-		if absf(tp_pos.x) > 62.0:
-			tp_pos.x = clampf(tp_pos.x, -56.0, 56.0)
-	elif not in_patgyror_flight and MegaloCityLayout.is_in_bay(tp_pos.x, tp_pos.z):
-		hud.show_voice_line("BẢN ĐỒ S.P.D.", "Điểm chọn nằm ngoài mặt nước Vịnh Megalo — hãy chọn đất liền, 1 trong 8 Khu vực, hoặc dùng #02 Pat Gyror bay qua Vịnh!", 3.6)
+	if not is_neo and not in_patgyror_flight and MegaloCityLayout.is_in_bay(tp_pos.x, tp_pos.z):
+		hud.show_voice_line("BẢN ĐỒ S.P.D.", "Điểm chọn nằm ngoài mặt nước Vịnh Megalo — hãy chọn đất liền, các Khu vực, hoặc dùng #02 Pat Gyror bay qua Vịnh!", 3.6)
 		return
+	tp_pos = _clamp_actor_for_city(tp_pos, is_neo, 18.0, in_patgyror_flight)
+	if district_id == "BOSS_82M" and world != null and is_instance_valid(world.giant_boss):
+		var bp := MegaloCityLayout.clamp_boss_position(world.giant_boss.global_position, is_neo)
+		world.giant_boss.global_position.x = bp.x
+		world.giant_boss.global_position.z = bp.z
+		tp_pos = _clamp_actor_for_city(world.giant_boss.global_position + Vector3(0.0, 0.0, 115.0), is_neo, 18.0, in_patgyror_flight)
 	_transitioning = true
 	hud.flash_transition(func():
 		if in_patgyror_flight and dekamachine_hangar != null and dekamachine_hangar._vehicles.size() >= 2:
@@ -3193,19 +3268,33 @@ func _on_qa_action(aid: String) -> void:
 			if world != null:
 				var cmap := world.toggle_city_map()
 				var neo_now := world.is_neo_city_active()
-				if dekamachine_hangar != null:
-					dekamachine_hangar.is_neo_city_active = neo_now
-				# Keep outdoor entities safely inside Neo City's open central Grand Boulevard (`|x| <= 56m`) so skyscrapers never spawn on top of them!
-				if neo_now and not _role_hub_active:
-					if player != null and absf(player.global_position.x) > 62.0 and (mecha == null or mecha.hq_interior == null or not mecha.hq_interior.is_player_inside_hq(player.global_position)):
-						player.global_position.x = clampf(player.global_position.x, -56.0, 56.0)
-						player.velocity = Vector3.ZERO
-					if mecha != null and absf(mecha.global_position.x) > 62.0:
-						mecha.global_position.x = clampf(mecha.global_position.x, -54.0, 54.0)
-						mecha.velocity = Vector3.ZERO
-					if dekaranger_robo != null and dekaranger_robo.combined_active and absf(dekaranger_robo.global_position.x) > 62.0:
-						dekaranger_robo.global_position.x = clampf(dekaranger_robo.global_position.x, -54.0, 54.0)
-						dekaranger_robo.velocity = Vector3.ZERO
+				_sync_city_mode_flags(neo_now)
+				# Clamp outdoor actors into the active city's expanded playable/boss bounds (avoiding Neo central tower faces when z > -505!)
+				if not _role_hub_active:
+					if player != null and (mecha == null or mecha.hq_interior == null or not mecha.hq_interior.is_player_inside_hq(player.global_position)):
+						var pp := _clamp_actor_for_city(player.global_position, neo_now, 16.0, in_patgyror_flight)
+						if absf(pp.x - player.global_position.x) > 0.01 or absf(pp.z - player.global_position.z) > 0.01:
+							player.global_position.x = pp.x
+							player.global_position.z = pp.z
+							player.velocity = Vector3.ZERO
+					if mecha != null:
+						var mp := _clamp_actor_for_city(mecha.global_position, neo_now, 24.0, false)
+						if absf(mp.x - mecha.global_position.x) > 0.01 or absf(mp.z - mecha.global_position.z) > 0.01:
+							mecha.global_position.x = mp.x
+							mecha.global_position.z = mp.z
+							mecha.velocity = Vector3.ZERO
+					if dekaranger_robo != null and dekaranger_robo.combined_active:
+						var rp := _clamp_actor_for_city(dekaranger_robo.global_position, neo_now, 20.0, false)
+						if absf(rp.x - dekaranger_robo.global_position.x) > 0.01 or absf(rp.z - dekaranger_robo.global_position.z) > 0.01:
+							dekaranger_robo.global_position.x = rp.x
+							dekaranger_robo.global_position.z = rp.z
+							dekaranger_robo.velocity = Vector3.ZERO
+					if is_instance_valid(world.giant_boss):
+						var bp := MegaloCityLayout.clamp_boss_position(world.giant_boss.global_position, neo_now)
+						if absf(bp.x - world.giant_boss.global_position.x) > 0.01 or absf(bp.z - world.giant_boss.global_position.z) > 0.01:
+							world.giant_boss.global_position.x = bp.x
+							world.giant_boss.global_position.z = bp.z
+							world.giant_boss.velocity = Vector3.ZERO
 				if _role_hub_active: _sync_role_hub_toolbar()
 				if sfx: sfx.play_sfx("hq_cockpit_chime", -3.0, 0.0, 1.12 if neo_now else 0.94)
 				hud.show_voice_line("CHUYỂN BẢN ĐỒ [F11]", "Đã chuyển sang %s! (Toàn bộ DekaBase, Hầm B1, 5 Xe & Boss 75m sẵn sàng!)" % ("NEO CITY 2099 · ĐÊM CYBERPUNK" if cmap == "NEO CITY 2099" else "MEGALO CITY · VỊNH ODAIBA"), 3.8)
@@ -3797,7 +3886,7 @@ func _open_role_select_hub(initial_launch: bool) -> void:
 		_role_cam.name = "RoleSelectShowcaseCam"
 		_role_cam.fov = 45.0
 		_role_cam.near = 0.1
-		_role_cam.far = 1600.0
+		_role_cam.far = MegaloCityLayout.CAMERA_FAR_WORLD
 		add_child(_role_cam)
 	_update_role_hub_camera(0.0)
 	_role_cam.current = true
@@ -3863,8 +3952,7 @@ func _on_role_hub_action(action_id: String) -> void:
 		"toggle_city":
 			if world != null:
 				world.toggle_city_map()
-				if dekamachine_hangar != null:
-					dekamachine_hangar.is_neo_city_active = world.is_neo_city_active()
+				_sync_city_mode_flags(world.is_neo_city_active())
 				if sfx: sfx.play_sfx("hq_cockpit_chime", -3.5, 0.0, 1.12 if world.is_neo_city_active() else 0.94)
 			_sync_role_hub_toolbar()
 		"toggle_monsters":

@@ -95,6 +95,7 @@ func build_megalo_city() -> void:
 	_build_living_animated_traffic()
 	_build_night_atmosphere_fx()
 	_build_distant_horizon_mountains()
+	_build_outer_ring_landmarks()
 	# Release setup-only mesh dictionary references once all MultiMeshes are instantiated (reclaims setup refs cleanly!)
 	_bldg_meshes.clear()
 	_prop_meshes.clear()
@@ -360,8 +361,35 @@ func _extract_glb_meshes() -> void:
 	var m_coping := _mk_tex_mat("plaza_concrete_albedo.png", "plaza_concrete_normal.png", "", Vector3(1.6, 1.6, 1.0), 0.86, false)
 	var m_cliff_rock := _mk_tex_mat("cliff_rock_albedo.png", "cliff_rock_normal.png", "", Vector3(1.4, 1.4, 1.0), 0.92, false)
 	m_cliff_rock.normal_scale = 0.75
+	var horizon_sh := Shader.new()
+	horizon_sh.code = """
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_schlick_ggx;
+uniform sampler2D tex_albedo : source_color, filter_linear_mipmap, repeat_enable;
+uniform float night_factor : hint_range(0.0, 1.0) = 0.0;
+uniform float sunset_factor : hint_range(0.0, 1.0) = 0.0;
+varying vec3 v_wp;
+void vertex() {
+	v_wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+void fragment() {
+	vec3 rock = texture(tex_albedo, v_wp.xz * 0.004).rgb;
+	float elev = clamp((v_wp.y + 10.0) / 460.0, 0.0, 1.0);
+	vec3 ridge_day = mix(vec3(0.18, 0.28, 0.42), vec3(0.32, 0.43, 0.56), rock.r * 0.65 + elev * 0.35);
+	vec3 ridge_sun = mix(vec3(0.24, 0.14, 0.24), vec3(0.46, 0.24, 0.22), rock.r * 0.6 + elev * 0.4);
+	vec3 ridge_ngt = mix(vec3(0.022, 0.032, 0.052), vec3(0.04, 0.055, 0.085), elev);
+	vec3 base_c = mix(mix(ridge_day, ridge_sun, sunset_factor), ridge_ngt, night_factor);
+	vec3 hor_col = mix(mix(vec3(0.56, 0.72, 0.85), vec3(0.86, 0.38, 0.16), sunset_factor), vec3(0.06, 0.068, 0.082), night_factor);
+	float base_mist = 1.0 - smoothstep(-14.0, 88.0, v_wp.y);
+	float mist_w = clamp(base_mist * 0.78 + mix(0.26, 0.50, night_factor), 0.0, 0.88);
+	ALBEDO = mix(base_c, hor_col, mist_w);
+	ROUGHNESS = 0.96;
+	METALLIC = 0.0;
+	EMISSION = hor_col * (base_mist * 0.16) * (1.0 - night_factor * 0.35);
+}
+"""
 	_horizon_ridge_mat = ShaderMaterial.new()
-	_horizon_ridge_mat.shader = SH_HORIZON
+	_horizon_ridge_mat.shader = horizon_sh
 	_horizon_ridge_mat.set_shader_parameter("tex_albedo", GlbLoaderUtil.load_runtime_texture(TEX_DIR + "cliff_rock_albedo.png"))
 	_horizon_ridge_mat.set_shader_parameter("night_factor", _night_factor)
 	_horizon_ridge_mat.set_shader_parameter("sunset_factor", _sunset_factor)
@@ -736,9 +764,9 @@ func _build_land_seawalls_and_bay() -> void:
 		[-11.82, -7.38, 33.18, 37.62],  # Glass Turbolift Shaft (`MECHA_PARK_POS + b2l(+7.4..+11.8, +7.2..+11.6)`)
 		[  4.98, 12.02, 30.18, 37.62],  # Grand Switchback Stairwell F1<->B1 (`MECHA_PARK_POS + b2l(-12.0..-5.0, +4.2..+11.6)`)
 	]
-	_add_slab_with_cutouts(geo, -860.0, 252.0, -880.0, 188.0, -6.0, 0.0, urban_conc, true, 1, B1_VAULT_HOLE)
+	_add_slab_with_cutouts(geo, -1460.0, 252.0, -1460.0, 188.0, -6.0, 0.0, urban_conc, true, 1, B1_VAULT_HOLE)
 	_add_slab_with_cutouts(geo,  -31.0,  31.0,  -17.0,  41.0, -0.26, 0.0, urban_conc, true, 1, HQ_SHAFT_HOLES)
-	_add_box(geo, Vector3(710.0, 6.0, 26.0), Vector3(-505.0, -3.0, 192.0), urban_conc, true, 1, Vector3.ZERO, false)
+	_add_box(geo, Vector3(1310.0, 6.0, 17.0), Vector3(-805.0, -3.0, 196.5), urban_conc, true, 1, Vector3.ZERO, false)
 
 	# Auto-sealing flush tarmac hatches over the 2 HQ vertical shafts (OPEN/disabled in HQ mode; SEALED when DekaBase leaves as Crawler/Robo!)
 	_hq_shaft_hatch_meshes.clear()
@@ -756,14 +784,14 @@ func _build_land_seawalls_and_bay() -> void:
 				(ch as StaticBody3D).collision_layer = 0
 				_hq_shaft_hatch_bodies.append(ch as StaticBody3D)
 
-	# East Industrial Harbor Container Quay Deck (1-pass World-XZ PBR shader + crane rails + safety berth stripe!)
+	# East Industrial Harbor Container Quay Deck (Y_top=+0.018 to avoid coplanar z-fighting with urban slab!)
 	var quay_mat := _mk_ground_shader_mat("asphalt_albedo.png", "asphalt_normal.png", "asphalt_orm.png", 0.055, Color(0.88, 0.90, 0.92))
-	_add_box(geo, Vector3(128.0, 6.0, 388.0), Vector3(268.0, -3.0, -156.0), quay_mat, true, 1, Vector3.ZERO, false)
+	_add_box(geo, Vector3(128.0, 6.0, 388.0), Vector3(268.0, -2.982, -156.0), quay_mat, true, 1, Vector3.ZERO, false)
 	var m_rail := _mk_std(Color(0.32, 0.34, 0.37), 0.72, 0.38)
 	var m_safe := _mk_std(Color(0.84, 0.64, 0.14), 0.05, 0.65)
 	for rx in [311.5, 324.5]:
-		_add_box(geo, Vector3(0.32, 0.08, 360.0), Vector3(rx, 0.04, -158.0), m_rail, false, 1, Vector3.ZERO, false)
-	_add_box(geo, Vector3(0.55, 0.04, 382.0), Vector3(330.6, 0.02, -156.0), m_safe, false, 1, Vector3.ZERO, false)
+		_add_box(geo, Vector3(0.32, 0.08, 360.0), Vector3(rx, 0.058, -158.0), m_rail, false, 1, Vector3.ZERO, false)
+	_add_box(geo, Vector3(0.55, 0.04, 382.0), Vector3(330.6, 0.038, -156.0), m_safe, false, 1, Vector3.ZERO, false)
 
 	# 2. Concrete Coastal Seawall Coping Edges batched into 1 MultiMesh + 1 consolidated Layer-1 collider (0 wasted underwater shadow passes!)
 	var seawall_mat := _mk_tex_mat("stone_retaining_albedo.png", "stone_retaining_normal.png", "", Vector3(0.22, 0.22, 0.22), 0.88, false)
@@ -772,15 +800,54 @@ func _build_land_seawalls_and_bay() -> void:
 	var sw_xfs: Array[Transform3D] = []
 	for sw in [
 		[Vector3(410.0, 2.8, 3.2), Vector3(42.0, -0.8, 188.5)],
-		[Vector3(3.2, 2.8, 390.0), Vector3(332.5, -0.8, -156.0)],
+		[Vector3(3.2, 2.8, 329.0), Vector3(332.5, -0.8, -186.5)], # East Harbor seawall north of causeway gap
+		[Vector3(3.2, 2.8, 19.0),  Vector3(332.5, -0.8, 29.5)],   # East Harbor seawall south of causeway gap
 		[Vector3(3.2, 2.8, 154.0), Vector3(252.5, -0.8, 114.0)],
-		[Vector3(3.2, 2.8, 420.0), Vector3(252.5, -0.8, -560.0)],
+		[Vector3(3.2, 2.8, 1110.0), Vector3(252.5, -0.8, -905.0)],
+		[Vector3(3.2, 2.8, 28.0),  Vector3(730.5, -0.8, 44.0)],   # Odaiba west seawall north of causeway gap
+		[Vector3(3.2, 2.8, 658.0), Vector3(730.5, -0.8, 431.0)],  # Odaiba west seawall south of causeway gap
 	]:
 		var sz: Vector3 = sw[0]; var sp: Vector3 = sw[1]
 		sw_xfs.append(Transform3D(Basis.IDENTITY.scaled(sz), sp))
 		var cs_sw := CollisionShape3D.new(); var bx_sw := BoxShape3D.new(); bx_sw.size = sz
 		cs_sw.shape = bx_sw; cs_sw.position = sp; sw_col.add_child(cs_sw)
 	_add_box_multimesh(geo, seawall_mat, sw_xfs, false)
+
+	# Solid surface Odaiba causeway connecting East Harbor Quay to Odaiba (S12) clear of Rainbow Bridge & ships
+	var cw_a := MegaloCityLayout.ODAIBA_CAUSEWAY_A
+	var cw_b := MegaloCityLayout.ODAIBA_CAUSEWAY_B
+	var cw_dv := cw_b - cw_a
+	var cw_raw_len := cw_dv.length()
+	var cw_len := cw_raw_len + 16.0
+	var cw_w := MegaloCityLayout.ODAIBA_CAUSEWAY_HALF_W * 2.0
+	var cw_mid := (cw_a + cw_b) * 0.5
+	var cw_yaw := atan2(cw_dv.x, cw_dv.y)
+	var cw_yaw_deg := rad_to_deg(cw_yaw)
+	_add_box(geo, Vector3(cw_w, 6.0, cw_len), Vector3(cw_mid.x, -3.01, cw_mid.y), quay_mat, true, 1, Vector3(0.0, cw_yaw_deg, 0.0), false)
+	var cw_road := MeshInstance3D.new()
+	var cw_pm := PlaneMesh.new(); cw_pm.size = Vector2(cw_w - 4.0, cw_raw_len + 6.0)
+	cw_pm.material = _mk_road_shader_mat(2, cw_w - 4.0, cw_raw_len + 6.0)
+	cw_road.mesh = cw_pm
+	cw_road.position = Vector3(cw_mid.x, 0.085, cw_mid.y)
+	cw_road.rotation_degrees = Vector3(0.0, cw_yaw_deg, 0.0)
+	cw_road.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cw_road.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	geo.add_child(cw_road)
+	var cw_bas := Basis(Vector3.UP, cw_yaw)
+	var cw_curb_len := maxf(40.0, cw_raw_len - 20.0)
+	var cw_curb_xfs: Array[Transform3D] = []
+	var cw_cap_mat := _mk_std(Color(0.76, 0.78, 0.80), 0.14, 0.72)
+	var cw_cap_xfs: Array[Transform3D] = []
+	for side_s in [-1.0, 1.0]:
+		var off_l := cw_bas * Vector3(side_s * (MegaloCityLayout.ODAIBA_CAUSEWAY_HALF_W - 0.65), 0.65, 0.0)
+		var cpos := Vector3(cw_mid.x, 0.0, cw_mid.y) + off_l
+		cw_curb_xfs.append(Transform3D(cw_bas.scaled_local(Vector3(1.2, 1.3, cw_curb_len)), cpos))
+		cw_cap_xfs.append(Transform3D(cw_bas.scaled_local(Vector3(1.5, 0.28, cw_curb_len)), cpos + Vector3(0.0, 0.75, 0.0)))
+		var cs_cw := CollisionShape3D.new(); var bx_cw := BoxShape3D.new(); bx_cw.size = Vector3(1.2, 2.2, cw_curb_len)
+		cs_cw.shape = bx_cw; cs_cw.position = cpos + Vector3(0.0, 0.45, 0.0); cs_cw.rotation = Vector3(0.0, cw_yaw, 0.0)
+		sw_col.add_child(cs_cw)
+	_add_box_multimesh(geo, seawall_mat, cw_curb_xfs, false)
+	_add_box_multimesh(geo, cw_cap_mat, cw_cap_xfs, false)
 
 	# Rugged Japanese concrete coastal wave-breaker tetrapods & basalt shoreline rocks along Megalo Bay!
 	var tet_mesh: Mesh = _terrain_meshes.get("Prop_Tetrapod_Cluster", null)
@@ -813,38 +880,80 @@ func _build_land_seawalls_and_bay() -> void:
 			tet_xfs.append(Transform3D(Basis(Vector3.UP, trng.randf_range(0.0, TAU)).scaled(Vector3.ONE * sc), Vector3(336.5, -1.95, float(tz_br))))
 		_add_chunked_multimesh(geo, tet_mesh, tet_xfs, [], 460.0, false, 680.0)
 
-	# 2B. Far-Shore Odaiba Reclaimed Landmass + Illuminated Urban Silhouette & Palette Town Ferris Wheel (replaces blank cube!)
-	var far_land := _mk_std(Color(0.38, 0.43, 0.46), 0.04, 0.92)
-	_add_box(geo, Vector3(520.0, 6.0, 620.0), Vector3(990.0, -3.0, 340.0), far_land, false, 1, Vector3.ZERO, false)
-	_add_box(geo, Vector3(4.0, 3.2, 620.0), Vector3(730.0, -0.6, 340.0), seawall_mat, false, 1, Vector3.ZERO, false)
-	var far_bldg_mat := _mk_std(Color(0.46, 0.51, 0.56), 0.14, 0.72)
-	far_bldg_mat.vertex_color_use_as_albedo = true
-	var far_xfs: Array[Transform3D] = []; var far_cols: Array[Color] = []
+	# 2B. Far-Shore Odaiba Reclaimed Landmass (SOLID Layer-1, driven by MegaloCityLayout.ODAIBA_RECT!) + Textured Urban Skyline & Ferris Wheel
+	var od_r := MegaloCityLayout.ODAIBA_RECT
+	var od_center := od_r.get_center()
+	var far_land := _mk_ground_shader_mat("plaza_concrete_albedo.png", "plaza_concrete_normal.png", "plaza_concrete_orm.png", 0.036, Color(0.58, 0.63, 0.67))
+	_add_box(geo, Vector3(od_r.size.x, 6.0, od_r.size.y), Vector3(od_center.x, -3.0, od_center.y), far_land, true, 1, Vector3.ZERO, false)
+	var far_xfs: Array[Transform3D] = []
 	var frng := RandomNumberGenerator.new(); frng.seed = 200488
-	var far_pal := [Color(0.76, 0.79, 0.83), Color(0.84, 0.80, 0.72), Color(0.58, 0.66, 0.76), Color(0.68, 0.70, 0.72)]
-	for fi in range(34):
-		var fx := frng.randf_range(755.0, 1120.0)
-		var fz := frng.randf_range(65.0, 600.0)
-		var fw := frng.randf_range(22.0, 48.0)
-		var fd := frng.randf_range(20.0, 44.0)
-		var fh := frng.randf_range(28.0, 108.0)
-		far_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(fw, fh, fd)), Vector3(fx, fh * 0.5, fz)))
-		far_cols.append(far_pal[frng.randi() % far_pal.size()])
-	var far_bm := BoxMesh.new(); far_bm.size = Vector3.ONE; far_bm.material = far_bldg_mat
-	_add_multimesh(geo, far_bm, far_xfs, far_cols, false)
-	# Iconic Odaiba Ferris Wheel Silhouette + Glowing Far-Shore Night Waterfront Ribbon (1 draw each!)
+	var od_slots := [
+		Vector2(1265.0, 290.0), Vector2(1270.0, 355.0), Vector2(1268.0, 520.0), Vector2(1260.0, 595.0),
+		Vector2(1205.0, 650.0), Vector2(1140.0, 655.0), Vector2(1065.0, 652.0), Vector2(990.0, 648.0),
+		Vector2(910.0, 650.0), Vector2(835.0, 645.0), Vector2(1188.0, 118.0), Vector2(1110.0, 96.0),
+		Vector2(1030.0, 92.0), Vector2(945.0, 96.0),
+	]
+	for op: Vector2 in od_slots:
+		var sy_f := frng.randf_range(0.68, 1.38)
+		var sx_f := frng.randf_range(0.92, 1.32)
+		var sz_f := frng.randf_range(0.92, 1.28)
+		var ry_f := float(frng.randi() % 4) * (PI * 0.5)
+		far_xfs.append(Transform3D(Basis(Vector3.UP, ry_f).scaled(Vector3(sx_f, sy_f, sz_f)), Vector3(op.x, 0.0, op.y)))
+	if _bldg_meshes.size() > 2 and _bldg_meshes[2] != null:
+		_add_multimesh(geo, _bldg_meshes[2], far_xfs, [], false, 3200.0)
+	# Iconic Odaiba Ferris Wheel Silhouette framing East side of S12 (with dark-steel A-frame legs!) + Glowing Far-Shore Night Waterfront Ribbon
 	_far_shore_lit_mat = _mk_std(Color(0.95, 0.84, 0.58), 0.1, 0.35, Color(1.0, 0.78, 0.38), 0.0)
 	var wheel_mesh := TorusMesh.new(); wheel_mesh.inner_radius = 44.0; wheel_mesh.outer_radius = 49.0; wheel_mesh.rings = 24; wheel_mesh.ring_segments = 6
 	wheel_mesh.material = _far_shore_lit_mat
 	var wheel_mi := MeshInstance3D.new(); wheel_mi.mesh = wheel_mesh
-	wheel_mi.position = Vector3(845.0, 58.0, 425.0); wheel_mi.rotation_degrees = Vector3(90.0, 28.0, 0.0)
+	wheel_mi.position = Vector3(1210.0, 58.0, 445.0); wheel_mi.rotation_degrees = Vector3(90.0, 28.0, 0.0)
 	wheel_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; wheel_mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	geo.add_child(wheel_mi)
+	var wheel_leg_mat := _mk_std(Color(0.24, 0.27, 0.32), 0.58, 0.44)
+	var w_bas := Basis(Vector3.UP, deg_to_rad(28.0))
+	var w_leg_xfs: Array[Transform3D] = [
+		Transform3D(w_bas * Basis(Vector3.RIGHT, deg_to_rad(18.0)).scaled_local(Vector3(3.2, 62.0, 3.2)), Vector3(1210.0, 29.0, 445.0) + w_bas * Vector3(0.0, 0.0, -14.0)),
+		Transform3D(w_bas * Basis(Vector3.RIGHT, deg_to_rad(-18.0)).scaled_local(Vector3(3.2, 62.0, 3.2)), Vector3(1210.0, 29.0, 445.0) + w_bas * Vector3(0.0, 0.0, 14.0)),
+		Transform3D(w_bas.scaled_local(Vector3(24.0, 3.0, 40.0)), Vector3(1210.0, 1.5, 445.0)),
+	]
+	_add_box_multimesh(geo, wheel_leg_mat, w_leg_xfs, false)
 	var shore_lit_xfs: Array[Transform3D] = []
 	for si in range(28):
-		var sz_l := 55.0 + float(si) * 20.0
+		var sz_l := 130.0 + float(si) * 21.0
 		shore_lit_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2.2, 4.5 + frng.randf_range(0.0, 14.0), 11.0)), Vector3(744.0 + frng.randf_range(0.0, 18.0), 9.0, sz_l)))
 	_add_box_multimesh(geo, _far_shore_lit_mat, shore_lit_xfs, false)
+
+	# 2C. Solid Continuous Concrete Seawall Parapet + Coping Cap Trim + Coastal Guardrail (H=5.0m above deck, drops to Y=-3.2m below sea!)
+	var perim_wall_mat := _mk_tex_mat("stone_retaining_albedo.png", "stone_retaining_normal.png", "", Vector3(0.18, 0.18, 0.18), 0.88, false)
+	perim_wall_mat.albedo_color = Color(0.54, 0.58, 0.62)
+	var perim_cap_mat := _mk_std(Color(0.76, 0.79, 0.82), 0.10, 0.76)
+	var perim_rail_mat := _mk_std(Color(0.20, 0.24, 0.29), 0.62, 0.42)
+	var perim_col := StaticBody3D.new(); perim_col.name = "OuterPerimeterWalls_L1"
+	perim_col.collision_layer = 1; perim_col.collision_mask = 0; geo.add_child(perim_col)
+	var perim_xfs: Array[Transform3D] = []
+	var cap_xfs: Array[Transform3D] = []
+	var rail_xfs: Array[Transform3D] = []
+	for pw in [
+		[Vector3(4.5, 8.2, 1665.0), Vector3(-1458.0, 0.9, -627.5), Vector3(-1458.0, 11.0, -627.5), Vector3(4.5, 22.0, 1665.0)],
+		[Vector3(1712.0, 8.2, 4.5), Vector3(-604.0, 0.9, -1458.0), Vector3(-604.0, 11.0, -1458.0), Vector3(1712.0, 22.0, 4.5)],
+		[Vector3(1310.0, 8.2, 4.5), Vector3(-805.0, 0.9, 203.0),   Vector3(-805.0, 11.0, 203.0),   Vector3(1310.0, 22.0, 4.5)],
+		[Vector3(4.5, 8.2, 1110.0), Vector3(250.5, 0.9, -905.0),   Vector3(250.5, 11.0, -905.0),   Vector3(4.5, 22.0, 1110.0)],
+		[Vector3(4.5, 8.2, od_r.size.y), Vector3(od_r.end.x - 2.0, 0.9, od_center.y), Vector3(od_r.end.x - 2.0, 11.0, od_center.y), Vector3(4.5, 22.0, od_r.size.y)],
+		[Vector3(od_r.size.x, 8.2, 4.5), Vector3(od_center.x, 0.9, od_r.end.y - 2.0), Vector3(od_center.x, 11.0, od_r.end.y - 2.0), Vector3(od_r.size.x, 22.0, 4.5)],
+		[Vector3(od_r.size.x, 8.2, 4.5), Vector3(od_center.x, 0.9, od_r.position.y + 2.0), Vector3(od_center.x, 11.0, od_r.position.y + 2.0), Vector3(od_r.size.x, 22.0, 4.5)],
+	]:
+		var psz: Vector3 = pw[0]; var psp: Vector3 = pw[1]; var cp: Vector3 = pw[2]; var csz: Vector3 = pw[3]
+		perim_xfs.append(Transform3D(Basis.IDENTITY.scaled(psz), psp))
+		var cap_sz := Vector3(psz.x + 1.0, 0.72, psz.z + 1.0)
+		cap_xfs.append(Transform3D(Basis.IDENTITY.scaled(cap_sz), Vector3(psp.x, 5.26, psp.z)))
+		var is_ew_wall := psz.x > psz.z
+		var rl_sz := Vector3(psz.x, 0.35, 0.55) if is_ew_wall else Vector3(0.55, 0.35, psz.z)
+		rail_xfs.append(Transform3D(Basis.IDENTITY.scaled(rl_sz), Vector3(psp.x, 6.25, psp.z)))
+		var cs_pw := CollisionShape3D.new(); var bx_pw := BoxShape3D.new(); bx_pw.size = csz
+		cs_pw.shape = bx_pw; cs_pw.position = cp; perim_col.add_child(cs_pw)
+	_add_box_multimesh(geo, perim_wall_mat, perim_xfs, false)
+	_add_box_multimesh(geo, perim_cap_mat, cap_xfs, false)
+	_add_box_multimesh(geo, perim_rail_mat, rail_xfs, false)
 
 	# 3. Sparkling Animated Megalo Bay Ocean Surface (Y = -2.4m, huge coastal horizon!)
 	_water_mat = ShaderMaterial.new()
@@ -853,9 +962,9 @@ func _build_land_seawalls_and_bay() -> void:
 	_water_mat.set_shader_parameter("wave_lut", GlbLoaderUtil.get_wave_grad_lut_rgba8())
 	_water_mat.set_shader_parameter("night_factor", _night_factor)
 	var water_mi := MeshInstance3D.new()
-	var pm := PlaneMesh.new(); pm.size = Vector2(4600.0, 4600.0); pm.subdivide_width = 8; pm.subdivide_depth = 8
+	var pm := PlaneMesh.new(); pm.size = Vector2(7600.0, 7600.0); pm.subdivide_width = 8; pm.subdivide_depth = 8
 	water_mi.mesh = pm
-	water_mi.position = Vector3(520.0, -2.4, 260.0)
+	water_mi.position = Vector3(200.0, -2.4, -100.0)
 	water_mi.material_override = _water_mat
 	water_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	water_mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
@@ -1109,17 +1218,19 @@ func _build_road_network_and_crosswalks() -> void:
 		var w: float = float(rd["w"]); var mode: int = int(rd["mode"])
 		var dv := b - a; var length := dv.length(); var mid := (a + b) * 0.5
 		var is_ns := absf(dv.x) < absf(dv.y)
-		var y_off := 0.042 if is_ns else 0.032
-		if idx == 0: y_off = 0.048
-		var bas := (Basis.IDENTITY if is_ns else Basis(Vector3.UP, PI * 0.5)).scaled(Vector3(w, 1.0, length))
+		# Cleanly separated Y offsets eliminating coplanar z-fighting across 1.5km aerial views:
+		# ground slab 0.00 | E-W avenues 0.08 | N-S / outer highways 0.105 (Central Blvd 0.115) | intersections 0.135 | markings 0.16
+		var y_off := 0.105 if is_ns else 0.080
+		if idx == 0: y_off = 0.115
+		var bas := (Basis.IDENTITY if is_ns else Basis(Vector3.UP, PI * 0.5)).scaled_local(Vector3(w, 1.0, length))
 		var xf := Transform3D(bas, Vector3(mid.x, y_off, mid.y))
 		var cd := Color(w, length, 0.0, 0.0)
 		if mode == 1: r1_xfs.append(xf); r1_cus.append(cd)
 		else: r2_xfs.append(xf); r2_cus.append(cd)
 		idx += 1
 
-	var pm_unit1 := PlaneMesh.new(); pm_unit1.size = Vector2.ONE; pm_unit1.material = m_road_m1
-	var pm_unit2 := PlaneMesh.new(); pm_unit2.size = Vector2.ONE; pm_unit2.material = m_road_m2
+	var pm_unit1 := PlaneMesh.new(); pm_unit1.size = Vector2.ONE; pm_unit1.subdivide_depth = 4; pm_unit1.material = m_road_m1
+	var pm_unit2 := PlaneMesh.new(); pm_unit2.size = Vector2.ONE; pm_unit2.subdivide_depth = 6; pm_unit2.material = m_road_m2
 	_add_multimesh_custom(rd_root, pm_unit1, r1_xfs, r1_cus, false)
 	_add_multimesh_custom(rd_root, pm_unit2, r2_xfs, r2_cus, false)
 
@@ -1142,7 +1253,7 @@ func _build_road_network_and_crosswalks() -> void:
 			var ex1: float = maxf((er["a"] as Vector2).x, (er["b"] as Vector2).x) + 6.0
 			var ew: float = float(er["w"])
 			if nx >= ex0 and nx <= ex1 and ez >= nz0 and ez <= nz1:
-				int_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(nw + 1.0, 1.0, ew + 1.0)), Vector3(nx, 0.056, ez)))
+				int_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(nw + 1.0, 1.0, ew + 1.0)), Vector3(nx, 0.135, ez)))
 				int_cus.append(Color(nw + 1.0, ew + 1.0, 0.0, 0.0))
 	var pm_int := PlaneMesh.new(); pm_int.size = Vector2.ONE; pm_int.material = m_road_m0
 	_add_multimesh_custom(rd_root, pm_int, int_xfs, int_cus, false)
@@ -1167,10 +1278,10 @@ func _build_road_network_and_crosswalks() -> void:
 		for dz in [-15.2, 15.2]:
 			if cz == -52.0 and dz > 0.0:
 				continue
-			cw_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(42.0, 1.0, 5.0)), Vector3(0.0, 0.064, cz + dz)))
+			cw_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(42.0, 1.0, 5.0)), Vector3(0.0, 0.160, cz + dz)))
 			cw_cus.append(Color(44.0, 5.2, 0.0, 0.0))
 		for dx in [-26.2, 26.2]:
-			cw_xfs.append(Transform3D(Basis(Vector3.UP, PI * 0.5).scaled(Vector3(20.0, 1.0, 4.4)), Vector3(dx, 0.064, cz)))
+			cw_xfs.append(Transform3D(Basis(Vector3.UP, PI * 0.5).scaled_local(Vector3(20.0, 1.0, 4.4)), Vector3(dx, 0.160, cz)))
 			cw_cus.append(Color(20.0, 4.6, 0.0, 0.0))
 	var pm_cw := PlaneMesh.new(); pm_cw.size = Vector2.ONE; pm_cw.material = m_road_m3
 	_add_multimesh_custom(rd_root, pm_cw, cw_xfs, cw_cus, false, 480.0)
@@ -1279,24 +1390,37 @@ func _build_rainbow_suspension_bridge() -> void:
 	var b := MegaloCityLayout.BRIDGE_END
 	var dv := b - a; var L := dv.length(); var mid := (a + b) * 0.5; var yaw := atan2(dv.x, dv.y)
 
-	var m_steel := _mk_std(Color(0.76, 0.78, 0.80), 0.34, 0.38)
-	var m_conc  := _mk_std(Color(0.54, 0.56, 0.58), 0.05, 0.86)
-	var m_cable := _mk_std(Color(0.42, 0.46, 0.52), 0.62, 0.32)
+	var m_steel := _mk_std(Color(0.88, 0.90, 0.93), 0.28, 0.34)
+	var m_conc  := _mk_std(Color(0.62, 0.65, 0.68), 0.06, 0.82)
+	var m_cable := _mk_std(Color(0.56, 0.60, 0.66), 0.52, 0.32)
 	var m_road  := _mk_road_shader_mat(2, 22.0, L)
 	_bridge_light_mat = _mk_std(Color(0.95, 0.98, 1.0), 0.1, 0.2, Color(0.82, 0.94, 1.0), 0.4)
 
-	# 1. Twin 86m White Suspension Pylons
+	# 1. Twin 86m White Suspension Pylons + always-visible red aircraft warning light beacons
 	var tw_xforms: Array[Transform3D] = []
+	var br_beacon_xfs: Array[Transform3D] = []
+	var br_tw_bas := Basis(Vector3.UP, yaw + PI * 0.5)
 	for tp: Vector2 in MegaloCityLayout.BRIDGE_TOWERS:
-		tw_xforms.append(Transform3D(Basis(Vector3.UP, yaw + PI * 0.5), Vector3(tp.x, -2.5, tp.y)))
+		tw_xforms.append(Transform3D(br_tw_bas, Vector3(tp.x, -2.5, tp.y)))
+		var t_right := Basis(Vector3.UP, yaw) * Vector3(13.8, 0.0, 0.0)
+		br_beacon_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(3.4, 3.4, 3.4)), Vector3(tp.x, 86.2, tp.y) + t_right))
+		br_beacon_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(3.4, 3.4, 3.4)), Vector3(tp.x, 86.2, tp.y) - t_right))
 	_add_multimesh(br, "Prop_RainbowBridge_Tower", tw_xforms, [], false)
+	var br_bcn_mesh := SphereMesh.new(); br_bcn_mesh.radius = 0.5; br_bcn_mesh.height = 1.0; br_bcn_mesh.radial_segments = 8; br_bcn_mesh.rings = 4
+	br_bcn_mesh.material = _beacon_mat
+	_add_multimesh(br, br_bcn_mesh, br_beacon_xfs, [], false)
 
-	# 2. Double-Deck Truss Span + Concrete Anchorages + West Sloped Ramp batched cleanly!
+	# 2. Double-Deck White/Silver Truss Span + Concrete Anchorages + West & East Odaiba Sloped Approach Ramps!
 	var span := Node3D.new()
 	span.position = Vector3(mid.x, 21.5, mid.y)
 	span.rotation.y = yaw
 	br.add_child(span)
-	_add_box(span, Vector3(25.0, 4.2, L), Vector3(0.0, -2.1, 0.0), m_steel, false, 1, Vector3.ZERO, false)
+	_add_box(span, Vector3(26.0, 4.4, L), Vector3(0.0, -2.2, 0.0), m_steel, false, 1, Vector3.ZERO, false)
+	# Crisp white/silver upper deck side girders for unmistakable aerial readability over Tokyo Bay
+	_add_box_multimesh(span, m_steel, [
+		Transform3D(Basis.IDENTITY.scaled(Vector3(1.1, 2.2, L)), Vector3(-12.6, 0.5, 0.0)),
+		Transform3D(Basis.IDENTITY.scaled(Vector3(1.1, 2.2, L)), Vector3( 12.6, 0.5, 0.0)),
+	], false)
 
 	var conc_xfs: Array[Transform3D] = []
 	for end_z in [-L * 0.5, L * 0.5]:
@@ -1311,14 +1435,25 @@ func _build_rainbow_suspension_bridge() -> void:
 		var t := float(rp_i) / 4.0
 		var ph := 21.5 * (1.0 - t)
 		conc_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(16.0, ph, 3.2)), Vector3(0.0, -21.5 + ph * 0.5, -L * 0.5 - ramp_len * t)))
+	# East Odaiba approach ramp grounding BRIDGE_END solidly onto Odaiba landmass (clears S12 center (960, 320)!)
+	var east_ramp_len := 86.0
+	var east_pitch := atan2(21.5, east_ramp_len)
+	var east_ramp_z := L * 0.5 + east_ramp_len * 0.5
+	var east_ramp_rot := Basis(Vector3.RIGHT, east_pitch)
+	conc_xfs.append(Transform3D(east_ramp_rot.scaled_local(Vector3(22.5, 2.4, east_ramp_len)), Vector3(0.0, -11.4, east_ramp_z)))
+	for rp_e in range(1, 3):
+		var te := float(rp_e) / 3.0
+		var phe := 21.5 * (1.0 - te)
+		conc_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(16.0, phe, 3.2)), Vector3(0.0, -21.5 + phe * 0.5, L * 0.5 + east_ramp_len * te)))
 	_add_box_multimesh(span, m_conc, conc_xfs, false)
 
-	# Both bridge road surfaces (main deck + sloped approach ramp) in 1 MultiMesh draw call!
+	# All three bridge road surfaces (main deck + west ramp + east Odaiba ramp) in 1 MultiMesh draw call!
 	var br_road_xfs: Array[Transform3D] = [
-		Transform3D(Basis.IDENTITY.scaled(Vector3(22.0, 1.0, L)), Vector3(0.0, 0.08, 0.0)),
+		Transform3D(Basis.IDENTITY.scaled(Vector3(22.0, 1.0, L)), Vector3(0.0, 0.10, 0.0)),
 		Transform3D(ramp_rot, Vector3(0.0, -11.4, ramp_z)) * Transform3D(Basis.IDENTITY.scaled(Vector3(20.5, 1.0, ramp_len)), Vector3(0.0, 1.24, 0.0)),
+		Transform3D(east_ramp_rot, Vector3(0.0, -11.4, east_ramp_z)) * Transform3D(Basis.IDENTITY.scaled(Vector3(20.5, 1.0, east_ramp_len)), Vector3(0.0, 1.24, 0.0)),
 	]
-	var br_road_cus: Array[Color] = [Color(22.0, L, 0.0, 0.0), Color(20.5, ramp_len, 0.0, 0.0)]
+	var br_road_cus: Array[Color] = [Color(22.0, L, 0.0, 0.0), Color(20.5, ramp_len, 0.0, 0.0), Color(20.5, east_ramp_len, 0.0, 0.0)]
 	var pm_br := PlaneMesh.new(); pm_br.size = Vector2.ONE; pm_br.material = m_road
 	_add_multimesh_custom(span, pm_br, br_road_xfs, br_road_cus, false)
 
@@ -1704,6 +1839,9 @@ void fragment() {
 		for i in spd_car_cfgs.size():
 			var cpos: Vector3 = spd_car_cfgs[i][0]
 			var croy: float = float(spd_car_cfgs[i][1])
+			if cpos.z < -68.0: cpos.y = 0.118
+			elif cpos.z < -40.0: cpos.y = 0.085
+			else: cpos.y = 0.025
 			mm_spd.set_instance_transform(i, Transform3D(Basis(Vector3.UP, croy), cpos))
 			mm_spd.set_instance_custom_data(i, Color(float(i % 2), 0.0, 0.0, 0.0))
 			var cs := CollisionShape3D.new(); var car_box := BoxShape3D.new(); car_box.size = Vector3(1.9, 1.45, 4.5)
@@ -1753,22 +1891,24 @@ void fragment() {
 	var shad_xfs: Array[Transform3D] = []
 	for scfg in spd_car_cfgs:
 		var sp_c: Vector3 = scfg[0]
-		shad_xfs.append(Transform3D(Basis(Vector3.UP, float(scfg[1])).scaled(Vector3(2.35, 1.0, 5.1)), Vector3(sp_c.x, 0.068, sp_c.z)))
+		var sy_sh := 0.132 if sp_c.z < -68.0 else (0.100 if sp_c.z < -40.0 else 0.040)
+		shad_xfs.append(Transform3D(Basis(Vector3.UP, float(scfg[1])).scaled(Vector3(2.35, 1.0, 5.1)), Vector3(sp_c.x, sy_sh, sp_c.z)))
 	for vx_f in van_xfs:
-		shad_xfs.append(Transform3D(vx_f.basis.scaled(Vector3(2.6, 1.0, 5.6)), Vector3(vx_f.origin.x, 0.068, vx_f.origin.z)))
+		var vy_sh := 0.100 if vx_f.origin.z < -40.0 else 0.040
+		shad_xfs.append(Transform3D(vx_f.basis.scaled(Vector3(2.6, 1.0, 5.6)), Vector3(vx_f.origin.x, vy_sh, vx_f.origin.z)))
 	# Parked/curbside Japanese vehicles along cross avenues & side streets (outer boulevard lanes now carry LIVING animated traffic!)
 	for cx in [-156.0, -118.0, -82.0, 64.0, 108.0, 148.0]:
 		var lane_z := -148.5 if rng.randf() < 0.5 else -161.5
 		var dir_y := -PI * 0.5 if lane_z < -155.0 else PI * 0.5
-		civ_xfs.append(Transform3D(Basis(Vector3.UP, dir_y), Vector3(cx, 0.04, lane_z)))
+		civ_xfs.append(Transform3D(Basis(Vector3.UP, dir_y), Vector3(cx, 0.084, lane_z)))
 		civ_cols.append(car_palette[rng.randi() % car_palette.size()])
-		shad_xfs.append(Transform3D(Basis(Vector3.UP, dir_y).scaled(Vector3(2.35, 1.0, 5.0)), Vector3(cx, 0.068, lane_z)))
+		shad_xfs.append(Transform3D(Basis(Vector3.UP, dir_y).scaled(Vector3(2.35, 1.0, 5.0)), Vector3(cx, 0.098, lane_z)))
 	for cz in [-92.0, -134.0, -198.0, -238.0, -312.0, -346.0, -418.0]:
 		var lx_c := -21.2 if rng.randf() < 0.5 else 21.2
 		var ry_c := 0.0 if lx_c > 0.0 else PI
-		civ_xfs.append(Transform3D(Basis(Vector3.UP, ry_c), Vector3(lx_c, 0.05, cz)))
+		civ_xfs.append(Transform3D(Basis(Vector3.UP, ry_c), Vector3(lx_c, 0.118, cz)))
 		civ_cols.append(car_palette[rng.randi() % car_palette.size()])
-		shad_xfs.append(Transform3D(Basis(Vector3.UP, ry_c).scaled(Vector3(2.35, 1.0, 5.0)), Vector3(lx_c, 0.068, cz)))
+		shad_xfs.append(Transform3D(Basis(Vector3.UP, ry_c).scaled(Vector3(2.35, 1.0, 5.0)), Vector3(lx_c, 0.132, cz)))
 	_add_chunked_multimesh(props, "Prop_Civilian_Car", civ_xfs, civ_cols, 680.0, false, 340.0)
 	_add_multimesh(props, _build_car_contact_shadow_mesh(), shad_xfs, [], false, 340.0)
 
@@ -1861,11 +2001,11 @@ func _build_night_atmosphere_fx() -> void:
 
 	var pool_xfs: Array[Transform3D] = []
 	for px in [-96.0, -72.0, -48.0, -25.5, 25.5, 48.0, 72.0, 96.0]:
-		pool_xfs.append(Transform3D(Basis.IDENTITY, Vector3(px, 0.10, -42.5)))
-		pool_xfs.append(Transform3D(Basis.IDENTITY, Vector3(px, 0.10, -62.5)))
+		pool_xfs.append(Transform3D(Basis.IDENTITY, Vector3(px, 0.175, -42.5)))
+		pool_xfs.append(Transform3D(Basis.IDENTITY, Vector3(px, 0.175, -62.5)))
 	for pz in [-84.0, -110.0, -136.0, -184.0, -210.0, -236.0, -292.0, -318.0]:
-		pool_xfs.append(Transform3D(Basis.IDENTITY, Vector3(-22.5, 0.10, pz)))
-		pool_xfs.append(Transform3D(Basis.IDENTITY, Vector3( 22.5, 0.10, pz)))
+		pool_xfs.append(Transform3D(Basis.IDENTITY, Vector3(-22.5, 0.175, pz)))
+		pool_xfs.append(Transform3D(Basis.IDENTITY, Vector3( 22.5, 0.175, pz)))
 	_add_multimesh(_night_fx_root, pool_mesh, pool_xfs, [], false, 420.0)
 
 	# 2. 4 Warm Sodium OmniLights with distance_fade & tight cluster overlap illuminating Frontage Road cleanly at night!
@@ -1922,32 +2062,225 @@ func _build_night_atmosphere_fx() -> void:
 
 
 func _build_distant_horizon_mountains() -> void:
-	## Sculpted Multi-Ridge Kanagawa / Boso / Tokyo-Bay Coastal Mountain Ranges (replaces primitive horizon cones!)
+	## Continuous overlapping 360-deg volcanic/coastal mountain ring (R=2650..2920m, H=260..580m, skirt below y=-18m, 1 draw call!)
 	var rim := Node3D.new(); rim.name = "DistantCoastalHorizon"; add_child(rim)
 	var m_a: Mesh = _terrain_meshes.get("Terrain_Mountain_RidgeA", null)
 	var m_b: Mesh = _terrain_meshes.get("Terrain_Mountain_RidgeB", null)
 	var rng := RandomNumberGenerator.new(); rng.seed = 7712
 
-	var xfs_a: Array[Transform3D] = []
-	var xfs_b: Array[Transform3D] = []
-	for i in range(18):
-		var ang := (float(i) / 18.0) * TAU
-		var r := rng.randf_range(1320.0, 1560.0)
+	var items: Array = []
+	var seg_count := 36
+	for i in range(seg_count):
+		var ang := (float(i) / float(seg_count)) * TAU
+		var r := rng.randf_range(2650.0, 2920.0)
 		var px := cos(ang) * r
 		var pz := sin(ang) * r - 180.0
-		# Authentic low, wide rolling Kanagawa / Boso coastal hills (eliminates steep dark cartoon cones!)
-		var sy := rng.randf_range(0.28, 0.46)
-		var sx := rng.randf_range(1.65, 2.35)
-		# Keep open sea view ultra-low across Megalo Bay East & South-East so horizon ocean stays expansive!
-		if px > 260.0 and pz > -120.0:
-			sy *= 0.45
-		# Tangential orientation wrapping smoothly around the horizon ring!
+		var is_a := (i % 2 == 0)
+		var src_m: Mesh = m_a if is_a else m_b
+		if src_m == null:
+			continue
+		# Broad overlapping spans (1380..1980m wide across ~486m spacing -> zero gaps or slivers!)
+		var sx := rng.randf_range(3.25, 4.35)
+		var sz := rng.randf_range(3.40, 4.80)
+		# Varied coastal ridge heights strictly in 260..580m (RidgeA ~130m local, RidgeB ~108m local)
+		var sy := rng.randf_range(2.20, 4.30) if is_a else rng.randf_range(2.45, 4.80)
+		if px > 700.0 and pz > 60.0:
+			sy = maxf(2.05 if is_a else 2.42, sy * 0.68)
 		var yaw := atan2(px, pz)
-		var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(sx, sy, 1.35)), Vector3(px, -1.5, pz))
-		if i % 2 == 0: xfs_a.append(xf)
-		else: xfs_b.append(xf)
-	if m_a != null: _add_multimesh(rim, m_a, xfs_a, [], false)
-	if m_b != null: _add_multimesh(rim, m_b, xfs_b, [], false)
+		# Base skirts sink deeply below ocean (-2.4m) down to y=-38..-60m (never float!)
+		var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(sx, sy, sz)), Vector3(px, -22.0, pz))
+		items.append({"mesh": src_m, "xf": xf})
+	if not items.is_empty():
+		var mi := MeshInstance3D.new()
+		mi.name = "HorizonMountainRing_Merged"
+		mi.mesh = GlbLoaderUtil.merge_placed_meshes_by_material(items)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		rim.add_child(mi)
+
+
+func _build_outer_ring_landmarks() -> void:
+	## Textured S09/S10/S11/S12 perimeter landmarks + coastal turf verges in EXACTLY 5 MultiMeshes (cast_shadow=false, wide >=140m combat lanes!)
+	var out_root := Node3D.new(); out_root.name = "OuterRingLandmarks"; add_child(out_root)
+	var wh_col := StaticBody3D.new(); wh_col.name = "OuterWarehouses_L1"
+	wh_col.collision_layer = 1; wh_col.collision_mask = 0; out_root.add_child(wh_col)
+
+	# MM #1: Real corrugated-steel Harbor Warehouses (_bldg_meshes[7], base 38x13x22m) framing outer industrial rims
+	var wh_base_sz := Vector3(38.0, 13.0, 22.0)
+	var wh_specs := [
+		# North Outer Rim behind S09 (wide open plain clear south of Z=-1280!)
+		[Vector3(-560.0, 0.0, -1360.0), Vector3(1.95, 1.85, 1.55), 0.0],
+		[Vector3(-240.0, 0.0, -1368.0), Vector3(1.80, 1.70, 1.45), 0.0],
+		[Vector3( 118.0, 0.0, -1355.0), Vector3(1.65, 2.05, 1.60), 0.0],
+		[Vector3( 148.0, 0.0,  -920.0), Vector3(1.55, 1.75, 1.70), PI * 0.5],
+		# West Industrial Rim framing S10
+		[Vector3(-1355.0, 0.0, -640.0), Vector3(2.05, 1.75, 1.75), PI * 0.5],
+		[Vector3(-1355.0, 0.0, -280.0), Vector3(1.90, 1.55, 1.65), PI * 0.5],
+		[Vector3(-1340.0, 0.0,   38.0), Vector3(1.75, 1.80, 1.80), PI * 0.5],
+		# NW Outer Rim framing S11
+		[Vector3(-1355.0, 0.0, -1180.0), Vector3(1.85, 2.05, 1.75), PI * 0.5],
+		[Vector3(-1180.0, 0.0, -1368.0), Vector3(2.05, 1.75, 1.65), 0.0],
+		# Odaiba East & SW perimeter framing S12 (leaves S12 center (960, 320) completely open!)
+		[Vector3(1235.0, 0.0, 195.0), Vector3(1.65, 1.95, 1.60), PI * 0.5],
+		[Vector3( 792.0, 0.0, 540.0), Vector3(1.42, 1.65, 1.45), 0.0],
+	]
+	var wh_xfs: Array[Transform3D] = []
+	for ws in wh_specs:
+		var wp: Vector3 = ws[0]; var wsc: Vector3 = ws[1]; var wry: float = float(ws[2])
+		wh_xfs.append(Transform3D(Basis(Vector3.UP, wry).scaled(wsc), wp))
+		var csz := Vector3(wh_base_sz.x * wsc.x, wh_base_sz.y * wsc.y, wh_base_sz.z * wsc.z)
+		var cs := CollisionShape3D.new(); var bs := BoxShape3D.new(); bs.size = csz
+		cs.shape = bs; cs.position = Vector3(wp.x, csz.y * 0.5, wp.z); cs.rotation.y = wry; wh_col.add_child(cs)
+	if _bldg_meshes.size() > 7 and _bldg_meshes[7] != null:
+		_add_multimesh(out_root, _bldg_meshes[7], wh_xfs, [], false, 2800.0)
+
+	# MM #2: Dark-slate Corporate Glass Towers (_bldg_meshes[6], base 28x84x26m) stepping down the outer skyline with emissive night windows
+	var tw_base_sz := Vector3(28.0, 84.0, 26.0)
+	var tw_specs := [
+		[Vector3( -410.0, 0.0, -1388.0), Vector3(1.22, 0.68, 1.15), 0.0],
+		[Vector3( -110.0, 0.0, -1392.0), Vector3(1.28, 0.84, 1.20), PI * 0.5],
+		[Vector3(  196.0, 0.0, -1388.0), Vector3(1.18, 0.64, 1.15), 0.0],
+		[Vector3(-1386.0, 0.0, -1330.0), Vector3(1.18, 0.58, 1.18), 0.0],
+		[Vector3(-1392.0, 0.0, -1040.0), Vector3(1.24, 0.72, 1.18), PI * 0.5],
+		[Vector3(-1392.0, 0.0,  -760.0), Vector3(1.20, 0.62, 1.16), PI * 0.5],
+		[Vector3(-1390.0, 0.0,  -145.0), Vector3(1.15, 0.54, 1.15), 0.0],
+	]
+	var tw_xfs: Array[Transform3D] = []
+	for ts in tw_specs:
+		var tp: Vector3 = ts[0]; var tsc: Vector3 = ts[1]; var try_y: float = float(ts[2])
+		tw_xfs.append(Transform3D(Basis(Vector3.UP, try_y).scaled(tsc), tp))
+		var tcsz := Vector3(tw_base_sz.x * tsc.x, tw_base_sz.y * tsc.y, tw_base_sz.z * tsc.z)
+		var tcs := CollisionShape3D.new(); var tbs := BoxShape3D.new(); tbs.size = tcsz
+		tcs.shape = tbs; tcs.position = Vector3(tp.x, tcsz.y * 0.5, tp.z); tcs.rotation.y = try_y; wh_col.add_child(tcs)
+	if _bldg_meshes.size() > 6 and _bldg_meshes[6] != null:
+		_add_multimesh(out_root, _bldg_meshes[6], tw_xfs, [], false, 3000.0)
+
+	# MM #3: Textured Industrial LNG / Fuel Storage Tanks (corrugated steel PBR + concrete plinth + domed slate roof + trim ring!)
+	var m_tank := _mk_tex_mat("harbor_steel_albedo.png", "harbor_steel_normal.png", "", Vector3(0.08, 0.08, 0.08), 0.54, true)
+	m_tank.metallic = 0.44; m_tank.vertex_color_use_as_albedo = true
+	var t_plinth := CylinderMesh.new(); t_plinth.top_radius = 13.4; t_plinth.bottom_radius = 13.8; t_plinth.height = 2.0; t_plinth.radial_segments = 14
+	var t_body   := CylinderMesh.new(); t_body.top_radius   = 12.0; t_body.bottom_radius   = 12.0; t_body.height   = 22.0; t_body.radial_segments = 14
+	var t_band   := CylinderMesh.new(); t_band.top_radius   = 12.3; t_band.bottom_radius   = 12.3; t_band.height   = 1.6;  t_band.radial_segments = 14
+	var t_dome   := CylinderMesh.new(); t_dome.top_radius   = 2.2;  t_dome.bottom_radius   = 12.4; t_dome.height   = 4.8;  t_dome.radial_segments = 14
+	var t_vent   := CylinderMesh.new(); t_vent.top_radius   = 1.3;  t_vent.bottom_radius   = 1.6;  t_vent.height   = 2.2;  t_vent.radial_segments = 8
+	var tank_mesh := _merge_vcol_parts([
+		[t_plinth, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.0, 0.0)),  Color(0.32, 0.35, 0.38)],
+		[t_body,   Transform3D(Basis.IDENTITY, Vector3(0.0, 13.0, 0.0)), Color(0.56, 0.62, 0.68)],
+		[t_band,   Transform3D(Basis.IDENTITY, Vector3(0.0, 18.8, 0.0)), Color(0.20, 0.30, 0.42)],
+		[t_dome,   Transform3D(Basis.IDENTITY, Vector3(0.0, 26.4, 0.0)), Color(0.36, 0.40, 0.46)],
+		[t_vent,   Transform3D(Basis.IDENTITY, Vector3(0.0, 29.5, 0.0)), Color(0.68, 0.22, 0.16)],
+	], m_tank)
+	var silo_xfs: Array[Transform3D] = []; var silo_cols: Array[Color] = []
+	for sp in [
+		[Vector3(-1325.0, 0.0,  -495.0), Vector3(1.00, 1.00, 1.00), Color(0.92, 0.94, 0.96)],
+		[Vector3(-1325.0, 0.0,  -445.0), Vector3(0.88, 0.90, 0.88), Color(0.84, 0.88, 0.92)],
+		[Vector3(-1325.0, 0.0,  -895.0), Vector3(1.12, 1.12, 1.12), Color(0.90, 0.88, 0.84)],
+		[Vector3(-1325.0, 0.0,  -948.0), Vector3(0.96, 1.05, 0.96), Color(0.78, 0.84, 0.90)],
+		[Vector3( -855.0, 0.0, -1345.0), Vector3(1.08, 1.00, 1.08), Color(0.92, 0.94, 0.96)],
+		[Vector3( -805.0, 0.0, -1345.0), Vector3(0.94, 1.22, 0.94), Color(0.80, 0.85, 0.90)],
+		[Vector3( -905.0, 0.0, -1345.0), Vector3(0.86, 0.92, 0.86), Color(0.88, 0.86, 0.82)],
+		[Vector3( 1255.0, 0.0,    95.0), Vector3(1.00, 0.95, 1.00), Color(0.90, 0.92, 0.94)],
+	]:
+		var s_pos: Vector3 = sp[0]; var s_sc: Vector3 = sp[1]
+		silo_xfs.append(Transform3D(Basis.IDENTITY.scaled(s_sc), s_pos))
+		silo_cols.append(sp[2])
+		var cs_s := CollisionShape3D.new(); var cyl_s := CylinderShape3D.new()
+		cyl_s.radius = 12.6 * s_sc.x; cyl_s.height = 28.0 * s_sc.y
+		cs_s.shape = cyl_s; cs_s.position = Vector3(s_pos.x, 14.0 * s_sc.y, s_pos.z); wh_col.add_child(cs_s)
+	_add_multimesh(out_root, tank_mesh, silo_xfs, silo_cols, false, 2800.0)
+
+	# MM #4: Sleek Dark-Steel Twin-Arm Highway & Coastal Seawall Light Poles (replaces awkward white pillar + green paddles!)
+	var m_pole := _mk_std(Color.WHITE, 0.56, 0.42); m_pole.vertex_color_use_as_albedo = true
+	var p_base := CylinderMesh.new(); p_base.top_radius = 0.65; p_base.bottom_radius = 0.78; p_base.height = 1.6; p_base.radial_segments = 8
+	var p_mast := CylinderMesh.new(); p_mast.top_radius = 0.22; p_mast.bottom_radius = 0.38; p_mast.height = 16.5; p_mast.radial_segments = 8
+	var p_arm  := BoxMesh.new(); p_arm.size = Vector3(6.8, 0.36, 0.42)
+	var p_head := BoxMesh.new(); p_head.size = Vector3(1.5, 0.38, 0.88)
+	var p_lens := BoxMesh.new(); p_lens.size = Vector3(1.2, 0.16, 0.66)
+	var pole_body := _merge_vcol_parts([
+		[p_base, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.8, 0.0)),   Color(0.42, 0.45, 0.48)],
+		[p_mast, Transform3D(Basis.IDENTITY, Vector3(0.0, 9.8, 0.0)),   Color(0.20, 0.23, 0.27)],
+		[p_arm,  Transform3D(Basis.IDENTITY, Vector3(0.0, 18.0, 0.0)),  Color(0.24, 0.27, 0.32)],
+		[p_head, Transform3D(Basis.IDENTITY, Vector3(-3.0, 18.05, 0.0)), Color(0.16, 0.18, 0.22)],
+		[p_head, Transform3D(Basis.IDENTITY, Vector3( 3.0, 18.05, 0.0)), Color(0.16, 0.18, 0.22)],
+	], m_pole)
+	var pole_lamps := _merge_vcol_parts([
+		[p_lens, Transform3D(Basis.IDENTITY, Vector3(-3.0, 17.82, 0.0)), Color(1.0, 0.90, 0.68)],
+		[p_lens, Transform3D(Basis.IDENTITY, Vector3( 3.0, 17.82, 0.0)), Color(1.0, 0.90, 0.68)],
+	], _lamp_glow_mat)
+	var pole_mesh := GlbLoaderUtil.merge_primitives_by_material([
+		{"mesh": pole_body,  "xf": Transform3D.IDENTITY, "mat": m_pole},
+		{"mesh": pole_lamps, "xf": Transform3D.IDENTITY, "mat": _lamp_glow_mat},
+	])
+	var pole_xfs: Array[Transform3D] = []
+	for px in [-1200.0, -900.0, -600.0, -300.0, 100.0]:
+		pole_xfs.append(Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(px, 0.0, -1098.0)))
+	for px2 in [-960.0, -640.0, -320.0, -60.0]:
+		pole_xfs.append(Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(px2, 0.0, -1276.0)))
+	for pz in [-1200.0, -920.0, -640.0, -360.0, -80.0, 80.0]:
+		pole_xfs.append(Transform3D(Basis.IDENTITY, Vector3(-1077.0, 0.0, pz)))
+	for sx_sw in [-1320.0, -1040.0, -760.0, -480.0, -200.0, 80.0]:
+		pole_xfs.append(Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(sx_sw, 0.0, -1448.0)))
+	for sz_sw in [-1320.0, -1040.0, -760.0, -480.0, -200.0, 80.0]:
+		pole_xfs.append(Transform3D(Basis.IDENTITY, Vector3(-1448.0, 0.0, sz_sw)))
+	for oz in [160.0, 320.0, 480.0]:
+		pole_xfs.append(Transform3D(Basis.IDENTITY, Vector3(1148.0, 0.0, oz)))
+	_add_multimesh(out_root, pole_mesh, pole_xfs, [], false, 2400.0)
+
+	# MM #5: Textured World-XZ Outer Turf / Parkland Greenbelt Strips (breaks barren flat white concrete grid, zero overlap with roads!)
+	var turf_sh := Shader.new()
+	turf_sh.code = """
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_schlick_ggx;
+uniform sampler2D tex_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+varying vec3 v_wp;
+void vertex() {
+	v_wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+void fragment() {
+	vec2 wuv = v_wp.xz * 0.036;
+	vec3 g = texture(tex_albedo, wuv).rgb;
+	vec3 n = texture(tex_normal, wuv).rgb;
+	float macro = 0.5 + 0.5 * sin(v_wp.x * 0.018 + 0.7) * cos(v_wp.z * 0.015 - 0.4);
+	float mow = 0.5 + 0.5 * sin((v_wp.x + v_wp.z * 0.25) * 0.14);
+	vec3 col = g * mix(vec3(0.54, 0.68, 0.48), vec3(0.70, 0.80, 0.56), macro * 0.75 + mow * 0.25);
+	ALBEDO = col;
+	NORMAL_MAP = n;
+	NORMAL_MAP_DEPTH = 0.55;
+	ROUGHNESS = 0.94;
+	METALLIC = 0.0;
+}
+"""
+	var turf_mat := ShaderMaterial.new(); turf_mat.shader = turf_sh
+	turf_mat.set_shader_parameter("tex_albedo", GlbLoaderUtil.load_runtime_texture(TEX_DIR + "park_grass_albedo.png"))
+	turf_mat.set_shader_parameter("tex_normal", GlbLoaderUtil.load_runtime_texture(TEX_DIR + "park_grass_normal.png"))
+	var turf_pm := PlaneMesh.new(); turf_pm.size = Vector2.ONE; turf_pm.material = turf_mat
+	var turf_rects := [
+		Rect2(-1452.0, -1452.0, 1696.0, 176.0), # North coastal greenbelt behind industrial rim
+		Rect2(-1452.0, -1274.0,  372.0, 1470.0), # West coastal greenbelt along west seawall
+		Rect2(-1042.0, -1244.0,  286.0, 146.0), # NW park strip beside S11
+		Rect2( -724.0, -1244.0,  700.0, 146.0), # North-center turf block
+		Rect2(   24.0, -1244.0,  220.0, 146.0), # NE outer corner
+		Rect2(-1042.0, -1060.0,  286.0, 282.0), # West-mid upper
+		Rect2(-1042.0,  -742.0,  286.0, 324.0), # West-mid flanking S10
+		Rect2(-1042.0,  -382.0,  286.0, 312.0), # West-lower flanking S10
+		Rect2(-1042.0,   -34.0,  286.0, 230.0), # SW park field
+		Rect2( -724.0, -1060.0,  314.0, 282.0), # S09 west flank
+		Rect2( -380.0, -1060.0,  144.0, 282.0), # S09 central-west strip
+		Rect2( -204.0, -1060.0,  178.0, 282.0), # S09 central-east strip
+		Rect2(   26.0, -1060.0,  144.0, 282.0), # S09 east strip
+		Rect2(  202.0, -1094.0,   42.0, 316.0), # East seawall verge
+		Rect2( -724.0,  -742.0,  142.0, 324.0), # West inner-ring verge
+		Rect2( -724.0,  -382.0,  142.0, 312.0), # West inner-ring verge
+		Rect2( -724.0,   -34.0,  142.0, 214.0), # SW inner-ring verge
+		Rect2( 1165.0,    40.0,  165.0, 708.0), # Odaiba east skyline greenbelt
+		Rect2(  742.0,   560.0,  423.0, 188.0), # Odaiba south parkland verge
+	]
+	var turf_xfs: Array[Transform3D] = []
+	for tr: Rect2 in turf_rects:
+		var tc := tr.get_center()
+		turf_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(tr.size.x, 1.0, tr.size.y)), Vector3(tc.x, 0.025, tc.y)))
+	_add_multimesh(out_root, turf_pm, turf_xfs, [], false, 3200.0)
 
 
 func _build_botanical_bush_mesh() -> ArrayMesh:
@@ -2303,10 +2636,10 @@ func _build_living_animated_traffic() -> void:
 	var br_dir := (br_b - br_a).normalized()
 	var br_r := Vector2(-br_dir.y, br_dir.x)
 	var tracks := [
-		{"a": Vector3(-205.0, 0.05, -46.8), "b": Vector3(205.0, 0.05, -46.8), "spd": 14.5, "n": 7, "elev": false},
-		{"a": Vector3( 205.0, 0.05, -57.2), "b": Vector3(-205.0, 0.05, -57.2), "spd": 15.2, "n": 7, "elev": false},
-		{"a": Vector3( 17.8, 0.06, -74.0),  "b": Vector3( 17.8, 0.06, -540.0), "spd": 16.5, "n": 7, "elev": false},
-		{"a": Vector3(-17.8, 0.06, -540.0), "b": Vector3(-17.8, 0.06, -74.0),  "spd": 16.0, "n": 7, "elev": false},
+		{"a": Vector3(-205.0, 0.085, -46.8), "b": Vector3(205.0, 0.085, -46.8), "spd": 14.5, "n": 7, "elev": false},
+		{"a": Vector3( 205.0, 0.085, -57.2), "b": Vector3(-205.0, 0.085, -57.2), "spd": 15.2, "n": 7, "elev": false},
+		{"a": Vector3( 17.8, 0.120, -74.0),  "b": Vector3( 17.8, 0.120, -540.0), "spd": 16.5, "n": 7, "elev": false},
+		{"a": Vector3(-17.8, 0.120, -540.0), "b": Vector3(-17.8, 0.120, -74.0),  "spd": 16.0, "n": 7, "elev": false},
 		{"a": Vector3(-184.2, 18.60, 120.0), "b": Vector3(-184.2, 18.60, -470.0), "spd": 24.0, "n": 6, "elev": true},
 		{"a": Vector3(-175.8, 18.60, -470.0),"b": Vector3(-175.8, 18.60, 120.0),  "spd": 23.0, "n": 5, "elev": true},
 		{"a": Vector3(br_a.x + br_r.x * 4.5, 21.62, br_a.y + br_r.y * 4.5), "b": Vector3(br_b.x + br_r.x * 4.5, 21.62, br_b.y + br_r.y * 4.5), "spd": 22.0, "n": 4, "elev": true},

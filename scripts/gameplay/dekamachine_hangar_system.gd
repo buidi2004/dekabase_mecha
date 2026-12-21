@@ -46,16 +46,22 @@ enum LaunchMode {
 
 # Canonical Megalo City Wide-Boulevard Autonomous Patrol Circuit (strictly on MegaloCityLayout.ROADS, clear of Bay & HQ!)
 const AI_PATROL_ROUTE: Array[Vector3] = [
-	Vector3(   0.0, 0.0,  -52.0),  # HQ Front Waterfront Arterial
-	Vector3(   0.0, 0.0, -155.0),  # Megalo Central Blvd South
-	Vector3(   0.0, 0.0, -375.0),  # Megalo Central Blvd North
-	Vector3(-220.0, 0.0, -375.0),  # West Financial North Intersection
-	Vector3(-220.0, 0.0, -155.0),  # West Financial Mid
-	Vector3(-220.0, 0.0,  -52.0),  # West Waterfront Arterial
-	Vector3(   0.0, 0.0,  -52.0),  # Return across HQ Front Plaza
-	Vector3( 185.0, 0.0,  -52.0),  # East Harbor South
-	Vector3( 185.0, 0.0, -265.0),  # East Harbor Mid
-	Vector3( 185.0, 0.0, -375.0),  # East Harbor North
+	Vector3(    0.0, 0.0,   -52.0),  # HQ Front Waterfront Arterial
+	Vector3(    0.0, 0.0,  -155.0),  # Megalo Central Blvd South
+	Vector3(    0.0, 0.0,  -375.0),  # Megalo Central Blvd North
+	Vector3(    0.0, 0.0, -1080.0),  # North Outer Plain Boulevard
+	Vector3( -620.0, 0.0, -1080.0),  # NW Outer Highway
+	Vector3(-1060.0, 0.0,  -760.0),  # West Industrial North
+	Vector3(-1060.0, 0.0,  -260.0),  # West Industrial South
+	Vector3( -220.0, 0.0,  -375.0),  # West Financial North Intersection
+	Vector3( -220.0, 0.0,  -155.0),  # West Financial Mid
+	Vector3( -220.0, 0.0,   -52.0),  # West Waterfront Arterial
+	Vector3(    0.0, 0.0,   -52.0),  # Return across HQ Front Plaza
+	Vector3(  185.0, 0.0,   -52.0),  # East Harbor South
+	Vector3(  185.0, 0.0,  -265.0),  # East Harbor Mid
+	Vector3(  185.0, 0.0,  -375.0),  # East Harbor North
+	Vector3(  680.0, 0.0,  -420.0),  # East Central Boulevard
+	Vector3(  680.0, 0.0, -1080.0),  # NE Outer Plain Return
 ]
 
 # B1 Vault bay X spacing in Godot local space under rotate_y_180=true (TV-Canon `lfel_003.jpg`: #05 L -> #01 R!)
@@ -2189,21 +2195,21 @@ func _build_cameras() -> void:
 	_cam_3p.name = "Squad_Cam3P"
 	_cam_3p.fov = 58.0
 	_cam_3p.near = 0.4
-	_cam_3p.far = 3600.0
+	_cam_3p.far = MegaloCityLayout.CAMERA_FAR_WORLD
 	_cam_pivot.add_child(_cam_3p)
 
 	_cam_1p = Camera3D.new()
 	_cam_1p.name = "Squad_Cam1P_PatStriker"
 	_cam_1p.fov = 68.0
 	_cam_1p.near = 0.25
-	_cam_1p.far = 3600.0
+	_cam_1p.far = MegaloCityLayout.CAMERA_FAR_WORLD
 	add_child(_cam_1p)
 
 	_cam_cinema = Camera3D.new()
 	_cam_cinema.name = "Squad_CamCinema"
 	_cam_cinema.fov = 40.0
 	_cam_cinema.near = 0.4
-	_cam_cinema.far = 3600.0
+	_cam_cinema.far = MegaloCityLayout.CAMERA_FAR_WORLD
 	_cam_cinema_dof = CameraAttributesPractical.new()
 	_cam_cinema_dof.dof_blur_far_enabled = false
 	_cam_cinema_dof.dof_blur_near_enabled = false
@@ -5983,7 +5989,7 @@ func _scan_ai_hostile_target() -> void:
 				continue
 			var nd := n as Node3D
 			var d := ref_p.distance_to(nd.global_position)
-			if d > 460.0:
+			if d > 780.0:
 				continue
 			var is_big: bool = (n is TrainingDummy and (n as TrainingDummy).preset == TrainingDummy.Preset.GIANT_MECHANOID)
 			# Prioritize 82m Giant Boss Daijinryuu heavily when active!
@@ -6001,10 +6007,11 @@ func _clamp_safe_ground_phys(idx: int, p: Vector3, prev: Vector3, emit_fx: bool 
 	##   1. True CAD-Sized Swept Bumper Rays (full half_l + half_w -> fixes long #03 overhang!)
 	##   2. Native Jolt 3D Oriented BoxShape3D Depenetration (`get_rest_info`, 3 passes -> 0.000m corner clip during 33-deg drift, reverse, or rotation!)
 	##   3. Exact Minkowski-Expanded Oriented DekaBase HQ / Crawler (+ Open 95-deg Front Wings!) / Robo OBB Clearance!
-	var x_min := -840.0 if is_neo_city_active else -560.0
-	var x_max := +840.0 if is_neo_city_active else +238.0
-	var z_min_b := -910.0 if is_neo_city_active else -610.0
-	var z_max_b := +510.0 if is_neo_city_active else +148.0
+	var db := MegaloCityLayout.get_drive_bounds(is_neo_city_active)
+	var x_min := db.position.x + 10.0
+	var x_max := db.end.x - 10.0
+	var z_min_b := db.position.y + 10.0
+	var z_max_b := db.end.y - 10.0
 	var out := Vector3(clampf(p.x, x_min, x_max), 0.0, clampf(p.z, z_min_b, z_max_b))
 	var hit_wall := false
 	var hit_normal := Vector3.ZERO
@@ -6217,7 +6224,8 @@ func _step_ground4_ai_support(delta: float, anchor_pos: Vector3) -> void:
 				_spawn_ai_support_bolt(idx, v.global_position + Vector3(0.0, 4.4, 0.0), aim_pt)
 	else:
 		var lead0 := _vehicles[0]
-		var target_pt := Vector3(clampf(anchor_pos.x, -460.0, 210.0), 0.0, clampf(anchor_pos.z, -520.0, 95.0))
+		var db_ai := MegaloCityLayout.get_drive_bounds(is_neo_city_active)
+		var target_pt := Vector3(clampf(anchor_pos.x, db_ai.position.x + 24.0, db_ai.end.x - 24.0), 0.0, clampf(anchor_pos.z, db_ai.position.y + 24.0, db_ai.end.y - 24.0))
 		var to_a := Vector3(target_pt.x - lead0.global_position.x, 0.0, target_pt.z - lead0.global_position.z)
 		if to_a.length() < 26.0:
 			var wp_e: Vector3 = AI_PATROL_ROUTE[_ai_wp_idx % AI_PATROL_ROUTE.size()]
@@ -6702,7 +6710,9 @@ func _step_recalling_hq_flank(delta: float) -> void:
 			_spin_vehicle_wheels_and_rotors(i, delta, 0.0, 0.12)
 			continue
 		# Unbreakable failsafe watchdog: never let a distant/obstructed vehicle hang recall indefinitely!
-		if _state_t > 12.5:
+		var recall_dist_i: float = _veh_start_pos[i].distance_to(get_bay_apron_world_pos(i)) if i < _veh_start_pos.size() else 0.0
+		var hq_watchdog_t := maxf(12.5, recall_dist_i / 28.0)
+		if _state_t > hq_watchdog_t:
 			_veh_recall_phase[i] = 2
 			v.visible = false
 			v.global_position = get_bay_park_world_pos(i)
@@ -6724,7 +6734,7 @@ func _step_recalling_hq_flank(delta: float) -> void:
 			var wp_w := xf * wp_loc
 			var to_w := Vector2(wp_w.x - v.global_position.x, wp_w.z - v.global_position.z)
 			var dist := to_w.length()
-			if (dist < 1.35 and wp_loc.distance_to(slot_loc) < 1.4) or _state_t > 8.8:
+			if (dist < 1.35 and wp_loc.distance_to(slot_loc) < 1.4) or _state_t > maxf(8.8, recall_dist_i / 28.0):
 				_veh_recall_phase[i] = 1
 			elif dist > 0.05:
 				var max_s := 62.0 if i == 1 else 58.0
@@ -6771,11 +6781,11 @@ func _step_recalling_hq_flank(delta: float) -> void:
 			var pred_clear := true
 			if pred_i >= 0 and _veh_recall_phase[pred_i] < 2:
 				# Strict single-file entry: wait until predecessor finishes entering tunnel (phase>=2) so #02 never overlaps #01 at the amber sill!
-				pred_clear = (_state_t > 9.5)
+				pred_clear = (_state_t > maxf(9.5, recall_dist_i / 28.0))
 			if i == 1:
 				# Fold twin blue rotor pods 90 deg vertical while hovering outside portal (`X=+45m`) BEFORE crossing `|X| < 26.5m`!
 				_set_patgyror_rotor_fold(minf(1.0, _patgyror_fold_01 + delta * 1.95))
-			var rotor_ready := (i != 1) or (_patgyror_fold_01 >= 0.96) or (_state_t > 9.5)
+			var rotor_ready := (i != 1) or (_patgyror_fold_01 >= 0.96) or (_state_t > maxf(9.5, recall_dist_i / 28.0))
 			var half_li_r: float = (VEH_HULL_BOXES[i] as Vector3).z * 0.5
 			var entry_w := xf * Vector3(sx * (12.6 + half_li_r), 0.0, -5.0)
 			if not (flank_ready and pred_clear and rotor_ready):
@@ -6916,7 +6926,8 @@ func _step_recalling_crawler(delta: float) -> void:
 			_spin_vehicle_wheels_and_rotors(i, delta, 0.0, 0.12)
 			continue
 		# Unbreakable failsafe watchdog for Crawler recall (guarantees 0% hang from any altitude or position!)
-		if _state_t > 15.5:
+		var recall_dist_c: float = _veh_start_pos[i].distance_to(get_bay_apron_world_pos(i)) if i < _veh_start_pos.size() else 0.0
+		if _state_t > maxf(15.5, recall_dist_c / 28.0):
 			_veh_recall_phase[i] = 3
 			if i == 1:
 				_set_patgyror_rotor_fold(1.0)
@@ -6937,7 +6948,7 @@ func _step_recalling_crawler(delta: float) -> void:
 				var target_air := Vector3(apron_loc.x, 38.0 if (horiz_d > 14.0) else 28.0, apron_loc.z)
 				var to_a := target_air - loc
 				var da := to_a.length()
-				if (horiz_d < 2.2 and absf(loc.y - 28.0) < 2.8) or _state_t > 10.5:
+				if (horiz_d < 2.2 and absf(loc.y - 28.0) < 2.8) or _state_t > maxf(10.5, recall_dist_c / 28.0):
 					_veh_recall_phase[i] = 1
 				elif da > 0.05:
 					var spd_a := lerpf(48.0, 96.0, clampf((da - 35.0) / 85.0, 0.0, 1.0))
@@ -6962,7 +6973,7 @@ func _step_recalling_crawler(delta: float) -> void:
 				var wp_w := xf * wp_loc
 				var to_w := Vector2(wp_w.x - v.global_position.x, wp_w.z - v.global_position.z)
 				var dist := to_w.length()
-				if (dist < 2.4 and wp_loc.distance_to(apron_loc) < 1.4) or _state_t > 10.5:
+				if (dist < 2.4 and wp_loc.distance_to(apron_loc) < 1.4) or _state_t > maxf(10.5, recall_dist_c / 28.0):
 					_veh_recall_phase[i] = 1
 				elif dist > 0.05:
 					var tgt_s := lerpf(22.0, 58.0, clampf(dist / 26.0, 0.0, 1.0))
@@ -7011,7 +7022,7 @@ func _step_recalling_crawler(delta: float) -> void:
 			else:
 				_apply_vehicle_suspension_2nd_order(i, delta, brk_1, 0.0, 0.0, cur_s1)
 				_spin_vehicle_wheels_and_rotors(i, delta, 0.0, 0.4)
-			if (doors_ready and yaw_err < deg_to_rad(8.0) and loc.distance_to(apron_loc) < 1.8) or (doors_ready and _state_t > 11.5):
+			if (doors_ready and yaw_err < deg_to_rad(8.0) and loc.distance_to(apron_loc) < 1.8) or (doors_ready and _state_t > maxf(11.5, recall_dist_c / 28.0)):
 				_veh_recall_phase[i] = 2
 
 		else:
@@ -7214,7 +7225,10 @@ func _step_recalling_robo_aux(delta: float) -> void:
 				v.global_position = cand
 				v.rotation.y = lerp_angle(v.rotation.y, atan2(-d3.x, -d3.z), minf(1.0, delta * 8.0))
 				_spin_vehicle_wheels_and_rotors(i, delta, 0.0, 1.1)
-	if all_parked or _state_t > 6.0:
+	var max_recall_dist := 0.0
+	for di in range(mini(5, _veh_start_pos.size())):
+		max_recall_dist = maxf(max_recall_dist, _veh_start_pos[di].distance_to(get_bay_park_world_pos(di)))
+	if all_parked or _state_t > maxf(6.0, max_recall_dist / 28.0):
 		if sfx != null:
 			sfx.play_mecha_sfx("mecha_step", -3.0, 0.0, 0.78)
 		_snap_docked_in_hangar(false)
@@ -7781,9 +7795,10 @@ func _step_patgyror_flight(delta: float) -> void:
 	# 3. Apply Smooth Position + City Airspace & Live Jolt Skyscraper Collision Clearance!
 	var prev_pg := v2.global_position
 	var cand := prev_pg + pg_vel * delta
-	cand.x = clampf(cand.x, -840.0 if is_neo_city_active else -560.0, +840.0 if is_neo_city_active else +260.0)
-	cand.z = clampf(cand.z, -910.0 if is_neo_city_active else -620.0, +510.0 if is_neo_city_active else +180.0)
-	cand.y = clampf(cand.y, 0.0, 155.0)
+	var db_pg := MegaloCityLayout.get_drive_bounds(is_neo_city_active)
+	cand.x = clampf(cand.x, db_pg.position.x + 6.0, db_pg.end.x - 6.0)
+	cand.z = clampf(cand.z, db_pg.position.y + 6.0, db_pg.end.y - 6.0)
+	cand.y = clampf(cand.y, 0.0, MegaloCityLayout.FLIGHT_CEILING_Y)
 	var pg_step := cand - prev_pg
 	if pg_step.length_squared() > 0.0004 and get_world_3d() != null:
 		var dss_pg := get_world_3d().direct_space_state

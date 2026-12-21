@@ -20,17 +20,32 @@ const PARK_POS := Vector3(48.0, 0.0, -14.0)
 const PARK_YAW := deg_to_rad(18.0)
 # Wide Megalo City boulevard circuit for peaceful Unmanned Patrol AI (clear of Bay & HQ!)
 const AI_PATROL_ROUTE: Array[Vector3] = [
-	Vector3(   0.0, 0.0,  -68.0),
-	Vector3(   0.0, 0.0, -195.0),
-	Vector3(   0.0, 0.0, -365.0),
-	Vector3(-210.0, 0.0, -365.0),
-	Vector3(-210.0, 0.0, -175.0),
-	Vector3(-210.0, 0.0,  -62.0),
-	Vector3( 175.0, 0.0,  -62.0),
-	Vector3( 175.0, 0.0, -250.0),
+	Vector3(    0.0, 0.0,   -68.0),
+	Vector3(    0.0, 0.0,  -365.0),
+	Vector3(    0.0, 0.0, -1080.0),  # Megalo North outer plain
+	Vector3( -620.0, 0.0, -1080.0),  # NW highway sweep
+	Vector3(-1060.0, 0.0,  -760.0),  # West Industrial north
+	Vector3(-1060.0, 0.0,  -260.0),  # West Industrial south
+	Vector3( -210.0, 0.0,  -175.0),
+	Vector3( -210.0, 0.0,   -62.0),
+	Vector3(  175.0, 0.0,   -62.0),
+	Vector3(  175.0, 0.0,  -250.0),
+	Vector3(  680.0, 0.0,  -420.0),  # East central boulevard
+	Vector3(  680.0, 0.0, -1080.0),  # NE outer plain return
+]
+const AI_PATROL_ROUTE_NEO: Array[Vector3] = [
+	Vector3(   0.0, 0.0,  -180.0),   # Central Grand Avenue South
+	Vector3(   0.0, 0.0,  -640.0),   # Central Grand Avenue North
+	Vector3(-920.0, 0.0,  -640.0),   # West Grand Cross
+	Vector3(-920.0, 0.0, -1120.0),   # NW Outer Ring
+	Vector3(   0.0, 0.0, -1120.0),   # North Outer Ring
+	Vector3( 920.0, 0.0, -1120.0),   # NE Outer Ring
+	Vector3( 920.0, 0.0,  -640.0),   # East Grand Cross
+	Vector3(   0.0, 0.0,  -640.0),   # Central Grand Avenue Hub
 ]
 
 var is_piloted := false
+var is_neo_city: bool = false
 var combined_active := false
 var ai_wingman_enabled := false
 var unmanned_ai_enabled := false
@@ -153,6 +168,19 @@ var _ai_patrol_wp_idx := 0
 var _ai_guard_t := 0.0
 var _ai_turn_cmd := 0.0
 var _ai_mode_label := "TRỰC CHIẾN"
+# Utility tactical brain memory (autonomous wingman only)
+var _ai_recent_skills: Array[String] = []
+var _ai_last_skill := ""
+var _ai_chain_t := 0.0
+var _ai_react_t := -1.0
+var _ai_react_missed := false
+var _ai_seen_threat_state := -1
+var _ai_dodge_t := 0.0
+var _ai_dodge_dir := Vector3.ZERO
+var _ai_spacing := "approach"
+var _ai_spacing_t := 0.0
+var _ai_label_hold_t := 0.0
+var ai_ally_mecha: Node3D = null
 var _cached_boss: TrainingDummy = null
 var _knockback_vel := Vector3.ZERO
 var _ai_ray_query: PhysicsRayQueryParameters3D = null
@@ -654,7 +682,7 @@ func _build_cameras() -> void:
 	_cam_3p.name = "DekaRobo_Cam3P"
 	_cam_3p.fov = 46.0
 	_cam_3p.near = 0.5
-	_cam_3p.far = 3600.0
+	_cam_3p.far = MegaloCityLayout.CAMERA_FAR_WORLD
 	_cam_arm.add_child(_cam_3p)
 
 	cockpit = DekarangerRoboCockpit.new()
@@ -1196,7 +1224,7 @@ func handle_mouse_look(rel: Vector2) -> void:
 func handle_mouse_zoom(delta_dist: float) -> void:
 	if not is_piloted or is_first_person:
 		return
-	cam_dist = clampf(cam_dist + delta_dist, 46.0, 145.0)
+	cam_dist = clampf(cam_dist + delta_dist, 46.0, 220.0)
 
 
 func get_titan_mass_tons() -> float:
@@ -1387,8 +1415,9 @@ func _resolve_giant_body_collisions() -> void:
 			var w_ot := o_inv_m / w_sum
 			global_position -= n_dir * (pen * w_me)
 			d.global_position += n_dir * (pen * w_ot)
-			d.global_position.x = clampf(d.global_position.x, -46.0, 46.0)
-			d.global_position.z = clampf(d.global_position.z, -395.0, -56.0)
+			var bp := MegaloCityLayout.clamp_boss_position(d.global_position, is_neo_city)
+			d.global_position.x = bp.x
+			d.global_position.z = bp.z
 			_last_titan_sep_count += 1
 			var o_vel := Vector3(d.velocity.x, 0.0, d.velocity.z)
 			var rel_vn := (my_vel - o_vel).dot(n_dir)
@@ -2429,14 +2458,15 @@ func _step_vfx_and_bolts(delta: float) -> void:
 
 
 func _find_nearest_ai_patrol_wp(p: Vector3) -> int:
+	var route: Array[Vector3] = AI_PATROL_ROUTE_NEO if is_neo_city else AI_PATROL_ROUTE
 	var best_i := 0
 	var best_d2 := 1e18
-	for i in AI_PATROL_ROUTE.size():
-		var d2 := p.distance_squared_to(AI_PATROL_ROUTE[i])
+	for i in route.size():
+		var d2 := p.distance_squared_to(route[i])
 		if d2 < best_d2:
 			best_d2 = d2
 			best_i = i
-	return (best_i + 1) % AI_PATROL_ROUTE.size()
+	return (best_i + 1) % route.size()
 
 
 func _compute_ai_obstacle_avoidance(desire_dir: Vector3) -> Vector3:
@@ -2498,7 +2528,7 @@ func _compute_ai_obstacle_avoidance(desire_dir: Vector3) -> Vector3:
 
 	# 3) Stay clear of Megalo Harbor Bay water edge
 	var next_probe := global_position + steer.normalized() * 24.0
-	if MegaloCityLayout.is_in_bay(next_probe.x, next_probe.z):
+	if not is_neo_city and MegaloCityLayout.is_in_bay(next_probe.x, next_probe.z):
 		steer += Vector3(0.0, 0.0, -1.6)
 
 	steer.y = 0.0
@@ -2525,11 +2555,12 @@ func _step_wingman_ai(delta: float) -> Vector3:
 			_turn_ang_vel = move_toward(_turn_ang_vel, 0.0, 4.2 * delta)
 			rotation.y += _turn_ang_vel * delta
 			return Vector3.ZERO
-		var wp: Vector3 = AI_PATROL_ROUTE[_ai_patrol_wp_idx % AI_PATROL_ROUTE.size()]
+		var route: Array[Vector3] = AI_PATROL_ROUTE_NEO if is_neo_city else AI_PATROL_ROUTE
+		var wp: Vector3 = route[_ai_patrol_wp_idx % route.size()]
 		var to_wp := Vector3(wp.x - global_position.x, 0.0, wp.z - global_position.z)
 		if to_wp.length() < 24.0:
-			_ai_patrol_wp_idx = (_ai_patrol_wp_idx + 1) % AI_PATROL_ROUTE.size()
-			wp = AI_PATROL_ROUTE[_ai_patrol_wp_idx]
+			_ai_patrol_wp_idx = (_ai_patrol_wp_idx + 1) % route.size()
+			wp = route[_ai_patrol_wp_idx]
 			to_wp = Vector3(wp.x - global_position.x, 0.0, wp.z - global_position.z)
 		var move_dir := _compute_ai_obstacle_avoidance(to_wp)
 		var want_yaw := atan2(-move_dir.x, -move_dir.z)
@@ -2542,7 +2573,12 @@ func _step_wingman_ai(delta: float) -> Vector3:
 		return move_dir * (18.5 * speed_scale_p)
 
 	# === TACTICAL COMBAT INTERCEPT & SUPPORT MODE ===
-	_ai_mode_label = "CHIẾN ĐẤU YỂM TRỢ!"
+	# Note: keep _ai_last_skill visible on HUD via _ai_label_hold_t!
+	var _prev_label := _ai_mode_label
+	var _hold_label := _ai_label_hold_t > 0.0
+	if _ai_label_hold_t > 0.0:
+		_ai_label_hold_t = maxf(0.0, _ai_label_hold_t - delta)
+	_ai_mode_label = _prev_label if _hold_label else "CHIẾN ĐẤU YỂM TRỢ!"
 	var to_t := tgt.global_position - global_position
 	to_t.y = 0.0
 	var dist := to_t.length()
@@ -2558,49 +2594,292 @@ func _step_wingman_ai(delta: float) -> Vector3:
 	_turn_ang_vel = move_toward(_turn_ang_vel, _ai_turn_cmd * 1.18, 3.8 * delta)
 	rotation.y += _turn_ang_vel * delta
 
-	if _combat_anim_t > 0.0 or _stagger_t > 0.0 or _knockdown_t > 0.0 or _guard_active:
+	if _ai_chain_t > 0.0:
+		_ai_chain_t = maxf(0.0, _ai_chain_t - delta)
+	if _ai_spacing_t > 0.0:
+		_ai_spacing_t -= delta
+	var can_chain := (_ai_chain_t > 0.0 and _combat_anim_t > 0.0 and _combat_anim_t <= 0.22 and not _ultimate_active)
+	if (_combat_anim_t > 0.0 and not can_chain) or _stagger_t > 0.0 or _knockdown_t > 0.0 or _guard_active:
+		if _combat_anim_t > 0.0 and _ai_last_skill != "":
+			_ai_mode_label = _prev_label
 		return Vector3.ZERO
 
-	# Reactive Guard/Parry brace when Giant Boss telegraphs/attacks up close!
+	# --- Read target state (boss telegraph / attack / recovery / stagger) ---
+	var bstate := -1
+	var bprog := 0.0
+	var tgt_hp_ratio := 1.0
 	var tgt_boss_state = tgt.get("boss_state")
-	if not _is_airborne and dist < 54.0 and tgt_boss_state != null and int(tgt_boss_state) >= 2 and int(tgt_boss_state) <= 5 and _ai_think_t <= 0.45:
-		_ai_guard_t = 0.72
-		_guard_active = true
-		_guard_press_t = _time
-		_ai_think_t = 0.95
+	if tgt_boss_state != null:
+		bstate = int(tgt_boss_state)
+		var st_t = tgt.get("_state_timer")
+		var st_d = tgt.get("_state_dur")
+		if st_t != null and st_d != null and float(st_d) > 0.01:
+			bprog = clampf(float(st_t) / float(st_d), 0.0, 1.0)
+	var t_hp = tgt.get("hp")
+	var t_mhp = tgt.get("max_hp")
+	if t_hp != null and t_mhp != null and float(t_mhp) > 0.0:
+		tgt_hp_ratio = clampf(float(t_hp) / float(t_mhp), 0.0, 1.0)
+	var is_attack_state := (bstate == 3 or bstate == 4 or bstate == 5)
+	# Match actual giant boss hit ranges: Fire Breath 245m, Fireball 225m+, Claw Slash 135m
+	var threat_range := 250.0 if bstate == 3 else (225.0 if bstate == 4 else 142.0)
+	# Match actual attack impact/end timings so Robo doesn't drop guard into the 2nd Fire Breath pulse!
+	var active_end := 0.79 if bstate == 3 else (0.46 if bstate == 4 else 0.42)
+	var boss_cur_tgt = tgt.get("target_mecha")
+	var boss_on_me: bool = (boss_cur_tgt == null or boss_cur_tgt == self)
+	# Co-op synergy with 88.5m DekaBase Robo (Catch-Rope tether / Volcanic Buster lane!)
+	var ally_bound := false
+	var ally_beaming := false
+	var ally_sep := 999.0
+	var ally_push := Vector3.ZERO
+	if is_instance_valid(ai_ally_mecha) and ai_ally_mecha.get("form") == 2:
+		var crt = ai_ally_mecha.get("_catch_rope_timer")
+		ally_bound = (crt != null and float(crt) > 0.2)
+		var vf = ai_ally_mecha.get("_volcanic_firing")
+		ally_beaming = (vf != null and bool(vf))
+		var to_a := global_position - ai_ally_mecha.global_position
+		to_a.y = 0.0
+		ally_sep = to_a.length()
+		if ally_sep < 42.0 and ally_sep > 0.1:
+			ally_push = (to_a / ally_sep) * 0.85
+	var is_threat: bool = is_attack_state and boss_on_me and bprog < active_end and dist < threat_range
+	var is_punish := bstate == 6 or bstate == 1 or ally_bound or ally_beaming or (is_attack_state and bprog >= active_end + 0.04)
+	var is_staggered := bstate == 6 or ally_bound
+	var hp_ratio := hp / maxf(1.0, max_hp)
+	var poise_ratio := poise / maxf(1.0, max_poise)
+	var facing := absf(dyaw_c)
+
+	# --- Active dodge/backstep ---
+	if _ai_dodge_t > 0.0:
+		_ai_dodge_t -= delta
+		_ai_mode_label = "AI: NÉ TRÁNH!"
+		_ai_label_hold_t = 0.25
+		return _compute_ai_obstacle_avoidance(_ai_dodge_dir) * 26.0
+
+	# --- Defensive reaction with human-like jitter (not perfect) ---
+	if is_threat and not _is_airborne:
+		if _ai_seen_threat_state != bstate:
+			_ai_seen_threat_state = bstate
+			_ai_react_t = randf_range(0.10, 0.36) + (0.10 if poise_ratio > 0.75 else 0.0)
+			_ai_react_missed = randf() < 0.14
+		if _ai_react_t > 0.0:
+			_ai_react_t -= delta
+		elif not _ai_react_missed:
+			_ai_react_missed = true # one reaction per telegraph
+			var side_d := Vector3(-dir_to_tgt.z, 0.0, dir_to_tgt.x) * _ai_strafe_dir
+			if _barrier_cd <= 0.0 and dist < 78.0 and (bstate == 3 or bstate == 5 or hp_ratio < 0.65 or poise_ratio < 0.50):
+				_ai_use_skill("barrier")
+				trigger_stop_barrier_blast()
+				return Vector3.ZERO
+			elif _wapper_cd <= 0.0 and dist < 160.0 and bstate != 4 and randf() < 0.38:
+				_ai_use_skill("wapper")
+				trigger_gyro_wapper()
+				return Vector3.ZERO
+			elif bstate == 4 or (bstate == 3 and (dist > 70.0 or randf() < 0.60)) or poise_ratio < 0.4:
+				_ai_dodge_dir = (side_d * 0.85 - dir_to_tgt * (0.55 if dist < 65.0 else 0.12)).normalized()
+				_ai_dodge_t = randf_range(0.45, 0.72)
+				_ai_mode_label = "AI: NÉ TRÁNH!"
+				_ai_label_hold_t = 0.45
+				return _ai_dodge_dir * 26.0
+			else:
+				_ai_guard_t = randf_range(0.65, 1.05) if bstate == 3 else randf_range(0.55, 0.85)
+				_guard_active = true
+				_guard_press_t = _time
+				_ai_think_t = 0.38
+				_ai_mode_label = "AI: THỦ (GUARD)"
+				_ai_label_hold_t = 0.55
+				return Vector3.ZERO
+	elif not is_attack_state:
+		_ai_seen_threat_state = -1
+
+	# --- Utility-scored skill selection ---
+	var want_decide := _ai_think_t <= 0.0 or can_chain or (is_punish and _ai_think_t < 0.5)
+	if want_decide and not _is_airborne and facing < 0.9:
+		var best := ""
+		var best_s := 0.0
+		var allow_sword := _combat_anim_t <= 0.18
+		var cands := {
+			"sword": _ai_score_skill("sword", dist, facing, is_punish, is_staggered, is_threat, tgt_hp_ratio, hp_ratio) if allow_sword else 0.0,
+			"kick": _ai_score_skill("kick", dist, facing, is_punish, is_staggered, is_threat, tgt_hp_ratio, hp_ratio) if _kick_cd <= 0.0 else 0.0,
+			"flash": _ai_score_skill("flash", dist, facing, is_punish, is_staggered, is_threat, tgt_hp_ratio, hp_ratio) if _flash_cd <= 0.0 else 0.0,
+			"cannon": _ai_score_skill("cannon", dist, facing, is_punish, is_staggered, is_threat, tgt_hp_ratio, hp_ratio) if _cannon_cd <= 0.0 else 0.0,
+			"jump": _ai_score_skill("jump", dist, facing, is_punish, is_staggered, is_threat, tgt_hp_ratio, hp_ratio) if (_jump_cd <= 0.0 and _combat_anim_t <= 0.0) else 0.0,
+			"wapper": _ai_score_skill("wapper", dist, facing, is_punish, is_staggered, is_threat, tgt_hp_ratio, hp_ratio) if _wapper_cd <= 0.0 else 0.0,
+			"barrier": _ai_score_skill("barrier", dist, facing, is_punish, is_staggered, is_threat, tgt_hp_ratio, hp_ratio) if _barrier_cd <= 0.0 else 0.0,
+			"justice": _ai_score_skill("justice", dist, facing, is_punish, is_staggered, is_threat, tgt_hp_ratio, hp_ratio) if (justice_charge >= 40.0 and _combat_anim_t <= 0.18) else 0.0,
+		}
+		for k in cands.keys():
+			var sc: float = cands[k]
+			if sc <= 0.0:
+				continue
+			# Combo chain bonus: sword -> kick -> flash -> (wapper) -> justice
+			if can_chain:
+				if _ai_last_skill == "sword" and (k == "kick" or (k == "sword" and _combo_idx < 3)):
+					sc += 0.9
+				elif _ai_last_skill == "kick" and k == "flash":
+					sc += 1.0
+				elif _ai_last_skill == "flash" and (k == "justice" or k == "wapper"):
+					sc += 0.85
+				elif not (k == "sword" or k == "kick" or k == "flash" or k == "justice"):
+					sc *= 0.3
+			# Recent-skill repetition penalty memory
+			var reps := _ai_recent_skills.count(k)
+			if k != "sword":
+				sc -= 0.55 * reps
+			elif reps >= 3 and not can_chain:
+				sc -= 0.4
+			sc += randf_range(0.0, 0.35) # personality jitter
+			if sc > best_s:
+				best_s = sc
+				best = k
+		if best != "" and best_s > 0.6:
+			_ai_think_t = randf_range(0.50, 0.95) if not is_punish else randf_range(0.24, 0.48)
+			var vel_out := _ai_execute_skill(best)
+			if best != "jump" or vel_out != Vector3.ZERO:
+				return vel_out
+		elif _ai_think_t <= 0.0:
+			_ai_think_t = randf_range(0.28, 0.55)
+
+	if _combat_anim_t > 0.0:
 		return Vector3.ZERO
 
-	# Tactical decision cycle: Booster Jump Slam, PatArmor Flash, Signal Cannon, 3-Hit Sword Combo, Spin Kick, Justice Flash!
-	if _ai_think_t <= 0.0:
-		_ai_think_t = randf_range(0.72, 1.35)
-		if randf() < 0.38:
+	# --- Spacing state machine ---
+	if _ai_spacing_t <= 0.0:
+		_ai_spacing_t = randf_range(1.2, 2.6)
+		if randf() < 0.35:
 			_ai_strafe_dir = -_ai_strafe_dir
-		if dist < 64.0 and not _is_airborne:
-			if justice_charge >= 75.0:
-				trigger_justice_flash()
-			elif _flash_cd <= 0.0 and randf() < 0.26:
-				trigger_patarmor_flash()
-			elif _kick_cd <= 0.0 and randf() < 0.30:
-				trigger_spin_kick()
+		if poise_ratio < 0.35 or (hp_ratio < 0.25 and not is_punish):
+			_ai_spacing = "retreat"
+		elif is_punish or dist > 120.0:
+			_ai_spacing = "approach"
+		elif dist > 62.0:
+			_ai_spacing = "poke" if randf() < 0.55 else "approach"
+		else:
+			_ai_spacing = "circle"
+	if is_punish and _ai_spacing != "retreat":
+		_ai_spacing = "approach"
+	var side := Vector3(-dir_to_tgt.z, 0.0, dir_to_tgt.x) * _ai_strafe_dir
+	# Keep flanking off 88.5m DekaBase Robo's front Volcanic Buster line!
+	if ally_beaming or ally_sep < 42.0:
+		var flank_d := (side + ally_push).normalized()
+		if not _hold_label:
+			_ai_mode_label = "AI: BỌC SƯỜN PHỐI HỢP!"
+		return _compute_ai_obstacle_avoidance(flank_d) * 19.5
+	match _ai_spacing:
+		"retreat":
+			if not _hold_label:
+				_ai_mode_label = "AI: LÙI GIỮ KHOẢNG CÁCH"
+			if dist > 115.0:
+				return _compute_ai_obstacle_avoidance(side) * 9.0
+			return _compute_ai_obstacle_avoidance((-dir_to_tgt + side * 0.5).normalized()) * 15.0
+		"poke":
+			if not _hold_label:
+				_ai_mode_label = "AI: GIỮ TẦM TRUNG"
+			if dist < 70.0:
+				return _compute_ai_obstacle_avoidance((-dir_to_tgt * 0.6 + side).normalized()) * 12.0
+			if dist > 105.0:
+				return move_dir_c * 18.0
+			return _compute_ai_obstacle_avoidance(side) * 13.0
+		"circle":
+			if not _hold_label:
+				_ai_mode_label = "AI: VÒNG SƯỜN"
+			var radial := dir_to_tgt * (0.4 if dist > 48.0 else -0.3)
+			return _compute_ai_obstacle_avoidance((side + radial).normalized()) * 12.5
+		_:
+			if not _hold_label:
+				_ai_mode_label = "AI: TIẾP CẬN" + (" (TRỪNG PHẠT!)" if is_punish else "")
+			if dist > 50.0:
+				return move_dir_c * (28.5 if dist > 108.0 else 21.0)
+			return _compute_ai_obstacle_avoidance(side) * 11.5
+
+
+func _ai_score_skill(k: String, dist: float, facing: float, punish: bool, staggered: bool, threat: bool, t_hp: float, my_hp: float) -> float:
+	## Utility score for each wingman skill (0 = unusable).
+	var s := 0.0
+	match k:
+		"sword":
+			if dist > 62.0: return 0.0
+			s = 1.0 + (0.8 if punish else 0.0) - (0.6 if threat else 0.0)
+		"kick":
+			if dist > 58.0: return 0.0
+			s = 0.95 + (0.9 if punish else 0.0) - (0.4 if threat else 0.0)
+		"flash":
+			if dist > 88.0: return 0.0
+			s = 0.9 + (0.6 if threat else 0.0) + (0.5 if dist > 50.0 else 0.0)
+		"cannon":
+			if dist < 50.0 or dist > 225.0: return 0.0
+			s = 0.8 + (0.6 if dist > 90.0 else 0.0) + (0.4 if punish else 0.0)
+		"jump":
+			if dist < 72.0 or dist > 155.0 or facing > 0.55: return 0.0
+			s = 1.15 + (0.8 if punish else 0.0) - (0.9 if threat else 0.0)
+		"wapper":
+			if dist > 165.0 or staggered: return 0.0
+			s = 0.78 + (0.9 if threat else 0.0) + (0.45 if justice_charge >= 25.0 and justice_charge < 45.0 else 0.0) + (0.4 if t_hp < 0.4 else 0.0)
+		"barrier":
+			if dist > 78.0: return 0.0
+			s = 0.35 + (1.1 if my_hp < 0.45 else 0.0) + (0.65 if threat else 0.0) + (0.35 if justice_charge >= 25.0 and justice_charge < 45.0 else 0.0)
+		"justice":
+			# Real X-Slash reach is 92m / 98m!
+			if dist > 92.0: return 0.0
+			# Save ultimate for staggered/low-hp targets (or overflowing gauge)
+			if staggered or t_hp < 0.3:
+				s = 2.4
+			elif punish and justice_charge >= 85.0:
+				s = 1.4
+			elif justice_charge >= 100.0 and t_hp < 0.65:
+				s = 1.05
 			else:
-				trigger_primary_attack()
-			return Vector3.ZERO
-		elif dist >= 74.0 and dist <= 152.0 and not _is_airborne and _jump_cd <= 0.0 and absf(dyaw_c) < 0.48 and randf() < 0.42:
+				return 0.0
+	if facing > 0.5 and k != "barrier":
+		s -= facing * 0.6
+	return s
+
+
+func _ai_use_skill(k: String) -> void:
+	_ai_last_skill = k
+	_ai_label_hold_t = 0.95
+	_ai_recent_skills.append(k)
+	while _ai_recent_skills.size() > 5:
+		_ai_recent_skills.pop_front()
+	_ai_mode_label = "AI SKILL: " + {
+		"sword": "KIẾM COMBO %d" % ((_combo_idx % 3) + 1), "kick": "SPIN KICK", "flash": "PATARMOR FLASH",
+		"cannon": "SIGNAL CANNON", "jump": "BOOSTER JUMP SLAM", "wapper": "GYRO WAPPER",
+		"barrier": "STOP BARRIER", "justice": "JUSTICE FLASH!!"}.get(k, k)
+
+
+func _ai_execute_skill(k: String) -> Vector3:
+	_ai_chain_t = 0.0
+	match k:
+		"sword":
+			trigger_primary_attack()
+			_ai_use_skill(k)
+			_ai_chain_t = 1.4
+		"kick":
+			trigger_spin_kick()
+			_ai_use_skill(k)
+			_ai_chain_t = 1.4
+		"flash":
+			trigger_patarmor_flash()
+			_ai_use_skill(k)
+			_ai_chain_t = 1.5
+		"cannon":
+			trigger_signal_cannon()
+			_ai_use_skill(k)
+		"wapper":
+			trigger_gyro_wapper()
+			_ai_use_skill(k)
+		"barrier":
+			trigger_stop_barrier_blast()
+			_ai_use_skill(k)
+		"justice":
+			trigger_justice_flash()
+			_ai_use_skill(k)
+		"jump":
 			if trigger_booster_jump():
+				_ai_use_skill(k)
 				var fwd_j := -global_transform.basis.z
 				_momentum_vel += Vector2(fwd_j.x, fwd_j.z) * 16.5
 				return fwd_j * 28.0
-		elif dist < 225.0 and _cannon_cd <= 0.0 and not _is_airborne and randf() < 0.65:
-			trigger_signal_cannon()
-			return Vector3.ZERO
-		elif dist < 86.0 and _flash_cd <= 0.0 and not _is_airborne and randf() < 0.30:
-			trigger_patarmor_flash()
-			return Vector3.ZERO
-
-	if dist > 56.0:
-		return move_dir_c * (28.5 if dist > 108.0 else 20.5)
-	var side := Vector3(-dir_to_tgt.z, 0.0, dir_to_tgt.x) * _ai_strafe_dir
-	return _compute_ai_obstacle_avoidance(side) * 11.5
+	return Vector3.ZERO
 
 
 func _physics_process(delta: float) -> void:
@@ -2747,7 +3026,7 @@ func _physics_process(delta: float) -> void:
 			_handle_wall_collisions(pre_vel)
 		if _is_airborne:
 			_air_peak_y = maxf(_air_peak_y, global_position.y)
-			if global_position.y <= 0.05 and _vert_vel < 0.0:
+			if (is_on_floor() or global_position.y <= 0.18) and _vert_vel < 0.0:
 				var imp_v := absf(_vert_vel)
 				global_position.y = 0.0
 				_is_airborne = false

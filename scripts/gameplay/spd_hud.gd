@@ -496,11 +496,18 @@ class RadarWidget extends Control:
 			_tri_pts = PackedVector2Array([c + Vector2(0, -9.5), c + Vector2(-6.5, 7), c + Vector2(6.5, 7)])
 		draw_colored_polygon(_star_pts, Color(0.92, 0.94, 0.98, 0.045))
 
+		var cull_r := radar_range + 40.0
+		var cull_min_x := player_pos.x - cull_r
+		var cull_max_x := player_pos.x + cull_r
+		var cull_min_z := player_pos.z - cull_r
+		var cull_max_z := player_pos.z + cull_r
 		var clip_r := r - 3.0
 		_main_pts.clear()
 		_minor_pts.clear()
 		for rd in MegaloCityLayout.ROADS:
 			var a: Vector2 = rd["a"]; var b: Vector2 = rd["b"]
+			if maxf(a.x, b.x) < cull_min_x or minf(a.x, b.x) > cull_max_x or maxf(a.y, b.y) < cull_min_z or minf(a.y, b.y) > cull_max_z:
+				continue
 			var pa := _w2r(a.x, a.y, c, r, cos_y, sin_y)
 			var pb := _w2r(b.x, b.y, c, r, cos_y, sin_y)
 			if float(rd["w"]) >= 24.0:
@@ -515,16 +522,23 @@ class RadarWidget extends Control:
 		var sh := MegaloCityLayout.SHUTO_VIADUCT
 		_sh_pts.clear()
 		for i in range(sh.size() - 1):
-			var p0 := _w2r(sh[i].x, sh[i].y, c, r, cos_y, sin_y)
-			var p1 := _w2r(sh[i + 1].x, sh[i + 1].y, c, r, cos_y, sin_y)
+			var sa: Vector2 = sh[i]
+			var sb: Vector2 = sh[i + 1]
+			if maxf(sa.x, sb.x) < cull_min_x or minf(sa.x, sb.x) > cull_max_x or maxf(sa.y, sb.y) < cull_min_z or minf(sa.y, sb.y) > cull_max_z:
+				continue
+			var p0 := _w2r(sa.x, sa.y, c, r, cos_y, sin_y)
+			var p1 := _w2r(sb.x, sb.y, c, r, cos_y, sin_y)
 			_append_clipped_line(_sh_pts, p0, p1, c, clip_r)
 		if not _sh_pts.is_empty():
 			draw_multiline(_sh_pts, Color(0.96, 0.80, 0.28, 0.62), 2.0, true)
 
 		_br_pts.clear()
-		var ba := _w2r(MegaloCityLayout.BRIDGE_START.x, MegaloCityLayout.BRIDGE_START.y, c, r, cos_y, sin_y)
-		var bb := _w2r(MegaloCityLayout.BRIDGE_END.x, MegaloCityLayout.BRIDGE_END.y, c, r, cos_y, sin_y)
-		_append_clipped_line(_br_pts, ba, bb, c, clip_r)
+		var br_s := MegaloCityLayout.BRIDGE_START
+		var br_e := MegaloCityLayout.BRIDGE_END
+		if not (maxf(br_s.x, br_e.x) < cull_min_x or minf(br_s.x, br_e.x) > cull_max_x or maxf(br_s.y, br_e.y) < cull_min_z or minf(br_s.y, br_e.y) > cull_max_z):
+			var ba := _w2r(br_s.x, br_s.y, c, r, cos_y, sin_y)
+			var bb := _w2r(br_e.x, br_e.y, c, r, cos_y, sin_y)
+			_append_clipped_line(_br_pts, ba, bb, c, clip_r)
 		if not _br_pts.is_empty():
 			draw_multiline(_br_pts, Color(0.92, 0.95, 0.99, 0.72), 2.4, true)
 
@@ -2254,7 +2268,7 @@ func _build_ui() -> void:
 	r_vb.add_theme_constant_override("separation", 5)
 	r_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p_rad.add_child(r_vb)
-	_lbl_radar_hdr = _mk_label("RADAR · 120m", 11, Color(0.84, 0.89, 0.96, 1.0), true)
+	_lbl_radar_hdr = _mk_label("RADAR · 140m", 11, Color(0.84, 0.89, 0.96, 1.0), true)
 	_lbl_radar_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	r_vb.add_child(_lbl_radar_hdr)
 
@@ -4857,7 +4871,7 @@ func update_hud(is_mecha: bool, status: Dictionary, prompt_txt: String, player_p
 		_overlay.weapon_drawn = w_drawn
 		_overlay.lock_dist = lk_d
 		_overlay.alert_lvl = 1.0 if boss_warn != "" else 0.0
-		_radar.radar_range = 240.0 if in_live_bridge else (36.0 if inside_hq else 120.0)
+		_radar.radar_range = 260.0 if in_live_bridge else (36.0 if inside_hq else 140.0)
 	else:
 		var fm: int = int(status["form"])
 		var is_solo_top := (fm == 4 and bool(status.get("is_solo_car", false)))
@@ -5178,7 +5192,7 @@ func update_hud(is_mecha: bool, status: Dictionary, prompt_txt: String, player_p
 		_overlay.mode_str = "NONE" if in_cutin else (("FOOT_3P" if is_cmd_cam else "MECHA_1P") if fp else "MECHA_3P")
 		_overlay.mecha_form = fm
 		_overlay.alert_lvl = 1.0 if show_al else 0.0
-		_radar.radar_range = 340.0
+		_radar.radar_range = 620.0 if (fm == 4 or fm == 5) else 480.0
 
 	_set_lbl(_lbl_radar_hdr, "RADAR · %dm" % int(_radar.radar_range))
 

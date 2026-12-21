@@ -55,6 +55,7 @@ var _searchlights: Array[Node3D] = []
 var _sl_phases: PackedFloat32Array = PackedFloat32Array()
 var _holo_panels: Array[MeshInstance3D] = []
 var _holo_base_y: PackedFloat32Array = PackedFloat32Array()
+var _placed_tower_xzr: Array[Vector3] = []
 var _time := 0.0
 var _hover_accum_dt := 0.0
 
@@ -69,11 +70,14 @@ func build_neo_city() -> void:
 	_sl_phases.clear()
 	_holo_panels.clear()
 	_holo_base_y.clear()
+	_placed_tower_xzr.clear()
 
 	_build_wet_cyber_ground_and_hq_pad()
 	_build_grand_neon_avenue_and_arches()
 	_build_cybercore_downtown_blocks()
 	_build_neo_skyscrapers_horizon_ring()
+	_build_mid_ring_cyber_clusters()
+	_build_horizon_skyline_wall()
 	_build_flying_hover_traffic()
 	_build_sky_searchlights_and_holo_gates()
 	_build_avenue_neon_bounce_lights()
@@ -228,11 +232,43 @@ func _add_box_multimesh(parent: Node3D, mat: Material, xfs: Array[Transform3D], 
 
 func _build_wet_cyber_ground_and_hq_pad() -> void:
 	var g := Node3D.new(); g.name = "NeoGround_And_HQPad"; add_child(g)
-	# Rain-slicked obsidian cyber-asphalt spanning 1.7km x 1.7km with exact subterranean B1 cutout!
-	# Lifted wet slate-indigo albedo tint lets real PBR asphalt grain, wet sheen & cracks stay crisp under boots!
+	# Rain-slicked obsidian cyber-asphalt spanning 2.96km x 2.44km with exact subterranean B1 cutout!
 	var wet_asphalt := _mk_wet_ground_mat("asphalt_albedo.png", "asphalt_normal.png", "asphalt_orm.png", 0.055, Color(0.42, 0.46, 0.56))
-	_add_slab_with_cutouts(g, -850.0, 850.0, -920.0, 520.0, -6.0, 0.0, wet_asphalt, true, 1, B1_VAULT_HOLE)
+	_add_slab_with_cutouts(g, -1480.0, 1480.0, -1480.0, 960.0, -6.0, 0.0, wet_asphalt, true, 1, B1_VAULT_HOLE)
 	_add_slab_with_cutouts(g,  -31.0,  31.0,  -17.0,  41.0, -0.26, 0.0, wet_asphalt, true, 1, HQ_SHAFT_HOLES)
+
+	# Clean outer perimeter invisible Layer-1 barrier walls at ±1460 / +940 / -1460
+	var perim_col := StaticBody3D.new()
+	perim_col.name = "NeoOuterPerimeter_L1"
+	perim_col.collision_layer = 1; perim_col.collision_mask = 0
+	g.add_child(perim_col)
+	for pw in [
+		[Vector3(4.0, 120.0, 2408.0), Vector3(-1460.0, 60.0, -260.0)],
+		[Vector3(4.0, 120.0, 2408.0), Vector3( 1460.0, 60.0, -260.0)],
+		[Vector3(2928.0, 120.0, 4.0), Vector3(0.0, 60.0, -1460.0)],
+		[Vector3(2928.0, 120.0, 4.0), Vector3(0.0, 60.0,   940.0)],
+	]:
+		var cs_pw := CollisionShape3D.new(); var bx_pw := BoxShape3D.new(); bx_pw.size = pw[0]
+		cs_pw.shape = bx_pw; cs_pw.position = pw[1]; perim_col.add_child(cs_pw)
+
+	# Non-solid visual outer skirt / dusk apron extending to R=3400m (6800 x 6800m centered at Z=-260).
+	# Strictly 4 wing slabs outside the solid deck so B1_VAULT_HOLE & inner deck suffer zero overlap/z-fighting!
+	var skirt_mat := _mk_wet_ground_mat("asphalt_albedo.png", "asphalt_normal.png", "asphalt_orm.png", 0.055, Color(0.36, 0.40, 0.50))
+	var skirt_y := -0.04
+	var skirt_h := 0.04
+	var skirt_xfs: Array[Transform3D] = [
+		# West wing: X in [-3400, -1478], Z in [-3660, 3140]
+		Transform3D(Basis.IDENTITY.scaled(Vector3(1922.0, skirt_h, 6800.0)), Vector3(-2439.0, skirt_y, -260.0)),
+		# East wing: X in [1478, 3400], Z in [-3660, 3140]
+		Transform3D(Basis.IDENTITY.scaled(Vector3(1922.0, skirt_h, 6800.0)), Vector3( 2439.0, skirt_y, -260.0)),
+		# North wing: X in [-1478, 1478], Z in [-3660, -1478]
+		Transform3D(Basis.IDENTITY.scaled(Vector3(2956.0, skirt_h, 2182.0)), Vector3(0.0, skirt_y, -2569.0)),
+		# South wing: X in [-1478, 1478], Z in [958, 3140]
+		Transform3D(Basis.IDENTITY.scaled(Vector3(2956.0, skirt_h, 2182.0)), Vector3(0.0, skirt_y,  2049.0)),
+	]
+	var skirt_mmi := _add_box_multimesh(g, skirt_mat, skirt_xfs, 0.0)
+	if skirt_mmi != null:
+		skirt_mmi.name = "NeoOuterSkirtApron_6800m"
 
 	# Auto-sealing tarmac hatches over the 2 HQ vertical shafts (OPEN in HQ mode; CLOSED when Crawler/Robo departs!)
 	for h in HQ_SHAFT_HOLES:
@@ -368,6 +404,124 @@ func _build_grand_neon_avenue_and_arches() -> void:
 	_add_box_multimesh(av, mat_mag,    mag_xfs,    720.0)
 	_add_box_multimesh(av, mat_amber,  amb_xfs,    580.0)
 
+	# Bold continuous outer expressways (Z=-1420, Z=-720, Z=-1100, X=±920, X=±1260 + Central Ave north ext).
+	# Wide dark-glass asphalt decks + raised steel curb shoulders + thick unbroken glowing side rails (zero stippling/z-fight!).
+	var out_road_mat := _mk_std(Color(0.085, 0.108, 0.160), 0.50, 0.24)
+	var out_curb_mat := _mk_std(Color(0.115, 0.138, 0.195), 0.62, 0.34)
+	var out_cyan_mat := _mk_std(Color(0.10, 0.88, 1.00), 0.10, 0.22, Color(0.10, 0.88, 1.00), 1.65)
+	var out_mag_mat  := _mk_std(Color(1.00, 0.18, 0.60), 0.10, 0.22, Color(1.00, 0.18, 0.60), 1.55)
+	var out_amb_mat  := _mk_std(Color(1.00, 0.72, 0.22), 0.10, 0.22, Color(1.00, 0.72, 0.22), 1.45)
+	var out_lane_mat := _mk_std(Color(0.58, 0.72, 0.86), 0.12, 0.32, Color(0.46, 0.68, 0.88), 0.52)
+
+	var out_road_xfs: Array[Transform3D] = []
+	var out_curb_xfs: Array[Transform3D] = []
+	var out_cyan_xfs: Array[Transform3D] = []
+	var out_mag_xfs: Array[Transform3D] = []
+	var out_amb_xfs: Array[Transform3D] = []
+	var out_lane_xfs: Array[Transform3D] = []
+
+	# Helper splits a 1D road range around intersection gaps so glowing curbs/rails never cross intersections!
+	var split_spans := func(a0: float, a1: float, gaps: Array) -> Array:
+		var spans: Array = [[a0, a1]]
+		for gp in gaps:
+			var g0: float = float(gp[0])
+			var g1: float = float(gp[1])
+			var next_s: Array = []
+			for sp in spans:
+				var s0: float = float(sp[0])
+				var s1: float = float(sp[1])
+				if g1 <= s0 or g0 >= s1:
+					next_s.append(sp)
+				else:
+					if s0 < g0 - 0.5:
+						next_s.append([s0, g0])
+					if g1 < s1 - 0.5:
+						next_s.append([g1, s1])
+			spans = next_s
+		return spans
+
+	var ew_gaps := [
+		[-1289.0, -1231.0], [-949.0, -891.0], [-50.0, 50.0], [891.0, 949.0], [1231.0, 1289.0],
+	]
+	var ns_gaps := [
+		[-1449.0, -1391.0], [-1131.0, -1069.0], [-751.0, -689.0],
+	]
+
+	# 1. Central Grand Avenue north extension (Z=-596 -> -1448, width 96m, Y_top=0.085m)
+	out_road_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(96.0, 0.095, 852.0)), Vector3(0.0, 0.0375, -1022.0)))
+	for seg_z in split_spans.call(-1448.0, -596.0, ns_gaps):
+		var z0: float = float(seg_z[0]); var z1: float = float(seg_z[1])
+		var slen: float = z1 - z0; var zc: float = 0.5 * (z0 + z1)
+		for sx: float in [-48.2, 48.2]:
+			out_curb_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2.8, 0.72, slen)), Vector3(sx, 0.42, zc)))
+			out_cyan_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.35, 0.44, slen)), Vector3(sx, 1.00, zc)))
+		for sx: float in [-23.0, 23.0]:
+			out_lane_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.05, 0.04, slen)), Vector3(sx, 0.105, zc)))
+		out_amb_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.25, 0.06, slen)), Vector3(0.0, 0.115, zc)))
+		# Shoulder-mounted cyber-light pylons every ~180m along straight segments (non-colliding, outside travel lanes!)
+		var py_z := z0 + 60.0
+		while py_z <= z1 - 60.0:
+			for sx: float in [-50.2, 50.2]:
+				out_curb_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.4, 15.0, 1.4)), Vector3(sx, 7.5, py_z)))
+				out_cyan_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(3.2, 0.55, 1.1)), Vector3(sx - signf(sx) * 1.4, 14.8, py_z)))
+			py_z += 180.0
+
+	# 2. East-West outer cross & north perimeter expressways (Z=-720, -1100 width 60m; Z=-1420 width 56m; Y_top=0.065m)
+	for rspec in [[-720.0, 60.0, false], [-1100.0, 60.0, false], [-1420.0, 56.0, true]]:
+		var rz: float = float(rspec[0]); var rw: float = float(rspec[1]); var is_north_rim: bool = bool(rspec[2])
+		var half_w: float = rw * 0.5
+		out_road_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2900.0, 0.075, rw)), Vector3(0.0, 0.0275, rz)))
+		if is_north_rim:
+			# Continuous northern outer rim wall along Z=-1448.5
+			out_curb_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2900.0, 0.78, 2.8)), Vector3(0.0, 0.45, rz - half_w - 0.6)))
+			out_cyan_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2900.0, 0.48, 1.40)), Vector3(0.0, 1.08, rz - half_w - 0.6)))
+		for seg_x in split_spans.call(-1450.0, 1450.0, ew_gaps):
+			var x0: float = float(seg_x[0]); var x1: float = float(seg_x[1])
+			var slen: float = x1 - x0; var xc: float = 0.5 * (x0 + x1)
+			if not is_north_rim:
+				out_curb_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(slen, 0.72, 2.4)), Vector3(xc, 0.42, rz - half_w - 0.4)))
+				out_cyan_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(slen, 0.44, 1.30)), Vector3(xc, 1.00, rz - half_w - 0.4)))
+			out_curb_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(slen, 0.72, 2.4)), Vector3(xc, 0.42, rz + half_w + 0.4)))
+			out_cyan_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(slen, 0.44, 1.30)), Vector3(xc, 1.00, rz + half_w + 0.4)))
+			for lz_off: float in [-half_w * 0.48, half_w * 0.48]:
+				out_lane_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(slen, 0.04, 0.92)), Vector3(xc, 0.085, rz + lz_off)))
+			out_amb_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(slen, 0.06, 1.15)), Vector3(xc, 0.095, rz)))
+			# Sparse shoulder light pylons framing expressways cleanly
+			var py_x := x0 + 95.0
+			while py_x <= x1 - 95.0:
+				for sz_sign: float in [-1.0, 1.0]:
+					var pz_py: float = rz + sz_sign * (half_w + 2.2)
+					out_curb_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.3, 14.5, 1.3)), Vector3(py_x, 7.25, pz_py)))
+					out_amb_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.1, 0.50, 3.0)), Vector3(py_x, 14.3, pz_py - sz_sign * 1.3)))
+				py_x += 220.0
+
+	# 3. North-South outer ring expressways (X=±920, ±1260, width 56m, Z in [-1448, 920], Y_top=0.045m)
+	for rx: float in [-1260.0, -920.0, 920.0, 1260.0]:
+		out_road_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(56.0, 0.055, 2368.0)), Vector3(rx, 0.0175, -264.0)))
+		for seg_z in split_spans.call(-1448.0, 920.0, ns_gaps):
+			var z0: float = float(seg_z[0]); var z1: float = float(seg_z[1])
+			var slen: float = z1 - z0; var zc: float = 0.5 * (z0 + z1)
+			for sx_off: float in [-28.4, 28.4]:
+				out_curb_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2.4, 0.72, slen)), Vector3(rx + sx_off, 0.40, zc)))
+				out_mag_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.30, 0.44, slen)), Vector3(rx + sx_off, 0.98, zc)))
+			for lx_off: float in [-13.5, 13.5]:
+				out_lane_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.92, 0.04, slen)), Vector3(rx + lx_off, 0.065, zc)))
+			out_amb_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.15, 0.06, slen)), Vector3(rx, 0.075, zc)))
+			var py_z := z0 + 110.0
+			while py_z <= z1 - 110.0:
+				for sx_sign: float in [-1.0, 1.0]:
+					var px_py: float = rx + sx_sign * 30.2
+					out_curb_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.3, 14.5, 1.3)), Vector3(px_py, 7.25, py_z)))
+					out_mag_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(3.0, 0.50, 1.1)), Vector3(px_py - sx_sign * 1.3, 14.3, py_z)))
+				py_z += 240.0
+
+	_add_box_multimesh(av, out_road_mat, out_road_xfs, 0.0)
+	_add_box_multimesh(av, out_curb_mat, out_curb_xfs, 0.0)
+	_add_box_multimesh(av, out_cyan_mat, out_cyan_xfs, 0.0)
+	_add_box_multimesh(av, out_mag_mat,  out_mag_xfs,  0.0)
+	_add_box_multimesh(av, out_amb_mat,  out_amb_xfs,  0.0)
+	_add_box_multimesh(av, out_lane_mat, out_lane_xfs, 0.0)
+
 	# 2 Animated 3-Car Cyberpunk Neon Monorail Trains gliding along BOTH X=±58m viaduct tracks at Y=24.9m!
 	var mat_train_body := _mk_std(Color(0.11, 0.14, 0.20), 0.78, 0.24)
 	var mat_train_win  := _mk_std(Color(0.25, 0.94, 1.00), 0.05, 0.14, Color(0.25, 0.94, 1.00), 2.4)
@@ -502,42 +656,149 @@ func _build_neo_skyscrapers_horizon_ring() -> void:
 	var occ_verts := PackedVector3Array()
 	var occ_indices := PackedInt32Array()
 
-	# Ring 1: Inner Skyline Corridor framing Neo-Avenue & South/North horizon (R ~ 335..445m) + Embree Occluder cores!
+	# Filter mid-short tower indices (<=195m) so Ring 1 matches ~1.0x CyberCore scale (~115m) with crisp proportions!
+	var inner_tower_ids: Array[int] = []
+	for ti in tower_sizes.size():
+		if (tower_sizes[ti] as Vector3).y <= 195.0:
+			inner_tower_ids.append(ti)
+	if inner_tower_ids.is_empty():
+		for ti in tower_sizes.size():
+			inner_tower_ids.append(ti)
+
+	# Batched cyan/amber/slate neon podium bases so ZERO outer tower sits naked or shows lone green base underglow!
+	var pod_slate_xfs: Array[Transform3D] = []
+	var pod_plinth_xfs: Array[Transform3D] = []
+	var pod_cyan_xfs: Array[Transform3D] = []
+	var pod_amb_xfs: Array[Transform3D] = []
+	var add_tower_podium := func(px: float, pz: float, yaw: float, foot_w: float, foot_d: float, pod_h: float, use_amber_top: bool) -> void:
+		var pw: float = foot_w * 1.14 + 5.0
+		var pd: float = foot_d * 1.14 + 5.0
+		var tw: float = pw + 7.0
+		var td: float = pd + 7.0
+		var r_bas := Basis(Vector3.UP, yaw)
+		pod_plinth_xfs.append(Transform3D(r_bas.scaled_local(Vector3(tw, 2.8, td)), Vector3(px, 1.4, pz)))
+		pod_slate_xfs.append(Transform3D(r_bas.scaled_local(Vector3(pw, pod_h, pd)), Vector3(px, pod_h * 0.5, pz)))
+		var top_arr := pod_amb_xfs if use_amber_top else pod_cyan_xfs
+		var bot_arr := pod_cyan_xfs if use_amber_top else pod_amb_xfs
+		top_arr.append(Transform3D(r_bas.scaled_local(Vector3(pw + 0.9, 0.72, pd + 0.9)), Vector3(px, pod_h - 0.85, pz)))
+		bot_arr.append(Transform3D(r_bas.scaled_local(Vector3(tw + 0.7, 0.45, td + 0.7)), Vector3(px, 2.55, pz)))
+
+	# Clear >=150m avenue-edge check relative to all expressways & CyberCore/HQ bounds
+	var clears_outer_avenues := func(px: float, pz: float, half_r: float) -> bool:
+		var margin: float = 75.0 + half_r
+		if absf(px) < margin and (pz < -540.0 or pz > 40.0):
+			return false
+		if absf(pz + 720.0) < margin or absf(pz + 1100.0) < margin or absf(pz + 1420.0) < margin:
+			return false
+		if absf(absf(px) - 920.0) < margin or absf(absf(px) - 1260.0) < margin:
+			return false
+		return true
+
+	# Ring 1: Inner Skyline Corridor framing Neo-Avenue & South/North horizon (R ~ 335..445m, 0.78x..1.18x of 115m core!)
 	for ai in range(38):
 		var ang := (float(ai) / 38.0) * TAU + rng.randf_range(-0.04, 0.04)
 		var rad := rng.randf_range(335.0, 445.0)
 		var px := cos(ang) * rad
 		var pz := -180.0 + sin(ang) * rad
 		# Keep HQ front approach, North Grand Avenue & the 4 CyberCore downtown blocks 100% free of grazing/overlap!
-		if absf(px) < 78.0 and pz > -560.0 and pz < 95.0:
+		if absf(px) < 98.0 and pz > -565.0 and pz < 105.0:
 			continue
 		if absf(px) > 55.0 and absf(px) < 358.0 and pz < -48.0 and pz > -590.0:
 			continue
-		var midx := rng.randi() % tower_meshes.size()
-		var sy := rng.randf_range(0.85, 1.48)
-		var sxz := rng.randf_range(0.85, 1.25)
-		var yaw := float(rng.randi() % 4) * (PI * 0.5)
-		var bas := Basis(Vector3.UP, yaw).scaled(Vector3(sxz, sy, sxz))
-		(per_mesh_xfs[midx] as Array).append(Transform3D(bas, Vector3(px, 0.0, pz)))
+		var midx: int = inner_tower_ids[rng.randi() % inner_tower_ids.size()]
 		var tsz: Vector3 = tower_sizes[midx]
-		var ow := tsz.x * sxz * 0.58
+		var target_h := rng.randf_range(88.0, 136.0)
+		var sy := clampf(target_h / maxf(tsz.y, 1.0), 0.55, 1.25)
+		var sxz := rng.randf_range(0.82, 1.10)
+		var yaw := float(rng.randi() % 4) * (PI * 0.5)
+		var bas := Basis(Vector3.UP, yaw).scaled_local(Vector3(sxz, sy, sxz))
+		var foot_w: float = tsz.x * sxz
+		var foot_d: float = tsz.z * sxz
+		var pod_r: float = maxf(foot_w, foot_d) * 0.57 + 6.0
+		if not clears_outer_avenues.call(px, pz, pod_r):
+			continue
+		(per_mesh_xfs[midx] as Array).append(Transform3D(bas, Vector3(px, 0.0, pz)))
+		add_tower_podium.call(px, pz, yaw, foot_w, foot_d, rng.randf_range(8.5, 11.5), (ai % 3 == 0))
+		_placed_tower_xzr.append(Vector3(px, pz, pod_r))
+		var ow := foot_w * 0.58
 		var oh := tsz.y * sy * 0.62
-		var od := tsz.z * sxz * 0.58
+		var od := foot_d * 0.58
 		if ow > 14.0 and oh > 40.0 and od > 14.0:
 			_append_occ_box(occ_verts, occ_indices, Vector3(px, oh * 0.5, pz), Vector3(ow, oh, od), yaw)
 
-	# Ring 2: Colossal Megastructure Distant Skyline Wall (R ~ 490..780m — 180m..360m silhouettes!)
-	for bi in range(58):
-		var ang := (float(bi) / 58.0) * TAU + rng.randf_range(-0.03, 0.03)
-		var rad := rng.randf_range(490.0, 780.0)
+	# Ring 2: Mid-Outer Skyline Transition (R ~ 500..940m, smooth 0.97x..1.41x gradient vs 115m core, >=150m avenue lanes!)
+	for bi in range(86):
+		var ang := (float(bi) / 86.0) * TAU + rng.randf_range(-0.025, 0.025)
+		var rad := rng.randf_range(500.0, 940.0)
 		var px := cos(ang) * rad
-		var pz := -190.0 + sin(ang) * rad
+		var pz := -200.0 + sin(ang) * rad
+		if absf(px) > 1365.0 or pz < -1340.0 or pz > 835.0:
+			continue
+		if absf(px) < 335.0 and pz > -565.0 and pz < 95.0:
+			continue
 		var midx := rng.randi() % tower_meshes.size()
-		var sy := rng.randf_range(1.05, 1.85)
-		var sxz := rng.randf_range(1.00, 1.55)
+		var tsz: Vector3 = tower_sizes[midx]
+		var target_h := rng.randf_range(112.0, 162.0)
+		var sy := clampf(target_h / maxf(tsz.y, 1.0), 0.50, 1.38)
+		var sxz := rng.randf_range(0.84, 1.15)
 		var yaw := float(rng.randi() % 4) * (PI * 0.5)
-		var bas := Basis(Vector3.UP, yaw).scaled(Vector3(sxz, sy, sxz))
+		var foot_w: float = tsz.x * sxz
+		var foot_d: float = tsz.z * sxz
+		var pod_r: float = maxf(foot_w, foot_d) * 0.57 + 6.0
+		if not clears_outer_avenues.call(px, pz, pod_r):
+			continue
+		var too_close := false
+		for tp in _placed_tower_xzr:
+			if Vector2(px - tp.x, pz - tp.y).length() < (tp.z + pod_r) * 0.82:
+				too_close = true
+				break
+		if too_close:
+			continue
+		var bas := Basis(Vector3.UP, yaw).scaled_local(Vector3(sxz, sy, sxz))
 		(per_mesh_xfs[midx] as Array).append(Transform3D(bas, Vector3(px, 0.0, pz)))
+		add_tower_podium.call(px, pz, yaw, foot_w, foot_d, rng.randf_range(10.0, 13.5), (bi % 2 == 0))
+		_placed_tower_xzr.append(Vector3(px, pz, pod_r))
+
+	# Ring 3: Cohesive Outer Skyline Ring (R ~ 1120..1400m, smooth 1.20x..1.63x gradient, NO 3-5x lonely slabs!)
+	for ci in range(64):
+		var ang := (float(ci) / 64.0) * TAU + rng.randf_range(-0.022, 0.022)
+		var rad := rng.randf_range(1120.0, 1400.0)
+		var px := cos(ang) * rad
+		var pz := -240.0 + sin(ang) * rad
+		if absf(px) > 1385.0 or pz < -1345.0 or pz > 835.0:
+			continue
+		var midx := rng.randi() % tower_meshes.size()
+		var tsz: Vector3 = tower_sizes[midx]
+		var target_h := rng.randf_range(138.0, 188.0)
+		var sy := clampf(target_h / maxf(tsz.y, 1.0), 0.56, 1.42)
+		var sxz := rng.randf_range(0.88, 1.22)
+		var yaw := float(rng.randi() % 4) * (PI * 0.5)
+		var foot_w: float = tsz.x * sxz
+		var foot_d: float = tsz.z * sxz
+		var pod_r: float = maxf(foot_w, foot_d) * 0.57 + 6.0
+		if not clears_outer_avenues.call(px, pz, pod_r):
+			continue
+		var too_close := false
+		for tp in _placed_tower_xzr:
+			if Vector2(px - tp.x, pz - tp.y).length() < (tp.z + pod_r) * 0.78:
+				too_close = true
+				break
+		if too_close:
+			continue
+		var bas := Basis(Vector3.UP, yaw).scaled_local(Vector3(sxz, sy, sxz))
+		(per_mesh_xfs[midx] as Array).append(Transform3D(bas, Vector3(px, 0.0, pz)))
+		add_tower_podium.call(px, pz, yaw, foot_w, foot_d, rng.randf_range(11.5, 15.5), (ci % 2 == 1))
+		_placed_tower_xzr.append(Vector3(px, pz, pod_r))
+
+	# Ground ALL outer skyscrapers with matching slate/cyan/amber neon podiums (eliminates naked lone green underglow!)
+	var pod_slate_mat  := _mk_std(Color(0.055, 0.068, 0.105), 0.42, 0.36)
+	var pod_plinth_mat := _mk_std(Color(0.085, 0.102, 0.148), 0.28, 0.52)
+	var pod_cyan_mat   := _mk_std(Color(0.10, 0.88, 1.00), 0.10, 0.22, Color(0.10, 0.88, 1.00), 1.65)
+	var pod_amb_mat    := _mk_std(Color(1.00, 0.72, 0.22), 0.10, 0.22, Color(1.00, 0.72, 0.22), 1.50)
+	_add_box_multimesh(sky_root, pod_plinth_mat, pod_plinth_xfs, 0.0)
+	_add_box_multimesh(sky_root, pod_slate_mat,  pod_slate_xfs,  0.0)
+	_add_box_multimesh(sky_root, pod_cyan_mat,   pod_cyan_xfs,   0.0)
+	_add_box_multimesh(sky_root, pod_amb_mat,    pod_amb_xfs,    0.0)
 
 	# Wave 9 Zero-Visual-Loss Quadrant-Merged SkyscraperRing:
 	# All 19 tower prototypes share ONLY 2 unique materials! Merging by 4 spatial quadrants (`NW/NE/SW/SE`)
@@ -584,6 +845,181 @@ func _append_occ_box(verts: PackedVector3Array, indices: PackedInt32Array, cente
 	verts.append(center + bas * Vector3(-hx,  hy,  hz))
 	for t: int in [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5, 3, 7, 6, 3, 6, 2, 0, 1, 5, 0, 5, 4]:
 		indices.append(base + t)
+
+
+func _build_mid_ring_cyber_clusters() -> void:
+	## Mid-ring (R=460..1080m) mid-rise cyberpunk podiums & glowing stepped tower clusters in 5 MultiMeshes.
+	## Keeps >=150m wall-to-wall clear avenues around X=0, Z=-720/-1100/-1420, X=±920/±1260 so robots & 5 vehicles roam freely!
+	var mr := Node3D.new(); mr.name = "NeoCity_MidRing_CyberClusters"; add_child(mr)
+	var mat_slate := _mk_std(Color(0.055, 0.068, 0.105), 0.38, 0.36)
+	var mat_glass := _mk_std(Color(0.075, 0.105, 0.165), 0.62, 0.24, Color(0.05, 0.16, 0.28), 0.38)
+	var mat_cyan  := _mk_std(Color(0.10, 0.88, 1.00), 0.10, 0.22, Color(0.10, 0.88, 1.00), 1.80)
+	var mat_mag   := _mk_std(Color(1.00, 0.20, 0.62), 0.10, 0.22, Color(1.00, 0.20, 0.62), 1.65)
+	var mat_amb   := _mk_std(Color(1.00, 0.72, 0.22), 0.10, 0.22, Color(1.00, 0.72, 0.22), 1.55)
+
+	var slate_xfs: Array[Transform3D] = []
+	var glass_xfs: Array[Transform3D] = []
+	var cyan_xfs: Array[Transform3D]  = []
+	var mag_xfs: Array[Transform3D]   = []
+	var amb_xfs: Array[Transform3D]   = []
+
+	var trim_palettes := [cyan_xfs, mag_xfs, amb_xfs]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 209944
+
+	# Urban-block grid aligned cleanly to keep wide >=162m wall-to-wall clear avenues (max podium half-extent <=34m!)
+	var gx_list: Array[float] = [-1090.0, -765.0, -645.0, -525.0, -405.0, -285.0, -165.0, 165.0, 285.0, 405.0, 525.0, 645.0, 765.0, 1090.0]
+	var gz_list: Array[float] = [-1280.0, -934.0, -830.0, -578.0, -454.0, -330.0, -206.0, -82.0, 48.0, 178.0, 308.0, 438.0, 568.0, 698.0, 818.0]
+
+	for gx_base: float in gx_list:
+		for gz_base: float in gz_list:
+			var px: float = gx_base + rng.randf_range(-8.0, 8.0)
+			var pz: float = gz_base + rng.randf_range(-8.0, 8.0)
+			var rad: float = Vector2(px, pz + 220.0).length()
+			if rad < 460.0 or rad > 1080.0:
+				continue
+			if absf(px) > 1385.0 or pz < -1385.0 or pz > 855.0:
+				continue
+			# Protect inner CyberCore & HQ plaza approach
+			if absf(px) < 330.0 and pz > -565.0 and pz < 130.0:
+				continue
+			# Enforce >=150m wall-to-wall clear avenues (center clearance >= 75 + 34 + 6 = 115m!)
+			if absf(px) < 115.0 or absf(absf(px) - 920.0) < 115.0 or absf(absf(px) - 1260.0) < 115.0:
+				continue
+			if absf(pz + 720.0) < 110.0 or absf(pz + 1100.0) < 110.0 or absf(pz + 1420.0) < 110.0:
+				continue
+			# Avoid intersecting existing Ring 1/2/3 skyscrapers
+			var hit_tower := false
+			for tp in _placed_tower_xzr:
+				if Vector2(px - tp.x, pz - tp.y).length() < tp.z + 32.0:
+					hit_tower = true
+					break
+			if hit_tower:
+				continue
+
+			var r_t: float = clampf((rad - 460.0) / 620.0, 0.0, 1.0)
+			var yaw: float = float(rng.randi() % 4) * (PI * 0.5)
+			var r_bas := Basis(Vector3.UP, yaw)
+			var pw: float = rng.randf_range(48.0, 66.0)
+			var pd: float = rng.randf_range(48.0, 66.0)
+			var ph: float = rng.randf_range(9.5, 16.0)
+			var center := Vector3(px, 0.0, pz)
+
+			# Broad dark-slate podium + glowing perimeter roofline trim band
+			slate_xfs.append(Transform3D(r_bas.scaled_local(Vector3(pw, ph, pd)), center + Vector3(0.0, ph * 0.5, 0.0)))
+			var pod_trim_arr: Array = trim_palettes[rng.randi() % 3]
+			pod_trim_arr.append(Transform3D(r_bas.scaled_local(Vector3(pw + 0.85, 0.72, pd + 0.85)), center + Vector3(0.0, ph - 1.0, 0.0)))
+			if ph > 12.5:
+				var mid_trim_arr: Array = trim_palettes[rng.randi() % 3]
+				mid_trim_arr.append(Transform3D(r_bas.scaled_local(Vector3(pw + 0.75, 0.45, pd + 0.75)), center + Vector3(0.0, ph * 0.48, 0.0)))
+
+			# 2 to 3 stepped mid-rise glowing towers seated cleanly atop the podium (natural height gradient!)
+			var t_count: int = 3 if rng.randf() < 0.48 else 2
+			var offsets: Array[Vector3] = [
+				Vector3(-pw * 0.22, 0.0, -pd * 0.18),
+				Vector3( pw * 0.22, 0.0,  pd * 0.18),
+				Vector3( pw * 0.20, 0.0, -pd * 0.22),
+			]
+			for ti in t_count:
+				var is_main: bool = (ti == 0)
+				var tw: float = rng.randf_range(17.0, 27.0) if is_main else rng.randf_range(12.5, 20.5)
+				var td: float = rng.randf_range(17.0, 27.0) if is_main else rng.randf_range(12.5, 20.5)
+				var h_min: float = lerpf(28.0, 44.0, r_t) if is_main else lerpf(16.0, 28.0, r_t)
+				var h_max: float = lerpf(58.0, 82.0, r_t) if is_main else lerpf(36.0, 56.0, r_t)
+				var th: float = rng.randf_range(h_min, h_max)
+				var t_local: Vector3 = offsets[ti] + Vector3(rng.randf_range(-2.0, 2.0), 0.0, rng.randf_range(-2.0, 2.0))
+				var t_pos: Vector3 = center + r_bas * t_local
+				var t_y0: float = ph - 0.6
+				var body_arr: Array = glass_xfs if (is_main or (ti == 2 and rng.randf() < 0.5)) else slate_xfs
+				body_arr.append(Transform3D(r_bas.scaled_local(Vector3(tw, th, td)), t_pos + Vector3(0.0, t_y0 + th * 0.5, 0.0)))
+
+				# Horizontal glowing neon window trim bands + crown frame
+				var band_arr: Array = trim_palettes[rng.randi() % 3]
+				var crown_arr: Array = trim_palettes[(rng.randi() + 1) % 3] if is_main else band_arr
+				var n_bands: int = clampi(int(th / 14.0), 2, 5)
+				for bi in range(n_bands):
+					var by: float = t_y0 + (float(bi + 1) / float(n_bands + 1)) * th
+					band_arr.append(Transform3D(r_bas.scaled_local(Vector3(tw + 0.65, 0.56, td + 0.65)), t_pos + Vector3(0.0, by, 0.0)))
+				crown_arr.append(Transform3D(r_bas.scaled_local(Vector3(tw + 0.78, 0.68, td + 0.78)), t_pos + Vector3(0.0, t_y0 + th - 0.85, 0.0)))
+
+				# Subtle mechanical rooftop setback cap on main tower
+				if is_main:
+					var cap_h: float = rng.randf_range(4.0, 7.5)
+					slate_xfs.append(Transform3D(r_bas.scaled_local(Vector3(tw * 0.58, cap_h, td * 0.58)), t_pos + Vector3(0.0, t_y0 + th + cap_h * 0.5 - 0.2, 0.0)))
+
+	_add_box_multimesh(mr, mat_slate, slate_xfs, 0.0)
+	_add_box_multimesh(mr, mat_glass, glass_xfs, 0.0)
+	_add_box_multimesh(mr, mat_cyan,  cyan_xfs,  0.0)
+	_add_box_multimesh(mr, mat_mag,   mag_xfs,   0.0)
+	_add_box_multimesh(mr, mat_amb,   amb_xfs,   0.0)
+
+
+func _build_horizon_skyline_wall() -> void:
+	## Continuous 360-degree soft silhouette skyline wall (R=1650..2150m, cast_shadow=false) eliminating abrupt horizon edges!
+	var hw := Node3D.new(); hw.name = "NeoCity_HorizonSkylineWall"; add_child(hw)
+	var mat_sil_near := _mk_std(Color(0.038, 0.044, 0.082), 0.18, 0.82, Color(0.048, 0.042, 0.098), 0.30)
+	var mat_sil_far  := _mk_std(Color(0.032, 0.030, 0.068), 0.12, 0.88, Color(0.044, 0.032, 0.088), 0.26)
+	var mat_hz_cyan  := _mk_std(Color(0.12, 0.72, 0.90), 0.10, 0.35, Color(0.12, 0.72, 0.90), 0.72)
+	var mat_hz_mag   := _mk_std(Color(0.84, 0.24, 0.60), 0.10, 0.35, Color(0.84, 0.24, 0.60), 0.62)
+	var mat_hz_amb   := _mk_std(Color(0.90, 0.62, 0.26), 0.10, 0.35, Color(0.90, 0.62, 0.26), 0.60)
+
+	var near_xfs: Array[Transform3D] = []
+	var far_xfs: Array[Transform3D]  = []
+	var cyan_xfs: Array[Transform3D] = []
+	var mag_xfs: Array[Transform3D]  = []
+	var amb_xfs: Array[Transform3D]  = []
+	var glow_lists := [cyan_xfs, mag_xfs, amb_xfs]
+	var hz_center := Vector3(0.0, 0.0, -240.0)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 209988
+
+	# Inner terraced glow-rim urban blocks (R=1650..1760m)
+	for i in range(72):
+		var ang: float = (float(i) / 72.0) * TAU + rng.randf_range(-0.02, 0.02)
+		var rad: float = rng.randf_range(1650.0, 1760.0)
+		var w: float = rng.randf_range(95.0, 145.0)
+		var d: float = rng.randf_range(44.0, 68.0)
+		var h: float = rng.randf_range(38.0, 92.0)
+		var yaw: float = atan2(cos(ang), sin(ang))
+		var r_bas := Basis(Vector3.UP, yaw)
+		var pos := hz_center + Vector3(cos(ang) * rad, h * 0.5 - 1.0, sin(ang) * rad)
+		near_xfs.append(Transform3D(r_bas.scaled_local(Vector3(w, h, d)), pos))
+		if rng.randf() < 0.72:
+			var g_arr: Array = glow_lists[rng.randi() % 3]
+			g_arr.append(Transform3D(r_bas.scaled_local(Vector3(w * 0.88, 1.8, d + 1.4)), Vector3(pos.x, h * rng.randf_range(0.45, 0.86), pos.z)))
+
+	# Middle continuous overlapping skyline curtain (R=1780..1920m, ZERO 360-deg gaps!)
+	for j in range(108):
+		var ang: float = (float(j) / 108.0) * TAU + rng.randf_range(-0.012, 0.012)
+		var rad: float = rng.randf_range(1780.0, 1920.0)
+		var w: float = rng.randf_range(120.0, 172.0)
+		var d: float = rng.randf_range(50.0, 76.0)
+		var h: float = rng.randf_range(58.0, 148.0)
+		var yaw: float = atan2(cos(ang), sin(ang))
+		var r_bas := Basis(Vector3.UP, yaw)
+		var pos := hz_center + Vector3(cos(ang) * rad, h * 0.5 - 1.0, sin(ang) * rad)
+		near_xfs.append(Transform3D(r_bas.scaled_local(Vector3(w, h, d)), pos))
+		if rng.randf() < 0.65:
+			var g_arr: Array = glow_lists[rng.randi() % 3]
+			g_arr.append(Transform3D(r_bas.scaled_local(Vector3(w * 0.82, 2.2, d + 1.6)), Vector3(pos.x, h * rng.randf_range(0.55, 0.90), pos.z)))
+
+	# Outer distant megastructure silhouettes dissolving into dusk fog (R=1960..2150m)
+	for k in range(96):
+		var ang: float = (float(k) / 96.0) * TAU + rng.randf_range(-0.018, 0.018)
+		var rad: float = rng.randf_range(1960.0, 2150.0)
+		var w: float = rng.randf_range(76.0, 134.0)
+		var d: float = rng.randf_range(46.0, 72.0)
+		var h: float = rng.randf_range(108.0, 212.0)
+		var yaw: float = atan2(cos(ang), sin(ang))
+		var r_bas := Basis(Vector3.UP, yaw)
+		var pos := hz_center + Vector3(cos(ang) * rad, h * 0.5 - 1.0, sin(ang) * rad)
+		far_xfs.append(Transform3D(r_bas.scaled_local(Vector3(w, h, d)), pos))
+
+	_add_box_multimesh(hw, mat_sil_near, near_xfs, 0.0)
+	_add_box_multimesh(hw, mat_sil_far,  far_xfs,  0.0)
+	_add_box_multimesh(hw, mat_hz_cyan,  cyan_xfs, 0.0)
+	_add_box_multimesh(hw, mat_hz_mag,   mag_xfs,  0.0)
+	_add_box_multimesh(hw, mat_hz_amb,   amb_xfs,  0.0)
 
 
 func _build_flying_hover_traffic() -> void:

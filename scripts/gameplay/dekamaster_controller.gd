@@ -213,6 +213,8 @@ class _DekaMasterWeaponLockModifier extends SkeletonModifier3D:
 	var hol_l_idx := -1
 	var lic_idx := -1
 	var is_dekared := false
+	var sw_mesh: MeshInstance3D = null
+	var sh_mesh: MeshInstance3D = null
 	var pel_idx := -1
 	var sp2_idx := -1
 	var ch_idx := -1
@@ -272,12 +274,13 @@ class _DekaMasterWeaponLockModifier extends SkeletonModifier3D:
 				_add_local_rot(sk, hd_idx, Vector3(0.0, head_lead * 0.65, 0.0))
 
 			# Smooth airborne athletic Tokusatsu jump/fall leg tuck (eliminates flat walking legs in mid-air!)
+			# Note: on both DekaMaster & DekaRed skeletons, +X swings thigh FORWARD (+Z) and -X bends knee BACKWARD (-Z).
 			if air_w > 0.01:
 				var rise_k := clampf((ctrl.velocity.y + 3.0) / 10.0, 0.0, 1.0)
-				var l_hip := lerpf(-12.0, -32.0, rise_k) * air_w
-				var l_kn := lerpf(24.0, 52.0, rise_k) * air_w
-				var r_hip := lerpf(-16.0, -14.0, rise_k) * air_w
-				var r_kn := lerpf(32.0, 30.0, rise_k) * air_w
+				var l_hip := lerpf(12.0, 32.0, rise_k) * air_w
+				var l_kn := lerpf(-24.0, -52.0, rise_k) * air_w
+				var r_hip := lerpf(16.0, 14.0, rise_k) * air_w
+				var r_kn := lerpf(-32.0, -30.0, rise_k) * air_w
 				_add_local_rot(sk, llu_idx, Vector3(l_hip, 0.0, 0.0))
 				_add_local_rot(sk, lll_idx, Vector3(l_kn, 0.0, 0.0))
 				_add_local_rot(sk, rlu_idx, Vector3(r_hip, 0.0, 0.0))
@@ -288,10 +291,10 @@ class _DekaMasterWeaponLockModifier extends SkeletonModifier3D:
 			if land_w > 0.01 and pel_idx >= 0:
 				var p_pos := sk.get_bone_pose_position(pel_idx)
 				sk.set_bone_pose_position(pel_idx, p_pos + Vector3(0.0, -0.075 * land_w, 0.0))
-				_add_local_rot(sk, llu_idx, Vector3(-16.0 * land_w, 0.0, 0.0))
-				_add_local_rot(sk, lll_idx, Vector3(30.0 * land_w, 0.0, 0.0))
-				_add_local_rot(sk, rlu_idx, Vector3(-16.0 * land_w, 0.0, 0.0))
-				_add_local_rot(sk, rll_idx, Vector3(30.0 * land_w, 0.0, 0.0))
+				_add_local_rot(sk, llu_idx, Vector3(16.0 * land_w, 0.0, 0.0))
+				_add_local_rot(sk, lll_idx, Vector3(-30.0 * land_w, 0.0, 0.0))
+				_add_local_rot(sk, rlu_idx, Vector3(16.0 * land_w, 0.0, 0.0))
+				_add_local_rot(sk, rll_idx, Vector3(-30.0 * land_w, 0.0, 0.0))
 				_add_local_rot(sk, ch_idx, Vector3(8.0 * land_w, 0.0, 0.0))
 
 		# 2. Rigid Post-Skinning Weapon & License Bone Lock (computed AFTER procedural body pose -> guaranteed 0.000mm!)
@@ -338,9 +341,37 @@ class _DekaMasterWeaponLockModifier extends SkeletonModifier3D:
 				if hol_l_idx >= 0: sk.set_bone_global_pose(mag_l_idx, sk.get_bone_global_pose(hol_l_idx))
 		else:
 			if lock_mode == 1:
+				if sw_mesh != null: sw_mesh.visible = true
+				if sh_mesh != null: sh_mesh.visible = false
 				sk.set_bone_global_pose(sw_idx, sk.get_bone_global_pose(rh_idx) * sw_in_rh)
 			elif lock_mode == 2:
-				sk.set_bone_global_pose(sw_idx, sk.get_bone_global_pose(sh_idx))
+				if sw_mesh != null: sw_mesh.visible = false
+				if sh_mesh != null: sh_mesh.visible = true
+				# Runtime floor-clearance clamp: keep closed scabbard tip >= 0.20m above floor during deep kicks/leans
+				var sh_gp := sk.get_bone_global_pose(sh_idx)
+				var sk_xf := sk.global_transform
+				var sh_origin_w := sk_xf * sh_gp.origin
+				var sh_dir_w := (sk_xf.basis * sh_gp.basis.y).normalized()
+				var tip_len := 0.865
+				var min_tip_y := sk_xf.origin.y + 0.20
+				var tip_w := sh_origin_w + sh_dir_w * tip_len
+				if tip_w.y < min_tip_y and sh_origin_w.y > sk_xf.origin.y + 0.16:
+					var horiz := Vector3(sh_dir_w.x, 0.0, sh_dir_w.z)
+					if horiz.length_squared() < 1e-4:
+						horiz = Vector3(0.3, 0.0, -0.9)
+					horiz = horiz.normalized()
+					var req_dy := clampf((min_tip_y - sh_origin_w.y) / tip_len, -0.98, 0.95)
+					var req_h := sqrt(maxf(0.0, 1.0 - req_dy * req_dy))
+					var des_dir_w := Vector3(horiz.x * req_h, req_dy, horiz.z * req_h).normalized()
+					var q_swivel_w := Quaternion(sh_dir_w, des_dir_w)
+					var new_basis_w := Basis(q_swivel_w) * (sk_xf.basis * sh_gp.basis)
+					var new_basis_sk := (sk_xf.basis.inverse() * new_basis_w).orthonormalized()
+					sh_gp = Transform3D(new_basis_sk, sh_gp.origin)
+					sk.set_bone_global_pose(sh_idx, sh_gp)
+				sk.set_bone_global_pose(sw_idx, sh_gp)
+			else:
+				if sw_mesh != null: sw_mesh.visible = true
+				if sh_mesh != null: sh_mesh.visible = false
 
 		# Lock Master License cleanly in belt holster whenever not actively presenting Judgement / Henshin
 		if has_lic_ref and lic_idx >= 0 and pel_idx >= 0:
@@ -496,7 +527,7 @@ func _load_character_glb() -> void:
 			"pilot_operate": ["AN_DekaRed_Pilot_Operate", true],
 			"melee": ["AN_DekaRed_Melee_Combo", false],
 			"sword_draw": ["AN_DekaRed_Gun_Draw", false],
-			"sword_flourish": ["AN_DekaRed_Gun_Guard_Aim", false],
+			"sword_flourish": ["AN_DekaRed_Gun_Flourish", false],
 			"sword_slash": ["AN_DekaRed_Gun_Shoot_Combo", false],
 			"emergency_henshin": ["AN_DekaRed_Emergency_Henshin", false],
 			"judgement_time": ["AN_DekaRed_Judgement_Time", false],
@@ -510,16 +541,17 @@ func _load_character_glb() -> void:
 			"sword_idle_combat": ["AN_DekaRed_Gun_Idle", true],
 			"sword_walk": ["AN_DekaRed_Gun_Walk", true],
 			"sword_sprint": ["AN_DekaRed_Gun_Sprint", true],
-			"iaido_blink": ["AN_DekaRed_Gun_Draw", false],
-			"hyakunin_chain5": ["AN_DekaRed_Gun_Shoot_Combo", false],
-			"laser_deflect_tri": ["AN_DekaRed_Gun_Guard_Aim", false],
-			"rising_fang": ["AN_DekaRed_Gun_Shoot_Combo", false],
-			"spin_back_slash": ["AN_DekaRed_Gun_Kata_360", false],
-			"cross_x_exec": ["AN_DekaRed_Gun_Shoot_Combo", false],
+			"iaido_blink": ["AN_DekaRed_QuickDraw_Blink", false],
+			"hyakunin_chain5": ["AN_DekaRed_Hyakunin_Chain5", false],
+			"laser_deflect_tri": ["AN_DekaRed_Deflect_Tri", false],
+			"rising_fang": ["AN_DekaRed_Burst_Barrage", false],
+			"rising_fang_upper": ["AN_DekaRed_Rising_Fang", false],
+			"spin_back_slash": ["AN_DekaRed_BackSpin_Shot", false],
+			"cross_x_exec": ["AN_DekaRed_CrossFire_X", false],
 			"tactical_dodge": ["AN_DekaRed_Tactical_Dodge", false],
-			"unarmed_roundhouse": ["AN_DekaRed_Melee_Combo", false],
-			"sword_thrust": ["AN_DekaRed_Gun_Shoot_Combo", false],
-			"parry_riposte": ["AN_DekaRed_Gun_Shoot_Combo", false],
+			"unarmed_roundhouse": ["AN_DekaRed_Unarmed_Roundhouse", false],
+			"sword_thrust": ["AN_DekaRed_Thrust_PointBlank", false],
+			"parry_riposte": ["AN_DekaRed_Parry_Riposte", false],
 			"pilot_steer": ["AN_DekaRed_Pilot_Steer_Drive", true],
 			"pilot_launch": ["AN_DekaRed_Pilot_Transform_Launch", false],
 			"pilot_fire": ["AN_DekaRed_Pilot_Fire_Volcanic", true],
@@ -616,6 +648,16 @@ func _setup_weapon_bone_lock() -> void:
 	mod.lic_idx = _skel.find_bone("weapon_license")
 	mod.pel_idx = _skel.find_bone("pelvis")
 	mod.sp2_idx = _skel.find_bone("spine_02")
+	for mi_w in _3p_meshes:
+		if not is_instance_valid(mi_w):
+			continue
+		if mi_w.name == "Prop_DSwordVega_Sheath":
+			mod.sh_mesh = mi_w
+		elif mi_w.name == "Prop_DSwordVega":
+			mod.sw_mesh = mi_w
+	if not mod.is_dekared:
+		if mod.sw_mesh != null: mod.sw_mesh.visible = weapon_drawn
+		if mod.sh_mesh != null: mod.sh_mesh.visible = not weapon_drawn
 	mod.ch_idx = _skel.find_bone("chest")
 	mod.nk_idx = _skel.find_bone("neck")
 	mod.hd_idx = _skel.find_bone("head")
@@ -680,7 +722,7 @@ func _setup_cameras() -> void:
 	_cam_3p.name = "Cam_DekaMaster_3P"
 	_cam_3p.fov = 62.0
 	_cam_3p.near = 0.08
-	_cam_3p.far = 1600.0
+	_cam_3p.far = MegaloCityLayout.CAMERA_FAR_WORLD
 	_cam_3p.position = Vector3(0.32, 0.0, cam_dist)
 	_spring_pivot.add_child(_cam_3p)
 	_cam_arm_cur_len = cam_dist
@@ -690,7 +732,7 @@ func _setup_cameras() -> void:
 	_cam_1p.position = Vector3(0.0, 1.64, -0.04)
 	_cam_1p.fov = 82.0
 	_cam_1p.near = 0.03
-	_cam_1p.far = 1600.0
+	_cam_1p.far = MegaloCityLayout.CAMERA_FAR_WORLD
 	add_child(_cam_1p)
 
 

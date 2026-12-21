@@ -88,7 +88,7 @@ func _build_dekamaster_player() -> void:
 	_cam_pivot.add_child(_spring_arm)
 
 	_walk_cam = Camera3D.new()
-	_walk_cam.fov = 66.0; _walk_cam.near = 0.08; _walk_cam.far = 1800.0
+	_walk_cam.fov = 66.0; _walk_cam.near = 0.08; _walk_cam.far = MegaloCityLayout.CAMERA_FAR_WORLD
 	_spring_arm.add_child(_walk_cam)
 	reset_spawn_outside()
 

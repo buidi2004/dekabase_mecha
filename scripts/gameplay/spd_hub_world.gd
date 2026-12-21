@@ -183,8 +183,8 @@ func _build_environment() -> void:
 	_env.fog_light_color = Color(0.32, 0.64, 0.96)
 	_env.fog_light_energy = 0.96
 	_env.fog_sun_scatter = 0.10
-	_env.fog_depth_begin = 185.0
-	_env.fog_depth_end = 1520.0
+	_env.fog_depth_begin = 320.0
+	_env.fog_depth_end = 3400.0
 	_env.fog_depth_curve = 1.25
 	_env.fog_density = 0.44
 	_env.fog_aerial_perspective = 0.55
@@ -502,8 +502,8 @@ func _apply_lighting_state(nf: float, sf: float, sun_rot_deg: Vector3) -> void:
 		var fog_n := Color(0.045, 0.024, 0.098) if is_neo_city_active() else Color(0.024, 0.056, 0.125)
 		_base_fog_color = fog_d.lerp(fog_s, sf).lerp(fog_n, nf)
 		_env.fog_sun_scatter = lerpf(lerpf(0.04, 0.28, sf), 0.04, nf)
-		_env.fog_depth_begin = lerpf(lerpf(195.0, 145.0, sf), 140.0, nf)
-		_env.fog_depth_end = lerpf(lerpf(1560.0, 1260.0, sf), 1180.0, nf)
+		_env.fog_depth_begin = lerpf(lerpf(320.0, 260.0, sf), 240.0, nf)
+		_env.fog_depth_end = lerpf(lerpf(3400.0, 2950.0, sf), 2650.0, nf)
 		_env.fog_depth_curve = 1.25
 		_env.fog_density = lerpf(lerpf(0.40, 0.52, sf), 0.50, nf)
 		_env.fog_height_density = 0.0

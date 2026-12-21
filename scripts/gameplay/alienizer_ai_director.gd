@@ -17,6 +17,7 @@ const SH_ARMOR := preload("res://shaders/anubicium_armor.gdshader")
 const SH_LASER_BEAM := preload("res://shaders/tokusatsu_laser_beam.gdshader")
 
 var mode: int = GameMode.SANDBOX
+var is_neo_city: bool = false
 var player: DekaMasterController = null
 var sfx: SpdSfxEngine = null
 var episode_phase := 0 # 1 = street/captain, 2 = giant 75m mechanoid
@@ -530,11 +531,24 @@ func spawn_qa_showcase(center_pos: Vector3, preset_type: String) -> AlienizerUni
 	return focus_u
 
 
+func _clamp_spawn_pos(p: Vector3, margin: float = 22.0) -> Vector3:
+	var sp := MegaloCityLayout.clamp_playable_position(Vector3(p.x, 0.05, p.z), is_neo_city, margin, false)
+	sp.y = 0.05
+	if is_neo_city and sp.z > -505.0 and absf(sp.x) > 60.0 and absf(sp.x) < 275.0:
+		sp.x = clampf(sp.x, -46.0, 46.0) if absf(sp.x) < 155.0 else signf(sp.x) * 285.0
+		sp = MegaloCityLayout.clamp_playable_position(sp, true, margin, false)
+		sp.y = 0.05
+	# Keep spawns strictly outside DekaBase HQ solid paw hull (`|x| < 27, z in [-26..+36]`)!
+	if absf(sp.x) < 27.0 and sp.z > -26.5 and sp.z < 36.0:
+		sp.z = -31.0 - randf_range(0.0, 8.0)
+	return sp
+
+
 func _spawn_wave_around(center_pos: Vector3, arches: Array) -> void:
 	for i in arches.size():
 		var ang := (float(i) / maxf(1.0, float(arches.size()))) * TAU + randf_range(-0.2, 0.2)
 		var rad := randf_range(8.0, 15.0)
-		var p := Vector3(clampf(center_pos.x + sin(ang) * rad, -42.0, 42.0), 0.05, clampf(center_pos.z + cos(ang) * rad, -52.0, -12.0))
+		var p := _clamp_spawn_pos(Vector3(center_pos.x + sin(ang) * rad, 0.05, center_pos.z + cos(ang) * rad))
 		_spawn_unit(int(arches[i]), p)
 
 
@@ -607,9 +621,9 @@ func _on_unit_killed(u: AlienizerUnit, atk_name: String, is_contained: bool = fa
 		if not _captain_spawned and kills_done >= 4:
 			_captain_spawned = true
 			var base_p := player.global_position if player != null else Vector3(-6.0, 0.05, -22.0)
-			var cap_p := Vector3(clampf(base_p.x, -26.0, 26.0), 0.05, clampf(base_p.z - 12.0, -44.0, -14.0))
+			var cap_p := _clamp_spawn_pos(Vector3(base_p.x, 0.05, base_p.z - 12.0))
 			_spawn_unit(Archetype.CAPTAIN, cap_p)
-			_spawn_unit(Archetype.ANAROID, cap_p + Vector3(-3.5, 0.0, 2.0))
+			_spawn_unit(Archetype.ANAROID, _clamp_spawn_pos(cap_p + Vector3(-3.5, 0.0, 2.0)))
 			if sfx: sfx.play_sfx("spd_siren", -3.0)
 			var taunt_txt := "Ngươi là Đội trưởng DekaRed #01?! Hãy nếm thử lưỡi kiếm của ta!!" if (player != null and player.is_dekared()) else "Ngươi chính là Chó Săn Địa Ngục?! Hãy nếm thử lưỡi kiếm của ta!!"
 			voice_line_triggered.emit("TƯỚNG ALIENIZER KIẾM ĐỎ", taunt_txt)
@@ -712,10 +726,7 @@ func _physics_process(delta: float) -> void:
 			var arch := Archetype.CAPTAIN if (spawned_total > 0 and spawned_total % 25 == 0) else (Archetype.BATSUROID if spawned_total % 4 == 3 else Archetype.ANAROID)
 			var ang := randf() * TAU
 			var rad := randf_range(11.0, 18.0)
-			var sp := Vector3(clampf(base_p.x + sin(ang) * rad, -95.0, 95.0), 0.05, clampf(base_p.z + cos(ang) * rad, -145.0, -14.0))
-			# Keep spawns strictly outside DekaBase HQ solid paw hull (`|x| < 27, z in [-26..+36]`)!
-			if absf(sp.x) < 27.0 and sp.z > -26.5 and sp.z < 36.0:
-				sp.z = -31.0 - randf_range(0.0, 8.0)
+			var sp := _clamp_spawn_pos(Vector3(base_p.x + sin(ang) * rad, 0.05, base_p.z + cos(ang) * rad))
 			_spawn_unit(arch, sp)
 
 	# Step active Batsuroid & Reflected Laser Bolts in-place (zero per-tick Array allocations!)

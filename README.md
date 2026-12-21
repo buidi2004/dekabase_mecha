@@ -94,6 +94,48 @@
   <br/><sub><b>Cầu Chỉ Huy D.B.D.S. (S.P.D. Earth Branch)</b> — Trực tiếp ngồi ghế lái điều khiển Mecha với kính HUD thực tế ảo</sub>
 </div>
 
+### 6. Chu Kỳ Ngày / Hoàng Hôn / Đêm & Thành Phố Megalo City
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/showcase/11_megalo_city_sunset.jpg" alt="Megalo City và DekaBase HQ lúc hoàng hôn" width="100%"/>
+      <br/><sub><b>Hoàng Hôn Megalo City</b> — Toàn cảnh cầu treo, thành phố và căn cứ DekaBase dưới nắng chiều</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/showcase/12_dekabase_hq_night.jpg" alt="DekaBase HQ 68m ban đêm" width="100%"/>
+      <br/><sub><b>DekaBase HQ (68m) — Chế Độ Đêm</b> — Hệ thống đèn pha thể tích xanh–đỏ–trắng quét bầu trời sao</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/showcase/17_megalo_plaza_dekared.jpg" alt="DekaRed #01 tại quảng trường lục giác Megalo City" width="100%"/>
+      <br/><sub><b>DekaRed #01</b> — Tuần tra tại Quảng trường lát gạch lục giác ngoài trời ở Megalo City</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/showcase/13_b1_hangar_patstriker.jpg" alt="Cận cảnh xe PatStriker trong hầm B1" width="100%"/>
+      <br/><sub><b>Hầm Xe B1 — PatStriker #01</b> — Sơn bóng metallic micro-flake cùng dàn xe S.P.D. phía sau</sub>
+    </td>
+  </tr>
+</table>
+
+### 7. Chi Tiết Nội Thất Căn Cứ 5 Tầng (F1 → F4 → F5)
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/showcase/14_hq_f1_atrium_hud.jpg" alt="Đại sảnh tầng F1 với DekaMaster và HUD" width="100%"/>
+      <br/><sub><b>Đại Sảnh F1</b> — <b>DekaMaster #100</b> trên nền logo S.P.D. cùng hệ thống HUD tác chiến tiếng Việt</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/showcase/15_hq_f4_sky_lounge.jpg" alt="Sảnh kính tầng F4 nhìn ra Megalo City" width="100%"/>
+      <br/><sub><b>Sảnh Kính F4 (Sky Lounge)</b> — Cổng vòm S.P.D., bàn điều khiển và tầm nhìn đường chân trời thành phố</sub>
+    </td>
+  </tr>
+</table>
+<div align="center">
+  <img src="docs/showcase/16_hq_f5_command_bridge.jpg" alt="Buồng chỉ huy tầng F5 nhìn ra trung tâm Megalo City" width="92%"/>
+  <br/><sub><b>Buồng Chỉ Huy F5</b> — Góc nhìn từ bảng điều khiển qua cửa sổ lục giác xuống trung tâm Megalo City</sub>
+</div>
+
 ---
 
 ## ⚔️ Hệ Thống Nhân Vật & Mecha

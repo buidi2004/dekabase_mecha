@@ -118,10 +118,10 @@ void fragment() {
 	}
 
 	// Animated coastal seawall & harbor quay breaker foam line (eliminates flat water-to-concrete cut!)
-	float d_south = abs(v_wp.z - 190.2) + step(256.0, v_wp.x) * 99.0;
+	float d_south = abs(v_wp.z - 190.2) + (step(256.0, v_wp.x) + step(v_wp.x, -1462.0)) * 99.0;
 	float d_quay  = abs(v_wp.x - 334.2) + (step(40.0, v_wp.z) + step(v_wp.z, -352.0)) * 99.0;
-	float d_east  = abs(v_wp.x - 254.2) + (step(v_wp.z, 38.0) * step(-352.0, v_wp.z)) * 99.0;
-	float d_far   = abs(v_wp.x - 728.0) + step(v_wp.z, 25.0) * 99.0;
+	float d_east  = abs(v_wp.x - 254.2) + (step(v_wp.z, 38.0) * step(-352.0, v_wp.z) + step(192.0, v_wp.z) + step(v_wp.z, -1462.0)) * 99.0;
+	float d_far   = abs(v_wp.x - 728.0) + (step(v_wp.z, 25.0) + step(762.0, v_wp.z)) * 99.0;
 	float wall_d  = min(min(d_south, d_quay), min(d_east, d_far));
 	float shore_foam = (1.0 - smoothstep(0.6, 5.2 + sin(t * 2.1 + v_wp.x * 0.08 + v_wp.z * 0.08) * 1.4, wall_d)) * (0.45 + 0.55 * smoothstep(0.42, 0.76, h0));
 

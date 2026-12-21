@@ -466,7 +466,7 @@ func _setup_director_camera() -> void:
 	_cam_dir.name = "Cam_Transform_Director"
 	_cam_dir.fov = 44.0
 	_cam_dir.near = 0.4
-	_cam_dir.far = 2800.0
+	_cam_dir.far = MegaloCityLayout.CAMERA_FAR_WORLD
 	_cam_dof_attr = CameraAttributesPractical.new()
 	_cam_dof_attr.dof_blur_far_enabled = false
 	_cam_dof_attr.dof_blur_near_enabled = false

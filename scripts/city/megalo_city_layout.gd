@@ -5,10 +5,22 @@ extends RefCounted
 ## and the Full-Screen Interactive [M] S.P.D. Tactical Map (SpdTacticalMap)!
 
 # World Map Bounds (meters) used for 2D Tactical Map & Minimap projection
-const WORLD_MIN := Vector2(-760.0, -720.0)
-const WORLD_MAX := Vector2( 760.0,  460.0)
+const WORLD_MIN := Vector2(-1480.0, -1480.0)
+const WORLD_MAX := Vector2( 1480.0,   960.0)
+const CAMERA_FAR_WORLD := 5200.0
+const FLIGHT_CEILING_Y := 340.0
+const MEGALO_DRIVE_MIN := Vector2(-1360.0, -1380.0)
+const MEGALO_DRIVE_MAX := Vector2( 1260.0,   720.0)
+const NEO_DRIVE_MIN := Vector2(-1400.0, -1400.0)
+const NEO_DRIVE_MAX := Vector2( 1400.0,   900.0)
 
-# 8 Official S.P.D. Megalo City Districts (with Fast-Travel drop coordinates for DekaMaster & Mecha!)
+# Solid surface causeway connecting East Harbor Quay to Odaiba (S12) across Tokyo Bay
+const ODAIBA_CAUSEWAY_A := Vector2(326.0, -2.0)
+const ODAIBA_CAUSEWAY_B := Vector2(742.0, 82.0)
+const ODAIBA_CAUSEWAY_HALF_W := 18.0
+const ODAIBA_RECT := Rect2(730.0, 30.0, 610.0, 730.0)
+
+# 12 Official S.P.D. Megalo City Districts (with Fast-Travel drop coordinates for DekaMaster & Mecha!)
 const DISTRICTS := [
 	{
 		"id": "S01", "code": "KHU 01", "name": "CĂN CỨ DEKABASE HQ",
@@ -17,6 +29,7 @@ const DISTRICTS := [
 		"tp_foot": Vector3(-1.5, 0.05, -18.5),
 		"tp_mecha": Vector3(0.0, 0.0, 26.0),
 		"color": Color(0.24, 0.92, 1.0),
+		"label_offset": Vector2(-156.0, 62.0),
 	},
 	{
 		"id": "S02", "code": "KHU 02", "name": "ĐẠI LỘ MEGALO TRUNG TÂM",
@@ -25,6 +38,7 @@ const DISTRICTS := [
 		"tp_foot": Vector3(-26.0, 0.05, -165.0),
 		"tp_mecha": Vector3(0.0, 0.0, -130.0),
 		"color": Color(1.0, 0.84, 0.24),
+		"label_offset": Vector2(-128.0, -24.0),
 	},
 	{
 		"id": "S03", "code": "KHU 03", "name": "KHU TÀI CHÍNH TÂY MEGALO",
@@ -33,6 +47,7 @@ const DISTRICTS := [
 		"tp_foot": Vector3(-220.0, 0.05, -155.0),
 		"tp_mecha": Vector3(-220.0, 0.0, -155.0),
 		"color": Color(0.62, 0.86, 1.0),
+		"label_offset": Vector2(-145.0, -10.0),
 	},
 	{
 		"id": "S04", "code": "KHU 04", "name": "CAO TỐC TRÊN CAO SHUTO",
@@ -41,6 +56,7 @@ const DISTRICTS := [
 		"tp_foot": Vector3(-165.0, 0.05, -485.0),
 		"tp_mecha": Vector3(0.0, 0.0, -455.0),
 		"color": Color(1.0, 0.72, 0.24),
+		"label_offset": Vector2(-120.0, -40.0),
 	},
 	{
 		"id": "S05", "code": "KHU 05", "name": "CẢNG CONTAINER ĐÔNG MEGALO",
@@ -49,6 +65,7 @@ const DISTRICTS := [
 		"tp_foot": Vector3(208.0, 0.05, -155.0),
 		"tp_mecha": Vector3(175.0, 0.0, -155.0),
 		"color": Color(0.54, 0.88, 1.0),
+		"label_offset": Vector2(122.0, -32.0),
 	},
 	{
 		"id": "S06", "code": "KHU 06", "name": "VỊNH MEGALO & CẦU RAINBOW",
@@ -57,6 +74,7 @@ const DISTRICTS := [
 		"tp_foot": Vector3(195.0, 0.05, 58.0),
 		"tp_mecha": Vector3(145.0, 0.0, -52.0),
 		"color": Color(0.32, 0.82, 1.0),
+		"label_offset": Vector2(0.0, 72.0),
 	},
 	{
 		"id": "S07", "code": "KHU 07", "name": "CÔNG VIÊN VEN VỊNH & BÃI TẬP",
@@ -65,6 +83,7 @@ const DISTRICTS := [
 		"tp_foot": Vector3(20.5, 0.05, -21.0),
 		"tp_mecha": Vector3(0.0, 0.0, -52.0),
 		"color": Color(0.28, 0.94, 0.62),
+		"label_offset": Vector2(146.0, 48.0),
 	},
 	{
 		"id": "S08", "code": "KHU 08", "name": "THÁP MEGALO & BẮC ĐÔ THỊ",
@@ -73,6 +92,43 @@ const DISTRICTS := [
 		"tp_foot": Vector3(0.0, 0.05, -495.0),
 		"tp_mecha": Vector3(0.0, 0.0, -470.0),
 		"color": Color(0.76, 0.90, 1.0),
+		"label_offset": Vector2(122.0, 16.0),
+	},
+	{
+		"id": "S09", "code": "KHU 09", "name": "ĐỒNG BẰNG VÀNH ĐAI BẮC",
+		"sub": "Bãi chiến trường Titan mở rộng · Vành đai Bắc",
+		"pos": Vector3(-360.0, 0.0, -1080.0),
+		"tp_foot": Vector3(-340.0, 0.05, -1060.0),
+		"tp_mecha": Vector3(-380.0, 0.0, -1080.0),
+		"color": Color(0.98, 0.62, 0.24),
+		"label_offset": Vector2(0.0, -42.0),
+	},
+	{
+		"id": "S10", "code": "KHU 10", "name": "KHU CÔNG NGHIỆP TÂY",
+		"sub": "Bãi thử nghiệm cơ giới · Phía Tây mở rộng",
+		"pos": Vector3(-1080.0, 0.0, -400.0),
+		"tp_foot": Vector3(-1040.0, 0.05, -400.0),
+		"tp_mecha": Vector3(-1080.0, 0.0, -400.0),
+		"color": Color(0.86, 0.72, 0.36),
+		"label_offset": Vector2(0.0, 42.0),
+	},
+	{
+		"id": "S11", "code": "KHU 11", "name": "CHÂN NÚI TÂY BẮC",
+		"sub": "Đầu mối cao tốc vành đai Tây-Bắc",
+		"pos": Vector3(-1020.0, 0.0, -1060.0),
+		"tp_foot": Vector3(-990.0, 0.05, -1040.0),
+		"tp_mecha": Vector3(-1020.0, 0.0, -1060.0),
+		"color": Color(0.56, 0.88, 0.70),
+		"label_offset": Vector2(18.0, -44.0),
+	},
+	{
+		"id": "S12", "code": "KHU 12", "name": "BỜ ĐÔNG ODAIBA",
+		"sub": "Bãi đấu bờ Đông Vịnh Tokyo · Đường dẫn qua vịnh",
+		"pos": Vector3(960.0, 0.0, 320.0),
+		"tp_foot": Vector3(930.0, 0.05, 320.0),
+		"tp_mecha": Vector3(970.0, 0.0, 320.0),
+		"color": Color(0.32, 0.74, 1.0),
+		"label_offset": Vector2(0.0, 46.0),
 	},
 ]
 
@@ -85,17 +141,27 @@ const ROADS := [
 	# 3. East-West Cross Avenues forming real Tokyo city blocks
 	{"a": Vector2(-660.0, -155.0),"b": Vector2(268.0, -155.0),  "w": 20.0, "mode": 1, "name": "Cross Ave 1"},
 	{"a": Vector2(-660.0, -265.0),"b": Vector2(268.0, -265.0),  "w": 20.0, "mode": 1, "name": "Cross Ave 2"},
-	{"a": Vector2(-660.0, -375.0),"b": Vector2(246.0, -375.0),  "w": 20.0, "mode": 1, "name": "Cross Ave 3"},
-	{"a": Vector2(-660.0, -485.0),"b": Vector2(246.0, -485.0),  "w": 22.0, "mode": 2, "name": "Cross Ave 4"},
-	{"a": Vector2(-620.0, -615.0),"b": Vector2(240.0, -615.0),  "w": 22.0, "mode": 1, "name": "North Ring Ave"},
+	{"a": Vector2(-660.0, -375.0),"b": Vector2(230.0, -375.0),  "w": 20.0, "mode": 1, "name": "Cross Ave 3"},
+	{"a": Vector2(-660.0, -485.0),"b": Vector2(230.0, -485.0),  "w": 22.0, "mode": 2, "name": "Cross Ave 4"},
+	{"a": Vector2(-620.0, -615.0),"b": Vector2(230.0, -615.0),  "w": 22.0, "mode": 1, "name": "North Ring Ave"},
 	# 4. North-South Parallel City Avenues (West Financial, East Harbor & Quay Service Road)
-	{"a": Vector2(-220.0, -660.0),"b": Vector2(-220.0, 168.0),  "w": 22.0, "mode": 2, "name": "West Financial Ave"},
-	{"a": Vector2(-395.0, -660.0),"b": Vector2(-395.0, 168.0),  "w": 20.0, "mode": 1, "name": "West Shinjuku Ave"},
-	{"a": Vector2(-565.0, -640.0),"b": Vector2(-565.0, 168.0),  "w": 18.0, "mode": 1, "name": "Outer West St"},
-	{"a": Vector2(185.0, -640.0), "b": Vector2(185.0, 152.0),   "w": 22.0, "mode": 2, "name": "East Harbor Ave"},
-	{"a": Vector2(262.0, -342.0), "b": Vector2(262.0,  26.0),   "w": 16.0, "mode": 1, "name": "Harbor Quay Service Rd"},
+	{"a": Vector2(-220.0, -1080.0),"b": Vector2(-220.0, 168.0),  "w": 22.0, "mode": 2, "name": "West Financial Ave"},
+	{"a": Vector2(-395.0, -1080.0),"b": Vector2(-395.0, 168.0),  "w": 20.0, "mode": 1, "name": "West Shinjuku Ave"},
+	{"a": Vector2(-565.0, -760.0), "b": Vector2(-565.0, 168.0),  "w": 18.0, "mode": 1, "name": "Outer West St"},
+	{"a": Vector2(185.0, -1080.0), "b": Vector2(185.0, 152.0),   "w": 22.0, "mode": 2, "name": "East Harbor Ave"},
+	{"a": Vector2(262.0, -342.0),  "b": Vector2(262.0,  26.0),   "w": 16.0, "mode": 1, "name": "Harbor Quay Service Rd"},
 	# 5. South Compound Service Ring behind DekaBase HQ (uvfa_018.jpg!)
-	{"a": Vector2(-220.0, 164.0), "b": Vector2(185.0, 164.0),   "w": 16.0, "mode": 1, "name": "HQ Bayside Promenade"},
+	{"a": Vector2(-220.0, 164.0),  "b": Vector2(185.0, 164.0),   "w": 16.0, "mode": 1, "name": "HQ Bayside Promenade"},
+	# 6. Outer Ring Highways connecting S09 (North Plain), S10 (West Yard), S11 (NW Foothills) — clears Megalo Tower at (0, -705)!
+	# Every outer road endpoint stays >= 200m inside the solid urban slab (Z >= -1260 vs slab -1460, X >= -1260 vs slab -1460).
+	{"a": Vector2(0.0, -760.0),      "b": Vector2(0.0, -1260.0),   "w": 40.0, "mode": 2, "name": "North Outer Central Ave"},
+	{"a": Vector2(-1060.0, -1260.0), "b": Vector2(0.0, -1260.0),   "w": 26.0, "mode": 2, "name": "North Coastal Loop Hwy"},
+	{"a": Vector2(-1260.0, -1080.0), "b": Vector2(200.0, -1080.0), "w": 30.0, "mode": 2, "name": "Outer North Ring Hwy"},
+	{"a": Vector2(-1260.0, -760.0),  "b": Vector2(200.0, -760.0),  "w": 26.0, "mode": 2, "name": "Mid-Outer Ring Hwy"},
+	{"a": Vector2(-1060.0, -1260.0), "b": Vector2(-1060.0, 120.0), "w": 28.0, "mode": 2, "name": "West Outer Industrial Hwy"},
+	{"a": Vector2(-740.0, -1260.0),  "b": Vector2(-740.0, 120.0),  "w": 24.0, "mode": 2, "name": "West Ring Connector Ave"},
+	{"a": Vector2(-1260.0, -400.0),  "b": Vector2(-565.0, -400.0), "w": 24.0, "mode": 2, "name": "West Industrial Access Rd"},
+	{"a": Vector2(-1260.0, -52.0),   "b": Vector2(-680.0, -52.0),  "w": 24.0, "mode": 2, "name": "Waterfront Arterial West"},
 ]
 
 # Elevated Shuto-Megalo Expressway Viaduct polyline (Y = 18.5m deck height!)
@@ -111,16 +177,16 @@ const SHUTO_VIADUCT := [
 
 # Megalo Bay Coastline Polygon (shifted South to Z=+188 behind HQ so TV-canon Tokyo skyline frames HQ on BOTH flanks!)
 const BAY_POLYGON := [
-	Vector2(252.0, -720.0),
-	Vector2(760.0, -720.0),
-	Vector2(760.0,  460.0),
-	Vector2(-760.0, 460.0),
-	Vector2(-760.0, 195.0),
-	Vector2(-240.0, 195.0),
-	Vector2(-150.0, 188.0),
-	Vector2(185.0,  188.0),
-	Vector2(246.0,   92.0),
-	Vector2(252.0, -340.0),
+	Vector2(252.0, -1480.0),
+	Vector2(1480.0, -1480.0),
+	Vector2(1480.0,  960.0),
+	Vector2(-1480.0, 960.0),
+	Vector2(-1480.0, 195.0),
+	Vector2(-240.0,  195.0),
+	Vector2(-150.0,  188.0),
+	Vector2(185.0,   188.0),
+	Vector2(246.0,    92.0),
+	Vector2(252.0,  -340.0),
 ]
 
 # Rainbow Bay Suspension Bridge span (Odaiba-style twin pylon bridge over Megalo Bay!)
@@ -140,7 +206,64 @@ const PARK_ZONES := [
 const HARBOR_QUAY := Rect2(204.0, -350.0, 128.0, 388.0)
 
 
+static func get_drive_bounds(is_neo: bool) -> Rect2:
+	return Rect2(NEO_DRIVE_MIN, NEO_DRIVE_MAX - NEO_DRIVE_MIN) if is_neo else Rect2(MEGALO_DRIVE_MIN, MEGALO_DRIVE_MAX - MEGALO_DRIVE_MIN)
+
+
+static func get_boss_bounds(is_neo: bool) -> Rect2:
+	return Rect2(-980.0, -1280.0, 1960.0, 1224.0) if is_neo else Rect2(-740.0, -1240.0, 965.0, 1184.0)
+
+
+static func clamp_playable_position(pos: Vector3, is_neo: bool, margin: float = 16.0, allow_bay: bool = false) -> Vector3:
+	var b := get_drive_bounds(is_neo)
+	var m := maxf(0.0, margin)
+	var x_min := b.position.x + m
+	var x_max := b.end.x - m
+	var z_min := b.position.y + m
+	var z_max := b.end.y - m
+	var out := Vector3(clampf(pos.x, x_min, x_max), minf(pos.y, FLIGHT_CEILING_Y), clampf(pos.z, z_min, z_max))
+	if not is_neo and not allow_bay and is_in_bay(out.x, out.z):
+		var inset := minf(m * 0.25, 6.0)
+		if out.x >= 540.0 and out.z >= 10.0:
+			out.x = clampf(out.x, 736.0 + inset, minf(x_max, 1334.0 - inset))
+			out.z = clampf(out.z, 36.0 + inset, minf(z_max, 754.0 - inset))
+		else:
+			if out.x > 246.0:
+				var land_x := 326.0 if (out.z >= -350.0 and out.z <= 38.0) else 244.0
+				out.x = minf(out.x, land_x - inset)
+			if out.z > 184.0 and out.x > -150.0:
+				out.z = minf(out.z, 184.0 - inset)
+			elif out.z > 191.0:
+				out.z = minf(out.z, 191.0 - inset)
+			if out.x > 188.0 and out.z > 94.0 and (out.x - 188.0) + (out.z - 94.0) > 80.0:
+				out.x = minf(out.x, 188.0 + maxf(0.0, 80.0 - (out.z - 94.0)))
+	return out
+
+
+static func clamp_boss_position(pos: Vector3, is_neo: bool, margin: float = 0.0) -> Vector3:
+	var b := get_boss_bounds(is_neo)
+	var m := maxf(0.0, margin)
+	var x := clampf(pos.x, b.position.x + m, b.end.x - m)
+	var z := clampf(pos.z, b.position.y + m, b.end.y - m)
+	if is_neo and absf(x) > 60.0 and absf(x) < 275.0 and z > -505.0:
+		x = clampf(x, -46.0, 46.0) if absf(x) < 155.0 else (signf(x) * 285.0)
+	return Vector3(x, pos.y, z)
+
+
+static func is_in_odaiba(x: float, z: float) -> bool:
+	return ODAIBA_RECT.has_point(Vector2(x, z))
+
+
+static func is_on_odaiba_causeway(x: float, z: float) -> bool:
+	var p := Vector2(x, z)
+	var ab := ODAIBA_CAUSEWAY_B - ODAIBA_CAUSEWAY_A
+	var t := clampf((p - ODAIBA_CAUSEWAY_A).dot(ab) / maxf(1.0, ab.length_squared()), 0.0, 1.0)
+	return p.distance_to(ODAIBA_CAUSEWAY_A + ab * t) <= ODAIBA_CAUSEWAY_HALF_W
+
+
 static func is_in_bay(x: float, z: float) -> bool:
+	if is_in_odaiba(x, z) or is_on_odaiba_causeway(x, z):
+		return false
 	if z > 188.0:
 		if x > -150.0:
 			return true

@@ -1,0 +1,46 @@
+# DekaRed (#01 — Banban Akaza) Clean Unwarped PBR Materials
+
+newmtl MAT_DekaRed_Suit
+Ka 1.000000 1.000000 1.000000
+Kd 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ns 80.000000
+d 1.000000
+illum 2
+map_Kd textures/dekared_albedo.png
+map_Bump -bm 0.750000 textures/dekared_normal.png
+
+newmtl MAT_DekaRed_Helmet
+Ka 1.000000 1.000000 1.000000
+Kd 1.000000 1.000000 1.000000
+Ks 0.800000 0.800000 0.800000
+Ns 240.000000
+d 1.000000
+illum 2
+map_Kd textures/dekared_albedo.png
+map_Bump -bm 0.450000 textures/dekared_normal.png
+
+newmtl MAT_DekaRed_Visor
+Ka 0.014000 0.016000 0.022000
+Kd 0.014000 0.016000 0.022000
+Ks 0.900000 0.920000 0.960000
+Ns 380.000000
+d 1.000000
+illum 2
+
+newmtl MAT_DekaRed_Belt
+Ka 1.000000 1.000000 1.000000
+Kd 1.000000 1.000000 1.000000
+Ks 0.700000 0.700000 0.700000
+Ns 160.000000
+d 1.000000
+illum 2
+map_Kd textures/dekared_albedo.png
+
+newmtl MAT_DekaRed_Glove
+Ka 0.880000 0.890000 0.910000
+Kd 0.880000 0.890000 0.910000
+Ks 0.350000 0.350000 0.350000
+Ns 96.000000
+d 1.000000
+illum 2

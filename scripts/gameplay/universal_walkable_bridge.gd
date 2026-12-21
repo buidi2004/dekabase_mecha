@@ -300,7 +300,7 @@ class _BridgeFullBodyIKModifier extends SkeletonModifier3D:
 				if ri >= 0:
 					r_fingers.append(ri)
 
-	func _solve_2bone_arm(sk: Skeleton3D, idx_u: int, idx_l: int, idx_h: int, target_sk: Vector3, pole_sk: Vector3, is_left: bool, grip_w: float) -> float:
+	func _solve_2bone_arm(sk: Skeleton3D, idx_u: int, idx_l: int, idx_h: int, target_sk: Vector3, pole_sk: Vector3, is_left: bool, grip_w: float, hand_offset_len: float = 0.052) -> float:
 		if idx_u < 0 or idx_l < 0 or idx_h < 0 or grip_w <= 0.005:
 			return 0.0
 		var gp_u := sk.get_bone_global_pose(idx_u)
@@ -317,7 +317,7 @@ class _BridgeFullBodyIKModifier extends SkeletonModifier3D:
 		var new_l := Vector3(0.0, 0.0, -1.0)
 		var est_dir := (target_sk - p_a).normalized() if (target_sk - p_a).length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
 		for _it in 4:
-			var wrist_tgt := target_sk - est_dir * 0.052
+			var wrist_tgt := target_sk - est_dir * hand_offset_len
 			var v_ac := wrist_tgt - p_a
 			var d := clampf(v_ac.length(), absf(L1 - L2) + 0.015, (L1 + L2) * 0.994)
 			var dir := v_ac.normalized()
@@ -340,13 +340,16 @@ class _BridgeFullBodyIKModifier extends SkeletonModifier3D:
 		var rot_l := Basis(Quaternion(old_l, new_l))
 		var new_bl := (rot_l * gp_l_after_u_b).orthonormalized()
 		var hand_b_follow := (rot_l * rot_u * gp_h.basis).orthonormalized()
-		var palm_roll := Basis(new_l, deg_to_rad(-28.0 if not is_left else 22.0))
+		var palm_roll := Basis(new_l, deg_to_rad(-28.0 if not is_left else 28.0))
+		if not owner_bridge.is_using_battle_form2() and owner_bridge._crawler_console_frac < 0.05 and not owner_bridge._lever_grip_active and switch_reach_01 < 0.05 and (l_fingers.size() > 0 or r_fingers.size() > 0):
+			# Pronate palms cleanly flat-downward onto the Form 1A HQ console desk (zero edge-on floating!)
+			palm_roll = Basis(new_l, deg_to_rad(-65.0 if not is_left else +65.0))
 		var new_bh := (palm_roll * hand_b_follow).orthonormalized()
 
 		sk.set_bone_global_pose(idx_u, Transform3D(gp_u.basis.orthonormalized().slerp(new_bu, grip_w), p_a))
 		sk.set_bone_global_pose(idx_l, Transform3D(gp_l.basis.orthonormalized().slerp(new_bl, grip_w), p_b.lerp(p_b_new, grip_w)))
 		sk.set_bone_global_pose(idx_h, Transform3D(gp_h.basis.orthonormalized().slerp(new_bh, grip_w), p_c.lerp(p_c_new, grip_w)))
-		return (p_c.lerp(p_c_new, grip_w) + new_l * 0.052).distance_to(target_sk) * 1000.0
+		return (p_c.lerp(p_c_new, grip_w) + new_l * hand_offset_len).distance_to(target_sk) * 1000.0
 
 	func _process_modification_with_delta(_delta: float) -> void:
 		if owner_bridge == null or not owner_bridge.seated_mode:
@@ -354,17 +357,19 @@ class _BridgeFullBodyIKModifier extends SkeletonModifier3D:
 		var sk := get_skeleton()
 		if sk == null:
 			return
+		var is_f1_hq_desk_pose := (not owner_bridge.is_using_battle_form2() and owner_bridge._crawler_console_frac < 0.05 and not owner_bridge._lever_grip_active and switch_reach_01 < 0.05 and (l_fingers.size() > 0 or r_fingers.size() > 0))
+		var hq_lean := 1.0 if is_f1_hq_desk_pose else 0.0
 		var lever_lean := 1.0 if owner_bridge._lever_grip_active else 0.0
-		if b_spine2 >= 0 and (jolt_rot.length_squared() > 0.00001 or lever_lean > 0.01):
-			var sp2_add := jolt_rot * 0.45 + Vector3(deg_to_rad(12.0) * lever_lean, 0.0, 0.0)
+		if b_spine2 >= 0 and (jolt_rot.length_squared() > 0.00001 or lever_lean > 0.01 or hq_lean > 0.01):
+			var sp2_add := jolt_rot * 0.45 + Vector3(deg_to_rad(12.0) * lever_lean + deg_to_rad(2.5) * hq_lean, 0.0, 0.0)
 			sk.set_bone_pose_rotation(b_spine2, sk.get_bone_pose_rotation(b_spine2) * Quaternion.from_euler(sp2_add))
 		if b_chest >= 0:
-			var lp := clampf(-throttle_in * 0.045 + jolt_rot.x * 0.60 + deg_to_rad(14.0) * lever_lean, -0.22, 0.38)
+			var lp := clampf(-throttle_in * 0.045 + jolt_rot.x * 0.60 + deg_to_rad(14.0) * lever_lean + deg_to_rad(4.0) * hq_lean, -0.22, 0.38)
 			var ly := clampf(steer_rad * 0.08 + jolt_rot.y * 0.50 - deg_to_rad(6.0) * lever_lean, -0.22, 0.22)
 			var lr := clampf(-steer_rad * 0.10 + jolt_rot.z * 0.65, -0.24, 0.24)
 			sk.set_bone_pose_rotation(b_chest, sk.get_bone_pose_rotation(b_chest) * Quaternion.from_euler(Vector3(lp, ly, lr)))
 		if b_head >= 0:
-			var gx := clampf(switch_reach_01 * 0.14 + jolt_rot.x * 0.80, -0.30, 0.30)
+			var gx := clampf(switch_reach_01 * 0.14 + jolt_rot.x * 0.80 - deg_to_rad(15.0) * hq_lean, -0.35, 0.30)
 			var gy := clampf(steer_rad * 0.22 + switch_reach_01 * 0.18 + jolt_rot.y * 0.75, -0.40, 0.40)
 			var gz := clampf(-steer_rad * 0.06 + jolt_rot.z * 0.85, -0.28, 0.28)
 			sk.set_bone_pose_rotation(b_head, sk.get_bone_pose_rotation(b_head) * Quaternion.from_euler(Vector3(gx, gy, gz)))
@@ -396,13 +401,18 @@ class _BridgeFullBodyIKModifier extends SkeletonModifier3D:
 		var sh_r := sk.get_bone_global_pose(b_ru).origin
 		var pole_l := sh_l + Vector3(+0.34, -0.40, -0.22)
 		var pole_r := sh_r + (Vector3(-0.36, -0.44, -0.08) if owner_bridge._lever_grip_active else Vector3(-0.34, -0.40, -0.22))
-		owner_bridge.last_hand_err_l_mm = _solve_2bone_arm(sk, b_lu, b_ll, b_lh, inv_sk * tgt_l_w, pole_l, true, w)
-		owner_bridge.last_hand_err_r_mm = _solve_2bone_arm(sk, b_ru, b_rl, b_rh, inv_sk * tgt_r_w, pole_r, false, w)
+		var is_f1_hq_desk := (not owner_bridge.is_using_battle_form2() and owner_bridge._crawler_console_frac < 0.05 and not owner_bridge._lever_grip_active and switch_reach_01 < 0.05)
+		var hand_off_l := 0.062 if (is_f1_hq_desk and l_fingers.size() > 0) else 0.052
+		var hand_off_r := 0.062 if (is_f1_hq_desk and r_fingers.size() > 0) else 0.052
+		owner_bridge.last_hand_err_l_mm = _solve_2bone_arm(sk, b_lu, b_ll, b_lh, inv_sk * tgt_l_w, pole_l, true, w, hand_off_l)
+		owner_bridge.last_hand_err_r_mm = _solve_2bone_arm(sk, b_ru, b_rl, b_rh, inv_sk * tgt_r_w, pole_r, false, w, hand_off_r)
 
-		var curl_l := deg_to_rad(8.0) * (1.0 - switch_reach_01) * w
-		var curl_r := deg_to_rad(10.0) * w
+		# Verified inward curl signs on 54-bone DekaMaster rig: L_index=-Z inward, R_index=+Z inward!
+		# Keep desk-rest fingers only gently relaxed (Pilot_Operate already bakes 18/22/14 deg natural curl).
+		var curl_l := -deg_to_rad(2.0 if is_f1_hq_desk else 5.0) * (1.0 - switch_reach_01) * w
+		var curl_r := +deg_to_rad(2.0 if is_f1_hq_desk else 5.0) * w
 		for fi in l_fingers:
-			var ang := (-deg_to_rad(20.0) * switch_reach_01) if (b_l_idx.has(fi) and switch_reach_01 > 0.25) else curl_l
+			var ang := (+deg_to_rad(18.0) * switch_reach_01) if (b_l_idx.has(fi) and switch_reach_01 > 0.25) else curl_l
 			sk.set_bone_pose_rotation(fi, sk.get_bone_pose_rotation(fi) * Quaternion.from_euler(Vector3(0.0, 0.0, ang)))
 		for fi in r_fingers:
 			sk.set_bone_pose_rotation(fi, sk.get_bone_pose_rotation(fi) * Quaternion.from_euler(Vector3(0.0, 0.0, curl_r)))
@@ -604,10 +614,10 @@ func _build_cockpit_shell() -> void:
 			# Lower-mid ergonomic palm wrap cleanly BELOW cobra head & translucent chartreuse trigger fin (0 finger-through-fin clip!)
 			_grip_f1_stick_r.position = Vector3(0.0, 0.072, -0.018)
 			crawler_stick.add_child(_grip_f1_stick_r)
-		# Composed Form 1A HQ flush-desk rest grip targets (pilot hands rest naturally on desk edge, ZERO floating handlebars!)
-		_grip_f1_desk_l = Node3D.new(); _grip_f1_desk_l.name = "Grip_Form1_DeskRest_L"; _grip_f1_desk_l.position = Vector3(-0.33, 0.995, -0.84)
+		# Composed Form 1A HQ flush-desk rest grip targets (hands clear beveled lip Z=-0.88, rest gently ON white console top Y~0.985-1.000!)
+		_grip_f1_desk_l = Node3D.new(); _grip_f1_desk_l.name = "Grip_Form1_DeskRest_L"; _grip_f1_desk_l.position = Vector3(-0.30, 1.016, -0.895)
 		add_child(_grip_f1_desk_l)
-		_grip_f1_desk_r = Node3D.new(); _grip_f1_desk_r.name = "Grip_Form1_DeskRest_R"; _grip_f1_desk_r.position = Vector3(+0.33, 0.995, -0.84)
+		_grip_f1_desk_r = Node3D.new(); _grip_f1_desk_r.name = "Grip_Form1_DeskRest_R"; _grip_f1_desk_r.position = Vector3(+0.30, 1.016, -0.895)
 		add_child(_grip_f1_desk_r)
 		_f1_launch_stick = cockpit_form1_inst.find_child("SM_Form1_LaunchStick", true, false) as Node3D
 		if _f1_launch_stick != null:
@@ -1585,7 +1595,7 @@ func _build_cameras() -> void:
 	cam_1p_helm.rotation_degrees = Vector3(-5.0, 0.0, 0.0)
 	cam_1p_helm.fov = 76.0
 	cam_1p_helm.near = 0.08
-	cam_1p_helm.far = 2500.0
+	cam_1p_helm.far = MegaloCityLayout.CAMERA_FAR_WORLD
 	add_child(cam_1p_helm)
 
 	cam_1p_cmd = Camera3D.new()
@@ -1594,7 +1604,7 @@ func _build_cameras() -> void:
 	cam_1p_cmd.rotation_degrees = Vector3(-7.0, 27.0, 0.0)
 	cam_1p_cmd.fov = 66.0
 	cam_1p_cmd.near = 0.06
-	cam_1p_cmd.far = 2500.0
+	cam_1p_cmd.far = MegaloCityLayout.CAMERA_FAR_WORLD
 	add_child(cam_1p_cmd)
 
 	# 3rd Film Camera: Exact Blender-Calibrated `Cam_FilmMatch_SymFront` (`DekaBaseRobo_Cockpit.png` / `uvfa_101s.jpg` -> FULL built-in 3D Eurostile S.P.D + Pedestals 2/3/4/5 + POLICE Crest + 4 CRTs + 'H' Skylights!)
@@ -1614,7 +1624,7 @@ func _build_cameras() -> void:
 	cam_action_cutin.name = "Cam_Cockpit_ActionCutIn"
 	cam_action_cutin.fov = 56.0
 	cam_action_cutin.near = 0.05
-	cam_action_cutin.far = 2500.0
+	cam_action_cutin.far = MegaloCityLayout.CAMERA_FAR_WORLD
 	_cutin_dof_attr = CameraAttributesPractical.new()
 	_cutin_dof_attr.dof_blur_far_enabled = false
 	_cutin_dof_attr.dof_blur_near_enabled = false
