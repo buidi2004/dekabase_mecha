@@ -37,7 +37,36 @@ var shake_intensity: int = 2         # 0=Tắt (0%), 1=Vừa (50%), 2=Chuẩn Ph
 var cinema_bars_enabled: bool = true
 
 
+func _init() -> void:
+	if OS.has_feature("android") or OS.has_feature("ios") or OS.has_feature("mobile"):
+		# Samsung Galaxy Note 20 Ultra (12GB RAM, Exynos 990 / SD865+, 120Hz AMOLED) tuned default profile
+		graphics_preset = 1
+		render_scale = 0.85
+		vsync_enabled = true
+		fps_cap = 60
+		shadow_quality = 1
+		ssao_enabled = false
+		glow_enabled = true
+		fog_enabled = true
+		film_grade_35mm = true
+		compositor_optics = false
+
+
 func reset_defaults() -> void:
+	if OS.has_feature("android") or OS.has_feature("ios") or OS.has_feature("mobile"):
+		graphics_preset = 1
+		render_scale = 0.85
+		window_mode = 2
+		vsync_enabled = true
+		fps_cap = 60
+		shadow_quality = 1
+		ssao_enabled = false
+		glow_enabled = true
+		fog_enabled = true
+		film_grade_35mm = true
+		compositor_optics = false
+		show_fps_counter = false
+		return
 	graphics_preset = 2
 	render_scale = 1.0
 	window_mode = 0

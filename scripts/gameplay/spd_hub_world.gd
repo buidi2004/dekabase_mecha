@@ -165,8 +165,9 @@ func _build_environment() -> void:
 	_env.set_glow_level(5, 0.0)
 	_env.set_glow_level(6, 0.0)
 
-	# Giant-Scale Ground & Armor Joint Contact SSAO (radius 3.2m grounds both 1.8m heroes & 88.5m titans cleanly!)
-	_env.ssao_enabled = true
+	# Giant-Scale Ground & Armor Joint Contact SSAO (Forward+ only; auto-disabled on Android/Mobile Vulkan!)
+	var is_mobile_gpu := OS.has_feature("android") or OS.has_feature("ios") or OS.has_feature("mobile")
+	_env.ssao_enabled = (not is_mobile_gpu) and user_ssao_enabled
 	_env.ssao_radius = 3.2
 	_env.ssao_intensity = 1.55
 	_env.ssao_light_affect = 0.18
@@ -193,11 +194,16 @@ func _build_environment() -> void:
 	_env.fog_height_density = 0.0
 
 	_world_env.environment = _env
-	_compositor_fx = FX_COMPOSITOR.new()
-	_compositor_fx.enabled = user_compositor_optics
-	_compositor = Compositor.new()
-	_compositor.compositor_effects = [_compositor_fx]
-	_world_env.compositor = _compositor
+	if not is_mobile_gpu:
+		_compositor_fx = FX_COMPOSITOR.new()
+		_compositor_fx.enabled = user_compositor_optics
+		_compositor = Compositor.new()
+		_compositor.compositor_effects = [_compositor_fx]
+		_world_env.compositor = _compositor
+	else:
+		user_compositor_optics = false
+		_compositor_fx = null
+		_world_env.compositor = null
 	add_child(_world_env)
 
 	# Optional extra 35mm grain/vignette CanvasLayer (Kodak 5200K split-grade LUT is ALWAYS active at 0.00ms inside AgX tonemap!
